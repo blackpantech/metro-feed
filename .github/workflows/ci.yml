@@ -62,3 +62,13 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@v1
       - name: Run tests with test-utils
         run: cargo test --workspace --features test-utils
+
+  deny:
+    name: Dependencies (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check advisories, bans, licenses and sources
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
