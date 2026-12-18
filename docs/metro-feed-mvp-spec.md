@@ -230,6 +230,7 @@ Notes:
 *Exit: every command and flag of §7 for feeds and folders behaves as specified, before the CLI 1.0 surface is frozen in M4.*
 
 **M4, Search and CLI 1.0.** Full-text search, Pocket import, full JSON export/import, `--json` everywhere, exit codes, completions, `prune`, `config`, man page and docs.
+Note: `clap_complete` was removed from the dependencies while unused; consider adding it back to `metro-cli` if `metro completions` needs it to generate the shell scripts.
 *Exit: CLI-only release (v0.5), usable daily and scriptable.*
 
 **M5, TUI shell.** Layout, navigation, lists, background refresh with progress, mark read, save, move, archive, folder management, help overlay.

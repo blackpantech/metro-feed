@@ -128,7 +128,8 @@ fn fetched_entry(entry: ParsedEntry) -> FetchedEntry {
     let published = entry
         .published
         .or(entry.updated)
-        .and_then(|date| u64::try_from(date.timestamp()).ok());
+        // Whole Unix seconds; pre-1970 dates do not fit in `u64` and become `None`.
+        .and_then(|date| u64::try_from(date.timestamp().as_second()).ok());
 
     FetchedEntry {
         guid: entry.id,

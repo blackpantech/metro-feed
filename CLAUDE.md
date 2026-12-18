@@ -50,7 +50,7 @@ All product logic lives in `metro-core`; `metro-cli` and `metro-tui` are thin fr
 - **`error.rs`** — single `MetroError` enum; the variant determines the process exit code (`Usage` for bad input/URLs, `NotFound`, `Network` for transport/HTTP failures, `Generic` for unparsable bodies, `PartialSuccess`). Pick variants accordingly — they are user-visible contracts.
 Modules are grouped by concern, with one-way dependencies `feed_sync/` → `http/` / `parse.rs` / `store/` → `db/` / `url.rs` / `models/`:
 
-- **`db/`** — plumbing only: `open()` / `open_in_memory()` plus the migration runner. `rusqlite` with `bundled` SQLite + `time` feature. Connections always enable WAL, 5s busy timeout, and FK enforcement. `db/rows.rs` holds the shared row-id/timestamp decoders (`feed_id_from_row_id`, `folder_id_from_row_id`, `timestamp_from_row`).
+- **`db/`** — plumbing only: `open()` / `open_in_memory()` plus the migration runner. `rusqlite` with `bundled` SQLite + `fallible_uint` feature (`u64` as SQL parameters and columns). Connections always enable WAL, 5s busy timeout, and FK enforcement. `db/rows.rs` holds the shared row-id/timestamp decoders (`feed_id_from_row_id`, `folder_id_from_row_id`, `timestamp_from_row`).
   - Migration runner is hand-rolled (no external crate): the `user_version` pragma tracks the version; migrations are embedded SQL strings executed in a transaction.
   - `v001__init.sql` defines `folders`, `feeds`, `entries` (feeds → entries cascade on delete). Callers must pass an already-migrated connection.
   - Schema freeze point: v001 is editable in place until v0.5 (M4). From M5, changes create real v002+ migrations with upgrade paths.
