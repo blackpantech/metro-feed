@@ -76,6 +76,18 @@ Module-level `//!` docs in each file document semantics and design decisions in 
 - No `.unwrap()` in production code. Catch all errors to avoid panics and crashes.
 - Never reference tickets (`T-07`, `docs/tickets/…`) or OpenSpec design decision IDs (`D6`, "design decision D11", "open question 1") in code, comments, docs, or tests. Tickets are temporary local files that are never pushed, and decision numbers are scoped to one change's `design.md` (archived afterwards), so both become dangling references. Write a short summary of the rule or rationale inline instead (e.g. "`last_fetch` is success-only, so `IS NULL` means never fetched" rather than "(D6)"). Spec references (`spec §4`, "`backoff` spec") are fine: specs are committed.
 
+## Module layout
+
+Rules for adding new code (existing single-file modules such as `url.rs` and `parse.rs` stay as they are; moving them is a separate refactor commit):
+
+- **A new area of the code is a folder with a `mod.rs`** (`youtube/mod.rs`, not `youtube.rs`). Adding one file to an existing folder is fine (`http/youtube.rs`).
+- **`mod.rs` is thin**: only the `//!` module docs, the `mod` declarations, and `pub use` re-exports. No logic and no types (shared types go in their own file, e.g. `model.rs`).
+- **One file per job** inside the folder. Sub-files are private (`mod channel;`) and the public API is re-exported from `mod.rs` (the `feed_sync/mod.rs` style), so callers write `youtube::ChannelId`, never `youtube::channel::ChannelId`.
+- **Keep the layering**: network access only in `http/`, database access only in `store/` or in the one file of a folder that drives it (e.g. `interchange/import.rs`). Pure code (parsing, normalization, identifiers) lives in folders or files with no I/O, such as `youtube/` or `interchange/formats/`.
+- **Tests stay inline** in each file (`#[cfg(test)] mod tests`). A folder gets a sibling `tests.rs` only when its tests grow large (`feed_sync/tests.rs`).
+- **Fixtures are grouped by area** in `test-fixtures/<area>/` (`test-fixtures/youtube/`, `test-fixtures/import/`) and loaded with `test_utils::load_fixture("<area>/<file>")`. The original top-level fixtures stay where they are.
+- **The same rules apply to `metro-cli`**: a command family with several commands is a folder (`data/mod.rs` with `import.rs` and `export.rs`).
+
 ## Test conventions
 
 - The `test-utils` feature gates the temp DB factory (`test_utils::temp_db_path()`), the in-memory DB helper (`db::open_in_memory()`), and the fixture helpers in `metro-core` (`test_utils::load_fixture("atom.xml")` reads a file from `test-fixtures/` as bytes).
