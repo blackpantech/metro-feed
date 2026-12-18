@@ -15,6 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```sh
 # Formatting
 cargo fmt --check
+cargo +nightly fmt --all -- --config imports_granularity=Crate,group_imports=StdExternalCrate   # import layout: one `use` per crate, grouped std / external / crate (nightly-only options; stable `cargo fmt --check` accepts the result)
 
 # Linting (CI hard fails on both)
 cargo clippy --workspace --all-targets -- -D warnings
@@ -76,6 +77,9 @@ Module-level `//!` docs in each file document semantics and design decisions in 
   - **Functions**: import the parent module and call through it, so the call shows where the function lives: `use crate::db;` then `db::resolve_path()`, not `resolve_path()`. The same goes for `std` and external crates (`use std::fs;` then `fs::read()`).
   - **Structs, enums, traits, type aliases and constants**: import the item itself and use its bare name: `use crate::models::Entry;` then `Entry { .. }`, not `models::Entry { .. }`. Enum variants and associated items keep their type prefix (`FeedKind::Youtube`, `Entry::new()`).
   - Exception: a function defined in the same file is called by its bare name. This includes the functions a `mod tests` block reaches through `use super::*;`.
+  - Generic names (`Result`, `Error`, `Builder`) would be ambiguous or unclear on their own. Either keep their module prefix (`fmt::Result`, `io::Error`, `rusqlite::Error`) or import them with an alias (`Builder as ThreadBuilder`).
+  - No `use` inside function bodies: put test helper imports at the top of the `mod tests` block.
+  - Doc links follow the call style: ``[`url::normalize_url`]``, not ``[`normalize_url`]``.
 - Avoid using `.clone()`.
 - No `.unwrap()` in production code. Catch all errors to avoid panics and crashes.
 - Never reference tickets (`T-07`, `docs/tickets/…`) or OpenSpec design decision IDs (`D6`, "design decision D11", "open question 1") in code, comments, docs, or tests. Tickets are temporary local files that are never pushed, and decision numbers are scoped to one change's `design.md` (archived afterwards), so both become dangling references. Write a short summary of the rule or rationale inline instead (e.g. "`last_fetch` is success-only, so `IS NULL` means never fetched" rather than "(D6)"). Spec references (`spec §4`, "`backoff` spec") are fine: specs are committed.
@@ -118,6 +122,7 @@ Commit messages follow the `feat: adding <thing>` style seen in history.
 
 - `metro --help` and `metro --version` route through clap **even with no subcommand** (`metro --help` invokes the CLI; `metro` alone invokes the TUI stub).
 - CLI global flags `-v/--verbose` and `--log` are accepted since M0 but still inert (not wired up yet); `--json` and `--db` are live.
+- `metro-core` has a `url` module and depends on the `url` crate. A file that imports the module (`use crate::url;`, to call `url::normalize_url()`) must import the crate's types with a leading `::` (`use ::url::Url;`), or the name `url` is ambiguous.
 - Exit codes: `0` ok, `1` generic error, `2` usage error, `3` not found, `4` network error, `5` partial success. Defined in `metro-core/src/error.rs`.
 - CI (`ci.yml`) runs on every push except to `main`, and on PRs to `main` / `develop`, across Linux + macOS + Windows. No local pre-commit hooks.
 - A push to `main` runs `release.yml`: validations (reusing `ci.yml`), multi-platform archives, tag `X.Y.Z` from `package.version`, GitHub release, `cargo publish --workspace` to crates.io, then a rebase of `develop` onto `main`. It fails early if the tag already exists, so bump the version before merging.

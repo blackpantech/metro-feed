@@ -9,11 +9,14 @@
 //!   explicit override (the CLI's `--db <path>` global flag) wins, otherwise
 //!   `metro.db` in the platform data directory ([`Config::data_dir`]).
 
-use crate::MetroError;
-use crate::config::Config;
-use crate::db::migrations::run_migrations;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
+
 use rusqlite::Connection;
-use std::path::{Path, PathBuf};
+
+use crate::{MetroError, config::Config};
 
 pub mod migrations;
 pub(crate) mod rows;
@@ -59,7 +62,7 @@ pub fn resolve_path(override_path: Option<&Path>) -> Result<PathBuf, MetroError>
 ///   database cannot be opened or configured, or a migration fails.
 pub fn open_migrated(path: &Path) -> Result<Connection, MetroError> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| {
+        fs::create_dir_all(parent).map_err(|e| {
             MetroError::Generic(format!(
                 "failed to create database directory {}: {e}",
                 parent.display()
@@ -67,7 +70,7 @@ pub fn open_migrated(path: &Path) -> Result<Connection, MetroError> {
         })?;
     }
     let mut conn = open(path)?;
-    run_migrations(&mut conn)?;
+    migrations::run_migrations(&mut conn)?;
     Ok(conn)
 }
 
@@ -117,13 +120,15 @@ pub fn open_in_memory() -> Result<Connection, MetroError> {
 
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
-    use super::*;
     use std::env;
+
+    use super::*;
+    use crate::test_utils;
 
     #[test]
     fn test_wal_mode() {
         let temp_path = env::temp_dir().join("metro_test_wal.db");
-        let _ = std::fs::remove_file(&temp_path); // Clean up if exists
+        let _ = fs::remove_file(&temp_path); // Clean up if exists
 
         let conn = open(&temp_path).unwrap();
 
@@ -133,7 +138,7 @@ mod tests {
 
         assert_eq!(result, "wal");
 
-        let _ = std::fs::remove_file(&temp_path);
+        let _ = fs::remove_file(&temp_path);
     }
 
     #[test]
@@ -153,7 +158,7 @@ mod tests {
 
     #[test]
     fn test_open_migrated_creates_parent_and_migrates() {
-        let dir = crate::test_utils::temp_db_path().with_extension("dir");
+        let dir = test_utils::temp_db_path().with_extension("dir");
         let path = dir.join("nested").join(DB_FILE_NAME);
 
         let conn = open_migrated(&path).unwrap();
@@ -165,13 +170,13 @@ mod tests {
         assert_eq!(migrations::get_version(&conn).unwrap(), 1);
         drop(conn);
 
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_foreign_keys_enabled() {
         let temp_path = env::temp_dir().join("metro_test_fk.db");
-        let _ = std::fs::remove_file(&temp_path);
+        let _ = fs::remove_file(&temp_path);
 
         let conn = open(&temp_path).unwrap();
 
@@ -187,6 +192,6 @@ mod tests {
         let result = conn.execute("INSERT INTO child (parent_id) VALUES (999)", []);
         assert!(result.is_err());
 
-        let _ = std::fs::remove_file(&temp_path);
+        let _ = fs::remove_file(&temp_path);
     }
 }

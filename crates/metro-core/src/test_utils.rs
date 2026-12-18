@@ -13,11 +13,14 @@
 //! - **SQL fixtures**: [`fixture_loader`] loads every `*.sql` file of a
 //!   directory.
 
-use std::env;
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    env, fs, io,
+    path::{Path, PathBuf},
+    process,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 /// Name of the repository-level directory holding shared test fixtures.
 const FIXTURES_DIR_NAME: &str = "test-fixtures";
@@ -48,13 +51,13 @@ fn uuid_simple() -> String {
         "{}_{}_{}_{sequence}",
         duration.as_secs(),
         duration.subsec_nanos(),
-        std::process::id()
+        process::id()
     )
 }
 
 /// Clean up a temporary database file.
 pub fn cleanup_temp_db(path: &PathBuf) {
-    let _ = std::fs::remove_file(path);
+    let _ = fs::remove_file(path);
 }
 
 /// Absolute path of the repository-level `test-fixtures/` directory.
@@ -84,7 +87,7 @@ pub fn fixture_path(name: &str) -> PathBuf {
 /// its message so a missing or misnamed fixture is easy to diagnose.
 pub fn load_fixture(name: &str) -> io::Result<Vec<u8>> {
     let path = fixture_path(name);
-    std::fs::read(&path).map_err(|error| {
+    fs::read(&path).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!("failed to read fixture {}: {error}", path.display()),
@@ -96,14 +99,14 @@ pub fn load_fixture(name: &str) -> io::Result<Vec<u8>> {
 ///
 /// Returns a map of fixture name to SQL content.
 #[must_use]
-pub fn fixture_loader(dir: &str) -> std::collections::HashMap<String, String> {
-    let mut fixtures = std::collections::HashMap::new();
+pub fn fixture_loader(dir: &str) -> HashMap<String, String> {
+    let mut fixtures = HashMap::new();
 
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|ext| ext == "sql")
-                && let Ok(content) = std::fs::read_to_string(&path)
+                && let Ok(content) = fs::read_to_string(&path)
             {
                 let name = path
                     .file_stem()
@@ -120,9 +123,10 @@ pub fn fixture_loader(dir: &str) -> std::collections::HashMap<String, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::ErrorKind;
+
     use super::*;
-    use crate::db::{migrations, open};
-    use migrations::run_migrations;
+    use crate::db::{self, migrations};
 
     #[test]
     fn test_temp_db_factory() {
@@ -139,8 +143,8 @@ mod tests {
         let path = temp_db_path();
 
         // Open and migrate
-        let mut conn = open(&path).unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open(&path).unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
 
         // Verify migrated
         let version = migrations::get_version(&conn).unwrap();
@@ -165,7 +169,7 @@ mod tests {
     #[test]
     fn test_load_missing_fixture_reports_path() {
         let error = load_fixture("does-not-exist.xml").unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(error.kind(), ErrorKind::NotFound);
         assert!(error.to_string().contains("does-not-exist.xml"));
     }
 }

@@ -1,8 +1,11 @@
 //! Configuration loading for Metro.
 
-use crate::MetroError;
+use std::{fs, path::PathBuf};
+
+use directories::BaseDirs;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+
+use crate::MetroError;
 
 /// Name of the per-application directory under the platform config and data
 /// roots (`$XDG_CONFIG_HOME/metro`, `$XDG_DATA_HOME/metro`, …).
@@ -28,7 +31,7 @@ impl Config {
     /// Config dir name: `metro` (matches the binary name, not project name).
     #[must_use]
     pub fn config_dir() -> Option<PathBuf> {
-        directories::BaseDirs::new().map(|d| d.config_dir().join(APP_DIR_NAME))
+        BaseDirs::new().map(|d| d.config_dir().join(APP_DIR_NAME))
     }
 
     /// Get the data directory path using the `directories` crate.
@@ -38,7 +41,7 @@ impl Config {
     /// on macOS and `%APPDATA%/metro` on Windows.
     #[must_use]
     pub fn data_dir() -> Option<PathBuf> {
-        directories::BaseDirs::new().map(|d| d.data_dir().join(APP_DIR_NAME))
+        BaseDirs::new().map(|d| d.data_dir().join(APP_DIR_NAME))
     }
 
     /// Get the path to the config file.
@@ -66,20 +69,20 @@ impl Config {
         // Try to load from file
         if let Some(path) = Self::config_path() {
             if path.exists() {
-                let content = std::fs::read_to_string(&path)
+                let content = fs::read_to_string(&path)
                     .map_err(|e| MetroError::Generic(format!("Failed to read config: {e}")))?;
                 let file_config: Config = toml::from_str(&content)?;
                 config = file_config;
             } else if bootstrap {
                 // Create config directory and file with defaults
                 if let Some(dir) = Self::config_dir() {
-                    std::fs::create_dir_all(&dir).map_err(|e| {
+                    fs::create_dir_all(&dir).map_err(|e| {
                         MetroError::Generic(format!("Failed to create config dir: {e}"))
                     })?;
                     let default_content = toml::to_string(&Config::default()).map_err(|e| {
                         MetroError::Generic(format!("Failed to serialize config: {e}"))
                     })?;
-                    std::fs::write(&path, default_content)
+                    fs::write(&path, default_content)
                         .map_err(|e| MetroError::Generic(format!("Failed to write config: {e}")))?;
                 }
             }

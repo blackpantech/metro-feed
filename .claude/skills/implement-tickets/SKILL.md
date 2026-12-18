@@ -22,6 +22,15 @@ Arguments: `$ARGUMENTS`
 | Commits                       | one per ticket, made by you                                                            |
 | Worktrees                     | `.claude/worktrees/<TICKET>` on branch `feat/<TICKET>`, managed by `scripts/worktree.sh` |
 | Checkpoints                   | after planning, and after each wave                                                    |
+| Formatting before commits     | `NIGHTLY_FMT` (below), before **every** commit you make                                 |
+
+`NIGHTLY_FMT` is:
+
+```sh
+cargo +nightly fmt --all -- --config imports_granularity=Crate,group_imports=StdExternalCrate
+```
+
+It merges each file's imports into one `use` per crate (`imports_granularity=Crate`) and groups them as std, then external crates, then `crate`/`self`/`super` (`group_imports=StdExternalCrate`). Both options are unstable, so they need the nightly rustfmt and stay out of a `rustfmt.toml` (stable `cargo fmt` would warn on them). Stable `cargo fmt --check`, which CI runs, accepts the result unchanged.
 
 `REPO` is the main checkout's absolute path (`git rev-parse --show-toplevel`). `WT` is `REPO/.claude/skills/implement-tickets/scripts/worktree.sh`.
 
@@ -29,7 +38,8 @@ Arguments: `$ARGUMENTS`
 
 1. `git -C REPO branch --show-current` must be `develop` and `git -C REPO status --porcelain` must be empty. If not, stop and tell the user.
 2. `.claude/worktrees/` must be gitignored (`git check-ignore -q .claude/worktrees/x`). If it is not, stop and ask the user to add it.
-3. List leftover worktrees (`git worktree list`). If any `feat/T-*` exist from an earlier run, ask whether to resume them or remove them.
+3. `cargo +nightly fmt --version` must succeed. If nightly rustfmt is missing, stop and ask the user to install it (`rustup toolchain install nightly --component rustfmt`).
+4. List leftover worktrees (`git worktree list`). If any `feat/T-*` exist from an earlier run, ask whether to resume them or remove them.
 
 ## Phase 1: Plan
 
@@ -111,9 +121,9 @@ Pass reports along **verbatim**. Do not summarize findings away.
 
 Do this for each approved ticket, one at a time, in ascending ticket order:
 
-1. In the worktree: check `git status --porcelain` shows only staged changes (`git add -A` if needed), then commit with the message below.
+1. In the worktree: run `NIGHTLY_FMT`, then `git add -A`, then check that `cargo fmt --all --check` (stable, as in CI) passes. Commit with the message below.
 2. In REPO on `develop`: `git cherry-pick feat/<TICKET>`.
-   - If a conflict involves only shared registration points, resolve it by keeping both sides (keep the ordering sensible, e.g. alphabetical `mod` lines), then `git add` and `git cherry-pick --continue`.
+   - If a conflict involves only shared registration points, resolve it by keeping both sides (keep the ordering sensible, e.g. alphabetical `mod` lines), run `NIGHTLY_FMT` in REPO so the merged imports are regrouped, then `git add` and `git cherry-pick --continue`.
    - Any other conflict → `git cherry-pick --abort`, keep the worktree, and report it at the checkpoint.
 3. `bash WT remove <TICKET>`.
 4. Mark the ticket done: insert `**Status**: Done (<short sha>)` after the `**Type**` line in the ticket file (it is gitignored, so this is local only).
@@ -125,7 +135,7 @@ Do this for each approved ticket, one at a time, in ascending ticket order:
 After every approved ticket of the wave is on `develop`, run the `validations-suite` skill in REPO **without fixing anything yourself**: just observe the results.
 
 - All green → go to 2.6.
-- Something fails → spawn a `ticket-developer` with `MODE: integration`, `WORKTREE: <REPO>`, `TICKET` set to the merged tickets, `OWNED_FILES` set to the failing files, and `FAILURE` set to the output. Review its staged diff with a `ticket-reviewer` (same loop and cap). Commit the result as `fix: <what was inconsistent>`, without ticket IDs.
+- Something fails → spawn a `ticket-developer` with `MODE: integration`, `WORKTREE: <REPO>`, `TICKET` set to the merged tickets, `OWNED_FILES` set to the failing files, and `FAILURE` set to the output. Review its staged diff with a `ticket-reviewer` (same loop and cap). Run `NIGHTLY_FMT` in REPO, `git add -A`, then commit the result as `fix: <what was inconsistent>`, without ticket IDs.
 
 ### 2.6 Wave checkpoint
 
@@ -152,7 +162,7 @@ After the last wave: list the commits made (`git log --oneline <start sha>..deve
 
 ## Rules for you
 
-- Never edit product code or tests yourself, and never resolve a non-registration conflict yourself. Developers do the work.
+- Never edit product code or tests yourself, and never resolve a non-registration conflict yourself. Developers do the work. The only code changes you make are `NIGHTLY_FMT` and registration-point conflict resolutions.
 - Never push, force anything, rewrite `develop` history, or touch `main`.
 - Never spawn more than 3 developer subagents at once (reviewers do not count, but stay reasonable). Three is a ceiling, not a target: one at a time is fine whenever you judge it better.
 - Keep your own context lean: use the reports the subagents send you. Do not read full diffs yourself unless you are resolving a registration conflict.

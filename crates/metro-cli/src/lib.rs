@@ -30,16 +30,20 @@
 //! - command failures are `MetroError`s, printed to stderr as
 //!   `metro: <error>` and mapped with `MetroError::exit_code`.
 
-use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::{
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+};
 
 use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use metro_core::MetroError;
 
-use crate::feeds::FeedsArgs;
-use crate::folders::FoldersArgs;
-use crate::output::{IgnoreBrokenPipe, Output, OutputFormat, write_error};
-use crate::refresh::{RefreshArgs, ViewArgs, run_refresh, run_view};
+use crate::{
+    feeds::FeedsArgs,
+    folders::FoldersArgs,
+    output::{IgnoreBrokenPipe, Output, OutputFormat},
+    refresh::{RefreshArgs, ViewArgs},
+};
 
 mod database;
 mod feeds;
@@ -103,15 +107,15 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    let stdout = std::io::stdout();
+    let stdout = io::stdout();
     let stdout_is_terminal = stdout.is_terminal();
     let mut out = IgnoreBrokenPipe::new(stdout.lock());
     // stderr is not locked for the whole run: the refresh progress line is
     // written from a helper thread through its own handle, which would
     // deadlock on a lock held here. `Stderr` is unbuffered, so the two
     // handles never interleave partial lines.
-    let mut err = std::io::stderr();
-    let mut progress = std::io::stderr();
+    let mut err = io::stderr();
+    let mut progress = io::stderr();
     let progress: Option<&mut (dyn Write + Send)> = if progress.is_terminal() {
         Some(&mut progress)
     } else {
@@ -137,13 +141,15 @@ fn execute(
 ) -> i32 {
     let result = match &cli.command {
         // `metro <global flags>` without a command: show the top-level help.
-        None => write!(out, "{}", Cli::command().render_help()).map_err(|e| write_error(&e)),
+        None => {
+            write!(out, "{}", Cli::command().render_help()).map_err(|e| output::write_error(&e))
+        }
         Some(command) => {
             let format = OutputFormat::select(cli.json, stdout_is_terminal);
             dispatch(cli, command, &mut Output::new(out, format), progress)
         }
     }
-    .and_then(|()| out.flush().map_err(|e| write_error(&e)));
+    .and_then(|()| out.flush().map_err(|e| output::write_error(&e)));
 
     match result {
         Ok(()) => MetroError::Ok.exit_code(),
@@ -179,23 +185,27 @@ fn dispatch(
             let mut conn = database::open(cli.db.as_deref())?;
             // `--json` output is for machines: no progress noise at all.
             let progress = progress.filter(|_| !cli.json);
-            run_refresh(args, &mut conn, output, progress)
+            refresh::run_refresh(args, &mut conn, output, progress)
         }
         Commands::View(args) => {
             let conn = database::open(cli.db.as_deref())?;
-            run_view(args, &conn, output)
+            refresh::run_view(args, &conn, output)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use clap::error::ErrorKind;
+
     use super::*;
 
     #[test]
     fn test_version_exits_successfully() {
         let err = Cli::try_parse_from(["metro", "--version"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert_eq!(err.kind(), ErrorKind::DisplayVersion);
         assert_eq!(err.exit_code(), MetroError::Ok.exit_code());
     }
 
@@ -216,7 +226,7 @@ mod tests {
         let cli =
             Cli::try_parse_from(["metro", "folders", "list", "--json", "--db", "x.db"]).unwrap();
         assert!(cli.json);
-        assert_eq!(cli.db.as_deref(), Some(std::path::Path::new("x.db")));
+        assert_eq!(cli.db.as_deref(), Some(Path::new("x.db")));
     }
 
     #[test]
@@ -231,7 +241,7 @@ mod tests {
     #[test]
     fn test_folders_help_works() {
         let err = Cli::try_parse_from(["metro", "folders", "--help"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         assert_eq!(err.exit_code(), 0);
         let help = err.to_string();
         for sub in ["list", "add", "rename", "remove"] {
@@ -242,7 +252,7 @@ mod tests {
     #[test]
     fn test_feeds_help_works() {
         let err = Cli::try_parse_from(["metro", "feeds", "--help"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         assert_eq!(err.exit_code(), 0);
         let help = err.to_string();
         for sub in ["add", "list", "remove", "move", "rename", "info"] {
@@ -250,7 +260,7 @@ mod tests {
         }
 
         let err = Cli::try_parse_from(["metro", "feeds", "add", "--help"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         let help = err.to_string();
         for flag in ["--folder", "--title", "--dry-run"] {
             assert!(help.contains(flag), "missing {flag} in:\n{help}");
@@ -264,7 +274,7 @@ mod tests {
             ("view", &["--all", "--unread", "--limit", "FEED_ID"][..]),
         ] {
             let err = Cli::try_parse_from(["metro", command, "--help"]).unwrap_err();
-            assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+            assert_eq!(err.kind(), ErrorKind::DisplayHelp);
             assert_eq!(err.exit_code(), 0);
             let help = err.to_string();
             for flag in flags {
@@ -296,7 +306,15 @@ mod tests {
 /// temporary on-disk database passed with `--db`.
 #[cfg(all(test, feature = "test-utils"))]
 mod end_to_end_tests {
-    use metro_core::test_utils::{cleanup_temp_db, temp_db_path};
+    use std::{
+        fs,
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        thread,
+    };
+
+    use metro_core::{db, store::feeds, test_utils};
+    use serde_json::Value;
 
     use super::*;
 
@@ -305,11 +323,11 @@ mod end_to_end_tests {
 
     impl Drop for TempDb {
         fn drop(&mut self) {
-            cleanup_temp_db(&self.0);
+            test_utils::cleanup_temp_db(&self.0);
             for suffix in ["-wal", "-shm"] {
                 let mut side = self.0.as_os_str().to_owned();
                 side.push(suffix);
-                let _ = std::fs::remove_file(side);
+                let _ = fs::remove_file(side);
             }
         }
     }
@@ -337,7 +355,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_folders_round_trip() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
 
         let run = metro(&db, &["folders", "add", "Tech"]);
         assert_eq!(run.code, 0, "{}", run.err);
@@ -350,7 +368,7 @@ mod end_to_end_tests {
         assert_eq!(run.code, 0, "{}", run.err);
 
         let run = metro(&db, &["--json", "folders", "list"]);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["name"], "Technology");
         assert_eq!(value["kind"], "feeds");
 
@@ -378,12 +396,9 @@ mod end_to_end_tests {
         routes: Vec<(&'static str, &'static str, &'static str, String)>,
         connections: usize,
     ) -> String {
-        use std::io::{BufRead, BufReader};
-        use std::net::TcpListener;
-
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             for stream in listener.incoming().take(connections) {
                 let Ok(mut stream) = stream else { return };
                 let mut reader = BufReader::new(&stream);
@@ -424,7 +439,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_add_with_autodiscovery_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         // Two requests: discovery (`/`), then the feed fetch (`/feed.xml`).
         let base = serve_blog();
 
@@ -436,7 +451,7 @@ mod end_to_end_tests {
         );
 
         let run = metro(&db, &["--json", "feeds", "list"]);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["url"], format!("{base}/feed.xml"));
         assert_eq!(value["kind"], "rss");
         assert_eq!(value["folder_name"], "Unsorted");
@@ -447,7 +462,7 @@ mod end_to_end_tests {
         assert_eq!(id, "f1");
         let run = metro(&db, &["--json", "feeds", "info", id]);
         assert_eq!(run.code, 0, "{}", run.err);
-        let info: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let info: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(info["id"], id);
 
         // Already subscribed: reported without any network access (the
@@ -491,7 +506,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_add_dry_run_and_failures_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         let base = serve(
             vec![
                 ("/feed.xml", "application/rss+xml", rss()),
@@ -531,7 +546,7 @@ mod end_to_end_tests {
     /// single request; a page without a feed link still exits 3.
     #[test]
     fn test_feeds_add_detects_feeds_by_body_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         let page = "<html><head><title>No feed</title></head><body></body></html>";
         // Exactly one request per `feeds add`: a second request for the
         // same feed would be refused once these three are served.
@@ -576,7 +591,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_usage_and_not_found_exit_codes() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         assert_eq!(metro(&db, &["feeds", "info", "f9"]).code, 3);
         assert_eq!(metro(&db, &["feeds", "remove", "f9"]).code, 3);
         assert_eq!(
@@ -602,15 +617,15 @@ mod end_to_end_tests {
     /// Subscribe to `urls` without network access (core `add_feed`), so a
     /// refresh can then hit feeds that would fail at `feeds add` time.
     fn add_feeds_offline(db: &TempDb, urls: &[String]) {
-        let mut conn = metro_core::db::open_migrated(&db.0).unwrap();
+        let mut conn = db::open_migrated(&db.0).unwrap();
         for url in urls {
-            metro_core::store::feeds::add_feed(&mut conn, url, None, None).unwrap();
+            feeds::add_feed(&mut conn, url, None, None).unwrap();
         }
     }
 
     #[test]
     fn test_refresh_and_view_exit_codes_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         // First refresh: 3 requests; second refresh: only the healthy feed
         // is due again (the failing ones are in backoff): 1 request.
         let base = serve_with_status(
@@ -655,7 +670,7 @@ mod end_to_end_tests {
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(run.out, format!("e1\t-\tunread\tOne\t{base}/1\n"));
         let run = metro(&db, &["--json", "view", "f1", "--unread"]);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["guid"], "g1");
         assert_eq!(value["id"], "e1");
         // The entry's `feed_id`, copied verbatim, addresses its feed again.
@@ -667,7 +682,7 @@ mod end_to_end_tests {
         // Failed feeds are now in backoff: skipped, not failures, exit 0.
         let run = metro(&db, &["--json", "refresh"]);
         assert_eq!(run.code, 0, "{}", run.err);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["fetched"], 1);
         assert_eq!(value["skipped"], 2);
         assert_eq!(value["feeds"][0]["id"], "f1");
@@ -683,7 +698,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_refresh_all_feeds_failing_exits_1_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         let base = serve_with_status(
             vec![(
                 "/error.xml",
@@ -715,7 +730,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_refresh_without_feeds_exits_0_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         let run = metro(&db, &["refresh"]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert!(run.out.starts_with("Refreshed 0 feeds"), "{}", run.out);
@@ -723,7 +738,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_folders_errors_map_to_exit_codes_on_stderr() {
-        let db = TempDb(temp_db_path());
+        let db = TempDb(test_utils::temp_db_path());
         assert_eq!(metro(&db, &["folders", "add", "Tech"]).code, 0);
 
         let duplicate = metro(&db, &["folders", "add", "tech"]);

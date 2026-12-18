@@ -7,7 +7,7 @@
 //! # Semantics
 //!
 //! - **Duplicate detection by normalized URL**: [`add_feed`] normalizes the
-//!   URL with [`normalize_url`] before storing or comparing it. A second
+//!   URL with [`url::normalize_url`] before storing or comparing it. A second
 //!   subscription with a URL that normalizes to the same value is reported as
 //!   a duplicate by returning the existing feed's ID ([`AddFeedOutcome`])
 //!   instead of creating a second row.
@@ -63,17 +63,20 @@
 //! [`crate::db::migrations::run_migrations`]); the functions in this module
 //! assume the `feeds`, `folders`, and `entries` tables exist.
 
-use std::collections::HashSet;
-use std::str::FromStr;
+use std::{collections::HashSet, str::FromStr};
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
+use rusqlite::{
+    Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::MetroError;
-use crate::db::rows::{feed_id_from_row_id, folder_id_from_row_id, timestamp_from_row};
-use crate::models::{Feed, FeedId, FeedKind, FolderId, FolderKind};
-use crate::store::folders::ensure_default;
-use crate::url::{UrlOrigin, normalize_url, url_origin};
+use crate::{
+    MetroError,
+    db::rows,
+    models::{Feed, FeedId, FeedKind, FolderId, FolderKind},
+    store::folders,
+    url::{self, UrlOrigin},
+};
 
 /// Result of [`add_feed`].
 ///
@@ -173,17 +176,17 @@ impl StoredFeed {
     /// Validate stored values and build a [`Feed`].
     fn into_feed(self) -> Result<Feed, MetroError> {
         Ok(Feed {
-            id: feed_id_from_row_id(self.id)?,
+            id: rows::feed_id_from_row_id(self.id)?,
             url: self.url,
             title: self.title,
             site_url: self.site_url,
             kind: feed_kind_from_text(&self.kind)?,
-            folder_id: folder_id_from_row_id(self.folder_id)?,
+            folder_id: rows::folder_id_from_row_id(self.folder_id)?,
             etag: self.etag,
             last_modified: self.last_modified,
-            last_fetch: timestamp_from_row(self.last_fetch)?,
+            last_fetch: rows::timestamp_from_row(self.last_fetch)?,
             error_state: self.error_state,
-            last_error_at: timestamp_from_row(self.last_error_at)?,
+            last_error_at: rows::timestamp_from_row(self.last_error_at)?,
         })
     }
 }
@@ -245,9 +248,9 @@ pub(crate) struct UrlPlaceholders {
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if `normalized_url` is not an absolute
-/// `http(s)` URL (it always is when produced by [`normalize_url`]).
+/// `http(s)` URL (it always is when produced by [`url::normalize_url`]).
 pub(crate) fn url_placeholders(normalized_url: &str) -> Result<UrlPlaceholders, MetroError> {
-    let UrlOrigin { host, origin } = url_origin(normalized_url)?;
+    let UrlOrigin { host, origin } = url::url_origin(normalized_url)?;
     Ok(UrlPlaceholders {
         title: host,
         site_url: origin,
@@ -288,13 +291,13 @@ pub(crate) fn find_feed_by_url(
             |row| row.get(0),
         )
         .optional()?;
-    row_id.map(feed_id_from_row_id).transpose()
+    row_id.map(rows::feed_id_from_row_id).transpose()
 }
 
 /// Column values for a new feed row, see [`insert_feed`].
 #[derive(Debug)]
 pub(crate) struct NewFeed<'a> {
-    /// URL already normalized with [`normalize_url`].
+    /// URL already normalized with [`url::normalize_url`].
     pub(crate) url: &'a str,
     /// Final display title.
     pub(crate) title: &'a str,
@@ -334,13 +337,13 @@ pub(crate) fn insert_feed(tx: &Transaction<'_>, feed: &NewFeed<'_>) -> Result<Fe
         ],
     )?;
 
-    feed_id_from_row_id(tx.last_insert_rowid())
+    rows::feed_id_from_row_id(tx.last_insert_rowid())
 }
 
 /// Add a feed subscription, or report the existing one when the URL is a
 /// duplicate.
 ///
-/// The URL is normalized with [`normalize_url`] before it is compared and
+/// The URL is normalized with [`url::normalize_url`] before it is compared and
 /// stored. A duplicate returns the existing feed's ID with
 /// [`AddFeedOutcome::created`] set to `false`; it never modifies the existing
 /// subscription.
@@ -365,7 +368,7 @@ pub fn add_feed(
     title: Option<&str>,
     folder_id: Option<FolderId>,
 ) -> Result<AddFeedOutcome, MetroError> {
-    let normalized = normalize_url(url)?;
+    let normalized = url::normalize_url(url)?;
     let placeholders = url_placeholders(&normalized)?;
     let explicit_title = validate_explicit_title(title)?;
     let title = explicit_title.unwrap_or(placeholders.title.as_str());
@@ -375,7 +378,7 @@ pub fn add_feed(
     // the subscription.
     let target_folder = match folder_id {
         Some(folder_id) => folder_id,
-        None => ensure_default(conn)?,
+        None => folders::ensure_default(conn)?,
     };
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -450,7 +453,7 @@ pub fn list_feeds(conn: &Connection, folder_id: Option<FolderId>) -> Result<Vec<
 fn query_feeds(
     conn: &Connection,
     sql: &str,
-    params: &[&dyn rusqlite::ToSql],
+    params: &[&dyn ToSql],
 ) -> Result<Vec<Feed>, MetroError> {
     let mut statement = conn.prepare(sql)?;
     let rows = statement.query_map(params, StoredFeed::from_row)?;
@@ -678,16 +681,16 @@ pub fn get_feed_info(conn: &Connection, id: FeedId) -> Result<FeedInfo, MetroErr
     };
 
     Ok(FeedInfo {
-        id: feed_id_from_row_id(feed_row_id)?,
+        id: rows::feed_id_from_row_id(feed_row_id)?,
         url,
         title,
         site_url,
         kind: feed_kind_from_text(&kind_text)?,
-        folder_id: folder_id_from_row_id(folder_row_id)?,
+        folder_id: rows::folder_id_from_row_id(folder_row_id)?,
         folder_name,
-        last_fetch: timestamp_from_row(last_fetch)?,
+        last_fetch: rows::timestamp_from_row(last_fetch)?,
         error_state,
-        last_error_at: timestamp_from_row(last_error_at)?,
+        last_error_at: rows::timestamp_from_row(last_error_at)?,
         entry_count: u64::try_from(entry_count).map_err(|_| {
             MetroError::Generic(format!(
                 "negative entry count {entry_count} stored in database"
@@ -699,14 +702,12 @@ pub fn get_feed_info(conn: &Connection, id: FeedId) -> Result<FeedInfo, MetroErr
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db::migrations::run_migrations;
-    use crate::db::open_in_memory;
-    use crate::store::folders::{create_folder, list_folders};
+    use crate::db::{self, migrations};
 
     /// Open a migrated in-memory database for feed tests.
     fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
         conn
     }
 
@@ -748,7 +749,7 @@ mod tests {
         assert_eq!(feeds[0].site_url(), "https://example.com");
         assert_eq!(feeds[0].kind(), FeedKind::Rss);
 
-        let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
+        let folders = folders::list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(folders.len(), 1);
         assert_eq!(folders[0].name(), "Unsorted");
         assert_eq!(feeds[0].folder_id(), folders[0].id());
@@ -757,7 +758,7 @@ mod tests {
     #[test]
     fn test_add_feed_with_title_and_explicit_folder() {
         let mut conn = test_conn();
-        let folder_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        let folder_id = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         let outcome = add_feed(
             &mut conn,
@@ -839,7 +840,7 @@ mod tests {
     #[test]
     fn test_add_feed_to_saved_folder_rejected() {
         let mut conn = test_conn();
-        let saved_id = create_folder(&mut conn, "Saved", FolderKind::Saved).unwrap();
+        let saved_id = folders::create_folder(&mut conn, "Saved", FolderKind::Saved).unwrap();
 
         assert!(matches!(
             add_feed(
@@ -873,8 +874,8 @@ mod tests {
     #[test]
     fn test_list_feeds_sorted_by_folder_then_title() {
         let mut conn = test_conn();
-        let zeta_id = create_folder(&mut conn, "Zeta", FolderKind::Feeds).unwrap();
-        let alpha_id = create_folder(&mut conn, "Alpha", FolderKind::Feeds).unwrap();
+        let zeta_id = folders::create_folder(&mut conn, "Zeta", FolderKind::Feeds).unwrap();
+        let alpha_id = folders::create_folder(&mut conn, "Alpha", FolderKind::Feeds).unwrap();
 
         add_feed(
             &mut conn,
@@ -908,8 +909,8 @@ mod tests {
     #[test]
     fn test_list_feeds_filters_by_folder() {
         let mut conn = test_conn();
-        let first = create_folder(&mut conn, "First", FolderKind::Feeds).unwrap();
-        let second = create_folder(&mut conn, "Second", FolderKind::Feeds).unwrap();
+        let first = folders::create_folder(&mut conn, "First", FolderKind::Feeds).unwrap();
+        let second = folders::create_folder(&mut conn, "Second", FolderKind::Feeds).unwrap();
 
         add_feed(&mut conn, "https://example.com/one.xml", None, Some(first)).unwrap();
         add_feed(&mut conn, "https://example.com/two.xml", None, Some(second)).unwrap();
@@ -975,7 +976,7 @@ mod tests {
     #[test]
     fn test_move_feed_to_another_folder() {
         let mut conn = test_conn();
-        let target = create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
+        let target = folders::create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
 
         move_feed(&mut conn, outcome.id, target).unwrap();
@@ -989,7 +990,7 @@ mod tests {
     fn test_move_feed_missing_feed_or_folder_not_found() {
         let mut conn = test_conn();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
-        let target = create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
+        let target = folders::create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
 
         assert!(matches!(
             move_feed(&mut conn, FeedId::new(999), target),
@@ -1004,7 +1005,7 @@ mod tests {
     #[test]
     fn test_move_feed_to_saved_folder_rejected() {
         let mut conn = test_conn();
-        let saved_id = create_folder(&mut conn, "Saved", FolderKind::Saved).unwrap();
+        let saved_id = folders::create_folder(&mut conn, "Saved", FolderKind::Saved).unwrap();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
 
         assert!(matches!(
@@ -1052,7 +1053,7 @@ mod tests {
     #[test]
     fn test_move_feeds_moves_all_or_nothing() {
         let mut conn = test_conn();
-        let target = create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
+        let target = folders::create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
         let one = add_feed(&mut conn, "https://example.com/one.xml", None, None).unwrap();
         let two = add_feed(&mut conn, "https://example.com/two.xml", None, None).unwrap();
 
@@ -1104,7 +1105,7 @@ mod tests {
     #[test]
     fn test_get_feed_info_returns_complete_metadata() {
         let mut conn = test_conn();
-        let folder_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        let folder_id = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let outcome = add_feed(
             &mut conn,
             "https://example.com/feed.xml",

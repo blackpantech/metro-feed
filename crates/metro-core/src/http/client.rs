@@ -3,7 +3,7 @@
 //! This module implements the `feed-fetching` capability of the M1 milestone:
 //! it downloads a feed over HTTP with [`ureq`], honours cached validators
 //! (`ETag` / `Last-Modified`) through conditional GET, and hands the body to
-//! [`parse_feed`] (see [`crate::parse`] for how entries are normalized).
+//! [`parse::parse_feed`] (see [`crate::parse`] for how entries are normalized).
 //!
 //! # Conditional GET
 //!
@@ -53,11 +53,13 @@
 
 use std::time::Duration;
 
-use ureq::ResponseExt;
+use ureq::{Agent, ResponseExt, http::Response};
 use url::Url;
 
-use crate::MetroError;
-use crate::parse::{FeedMetadata, FetchedEntry, parse_feed};
+use crate::{
+    MetroError,
+    parse::{self, FeedMetadata, FetchedEntry},
+};
 
 /// Default connect timeout for feed requests.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -173,7 +175,7 @@ impl FetchedDocument {
     /// document back, so the caller can still inspect it (for example scan
     /// it as HTML) without downloading it again.
     pub fn into_feed(self) -> Result<FetchResult, NotAFeed> {
-        match parse_feed(&self.body, Some(&self.final_url)) {
+        match parse::parse_feed(&self.body, Some(&self.final_url)) {
             Ok((feed, entries)) => Ok(FetchResult {
                 status: FetchStatus::Modified,
                 feed: Some(feed),
@@ -214,13 +216,13 @@ enum RawResponse {
 
 /// Reusable feed fetcher.
 ///
-/// A `Fetcher` owns a configured [`ureq::Agent`], so reusing one across many
+/// A `Fetcher` owns a configured [`Agent`], so reusing one across many
 /// fetches shares its connection pool. It is `Send + Sync` and can be shared
 /// by reference between worker threads.
 #[derive(Debug)]
 pub struct Fetcher {
     /// HTTP agent configured from a [`FetchConfig`].
-    agent: ureq::Agent,
+    agent: Agent,
     /// Maximum accepted body size, applied when reading each response.
     max_body_bytes: u64,
 }
@@ -235,7 +237,7 @@ impl Fetcher {
     /// Build a fetcher with the given limits.
     #[must_use]
     pub fn new(config: FetchConfig) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let agent: Agent = Agent::config_builder()
             .timeout_connect(Some(config.connect_timeout))
             .timeout_recv_response(Some(config.read_timeout))
             .timeout_recv_body(Some(config.read_timeout))
@@ -436,7 +438,7 @@ fn network_error(url: &str, error: &ureq::Error) -> MetroError {
 }
 
 /// Read a response header as an owned, non-empty string.
-fn header_value<B>(response: &ureq::http::Response<B>, name: &str) -> Option<String> {
+fn header_value<B>(response: &Response<B>, name: &str) -> Option<String> {
     response
         .headers()
         .get(name)
@@ -448,16 +450,19 @@ fn header_value<B>(response: &ureq::http::Response<B>, name: &str) -> Option<Str
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        fmt::Write as _,
+        io::{BufRead, BufReader, Write},
+        net::{TcpListener, TcpStream},
+        sync::mpsc::{self, Receiver},
+        thread,
+    };
+
     use super::*;
-
-    use std::fmt::Write as _;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::sync::mpsc;
-    use std::thread;
-
-    use crate::models::FeedKind;
-    use crate::parse::samples::{ATOM_FEED, RSS_FEED};
+    use crate::{
+        models::FeedKind,
+        parse::samples::{ATOM_FEED, RSS_FEED},
+    };
 
     /// A canned HTTP response written by the test server.
     struct Reply {
@@ -488,7 +493,7 @@ mod tests {
     /// Each request's lowercase header block is sent on the returned channel
     /// before `respond` builds the reply, so tests can assert on what the
     /// fetcher sent. Returns the server base URL (`http://127.0.0.1:<port>`).
-    fn serve<F>(connections: usize, respond: F) -> (String, mpsc::Receiver<String>)
+    fn serve<F>(connections: usize, respond: F) -> (String, Receiver<String>)
     where
         F: Fn(&str) -> Reply + Send + 'static,
     {

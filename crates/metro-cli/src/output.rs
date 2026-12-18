@@ -35,9 +35,13 @@
 //! Write failures (closed pipe, full disk) surface as
 //! [`MetroError::Generic`], exit code 1.
 
-use std::borrow::Cow;
-use std::io::{ErrorKind, Write};
+use std::{
+    borrow::Cow,
+    io::{self, ErrorKind, Write},
+    iter,
+};
 
+use jiff::Timestamp;
 use metro_core::MetroError;
 use serde::Serialize;
 
@@ -85,7 +89,7 @@ pub fn sanitize(text: &str) -> Cow<'_, str> {
 }
 
 /// Map a write failure to the core error type (exit code 1).
-pub fn write_error(err: &std::io::Error) -> MetroError {
+pub fn write_error(err: &io::Error) -> MetroError {
     MetroError::Generic(format!("failed to write output: {err}"))
 }
 
@@ -96,7 +100,7 @@ pub fn write_error(err: &std::io::Error) -> MetroError {
 pub fn format_timestamp(seconds: u64) -> String {
     i64::try_from(seconds)
         .ok()
-        .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
+        .and_then(|seconds| Timestamp::from_second(seconds).ok())
         .map_or_else(|| seconds.to_string(), |timestamp| timestamp.to_string())
 }
 
@@ -134,14 +138,14 @@ impl<W: Write> IgnoreBrokenPipe<W> {
 }
 
 impl<W: Write> Write for IgnoreBrokenPipe<W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self.inner.write(buf) {
             Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(buf.len()),
             other => other,
         }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         match self.inner.flush() {
             Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(()),
             other => other,
@@ -309,7 +313,7 @@ impl<'w> Output<'w> {
                     let width = widths.get(col).copied().unwrap_or(0);
                     let padding = width.saturating_sub(field.chars().count());
                     line.push_str(field);
-                    line.extend(std::iter::repeat_n(' ', padding));
+                    line.extend(iter::repeat_n(' ', padding));
                     line.push_str(HUMAN_COLUMN_GAP);
                 }
             }
@@ -321,6 +325,8 @@ impl<'w> Output<'w> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     #[derive(Serialize)]
@@ -351,11 +357,11 @@ mod tests {
     struct ClosedPipe;
 
     impl Write for ClosedPipe {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
             Err(ErrorKind::BrokenPipe.into())
         }
 
-        fn flush(&mut self) -> std::io::Result<()> {
+        fn flush(&mut self) -> io::Result<()> {
             Err(ErrorKind::BrokenPipe.into())
         }
     }
@@ -389,7 +395,7 @@ mod tests {
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
         for line in lines {
-            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            let value: Value = serde_json::from_str(line).unwrap();
             assert!(value.is_object());
         }
         assert!(text.contains(r#""name":"b\tc""#));

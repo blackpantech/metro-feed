@@ -4,20 +4,26 @@
 //! the network), builders for canned [`FetchResult`]s, and small database
 //! helpers.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::thread;
-use std::time::Duration;
+use std::{
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::Duration,
+};
 
+use jiff::Timestamp;
 use rusqlite::{Connection, params};
 
-use crate::MetroError;
-use crate::db::migrations::run_migrations;
-use crate::db::open_in_memory;
-use crate::feed_sync::FeedFetcher;
-use crate::http::client::{FetchResult, FetchStatus};
-use crate::models::{FeedId, FeedKind};
-use crate::parse::{FeedMetadata, FetchedEntry};
+use crate::{
+    MetroError,
+    db::{self, migrations},
+    feed_sync::FeedFetcher,
+    http::client::{FetchResult, FetchStatus},
+    models::{FeedId, FeedKind},
+    parse::{FeedMetadata, FetchedEntry},
+};
 
 /// One recorded call to [`MockFetcher::fetch`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,8 +102,8 @@ where
 
 /// Open a migrated in-memory database.
 pub(crate) fn test_conn() -> Connection {
-    let mut conn = open_in_memory().unwrap();
-    run_migrations(&mut conn).unwrap();
+    let mut conn = db::open_in_memory().unwrap();
+    migrations::run_migrations(&mut conn).unwrap();
     conn
 }
 
@@ -128,7 +134,7 @@ pub(crate) fn entry_count(conn: &Connection, feed_id: FeedId) -> i64 {
 /// guidless fixture entries identical across calls.
 pub(crate) fn recent_published() -> u64 {
     static PUBLISHED: OnceLock<u64> = OnceLock::new();
-    *PUBLISHED.get_or_init(|| u64::try_from(jiff::Timestamp::now().as_second() - 86_400).unwrap())
+    *PUBLISHED.get_or_init(|| u64::try_from(Timestamp::now().as_second() - 86_400).unwrap())
 }
 
 /// A fetched entry with a guid and optional URL, published recently (see

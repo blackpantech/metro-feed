@@ -79,23 +79,26 @@
 //! Feed titles and URLs come from remote documents; the shared [`Output`]
 //! sanitizes them before printing (terminal control sequences are removed).
 
-use std::borrow::Cow;
-use std::collections::HashMap;
+use std::{borrow::Cow, collections::HashMap};
 
 use clap::{Args, Subcommand};
-use metro_core::MetroError;
-use metro_core::feed_sync::{FeedFetcher, FeedPreview, SubscribeOutcome, subscribe_url};
-use metro_core::http::client::Fetcher;
-use metro_core::http::discovery::{FeedDiscoverer, HttpDiscoverer};
-use metro_core::models::{Feed, FeedId, Folder, FolderId, FolderKind};
-use metro_core::store::feeds::{
-    FeedInfo, get_feed_info, list_feeds, move_feeds, remove_feeds, rename_feed,
+use metro_core::{
+    MetroError,
+    feed_sync::{self, FeedFetcher, FeedPreview, SubscribeOutcome},
+    http::{
+        client::Fetcher,
+        discovery::{FeedDiscoverer, HttpDiscoverer},
+    },
+    models::{Feed, FeedId, Folder, FolderId, FolderKind},
+    store::{
+        feeds::{self, FeedInfo},
+        folders::{self, DEFAULT_FOLDER_NAME},
+    },
 };
-use metro_core::store::folders::{DEFAULT_FOLDER_NAME, find_folder, list_folders};
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::output::{Output, format_timestamp, plural};
+use crate::output::{self, Output};
 
 /// Arguments of `metro feeds`.
 #[derive(Debug, Args)]
@@ -244,10 +247,10 @@ fn add<D: FeedDiscoverer, F: FeedFetcher>(
     let folder = args
         .folder
         .as_deref()
-        .map(|name| find_folder(conn, name, FolderKind::Feeds))
+        .map(|name| folders::find_folder(conn, name, FolderKind::Feeds))
         .transpose()?;
 
-    let outcome = subscribe_url(
+    let outcome = feed_sync::subscribe_url(
         conn,
         discoverer,
         fetcher,
@@ -261,13 +264,13 @@ fn add<D: FeedDiscoverer, F: FeedFetcher>(
         SubscribeOutcome::Subscribed {
             id, new_entries, ..
         } => {
-            let feed = get_feed_info(conn, id)?;
+            let feed = feeds::get_feed_info(conn, id)?;
             let message = format!(
                 "Subscribed to {} \"{}\" ({}, {new_entries} new {}) in folder \"{}\"",
                 feed.id,
                 feed.title,
                 feed.kind,
-                plural(new_entries, "entry", "entries"),
+                output::plural(new_entries, "entry", "entries"),
                 feed.folder_name
             );
             output.outcome(
@@ -279,7 +282,7 @@ fn add<D: FeedDiscoverer, F: FeedFetcher>(
             )
         }
         SubscribeOutcome::Duplicate { id } => {
-            let feed = get_feed_info(conn, id)?;
+            let feed = feeds::get_feed_info(conn, id)?;
             let message = format!(
                 "Already subscribed: {} \"{}\" in folder \"{}\" ({})",
                 feed.id, feed.title, feed.folder_name, feed.url
@@ -294,7 +297,7 @@ fn add<D: FeedDiscoverer, F: FeedFetcher>(
                 feed.title,
                 feed.kind,
                 feed.entry_count,
-                plural(feed.entry_count, "entry", "entries"),
+                output::plural(feed.entry_count, "entry", "entries"),
                 feed.url
             );
             output.outcome(
@@ -315,8 +318,8 @@ fn list(
     folder: Option<&str>,
 ) -> Result<(), MetroError> {
     if let Some(name) = folder {
-        let folder = find_folder(conn, name, FolderKind::Feeds)?;
-        let feeds = list_feeds(conn, Some(folder.id()))?;
+        let folder = folders::find_folder(conn, name, FolderKind::Feeds)?;
+        let feeds = feeds::list_feeds(conn, Some(folder.id()))?;
         let records: Vec<ListedFeed<'_>> = feeds
             .iter()
             .map(|feed| ListedFeed {
@@ -329,12 +332,12 @@ fn list(
 
     // `list_feeds` already orders feeds by folder name then title; the folder
     // names come from the same database, so every feed's folder is present.
-    let folders = list_folders(conn, FolderKind::Feeds)?;
+    let folders = folders::list_folders(conn, FolderKind::Feeds)?;
     let names: HashMap<FolderId, &str> = folders
         .iter()
         .map(|folder| (folder.id(), folder.name()))
         .collect();
-    let feeds = list_feeds(conn, None)?;
+    let feeds = feeds::list_feeds(conn, None)?;
     let records = feeds
         .iter()
         .map(|feed| {
@@ -370,13 +373,13 @@ fn remove(
     output: &mut Output<'_>,
     ids: &[FeedId],
 ) -> Result<(), MetroError> {
-    for feed in remove_feeds(conn, ids)? {
+    for feed in feeds::remove_feeds(conn, ids)? {
         let message = format!(
             "Removed feed {} \"{}\" and its {} {}",
             feed.id,
             feed.title,
             feed.entry_count,
-            plural(feed.entry_count, "entry", "entries")
+            output::plural(feed.entry_count, "entry", "entries")
         );
         output.outcome(&feed, &message)?;
     }
@@ -390,8 +393,8 @@ fn move_to(
     ids: &[FeedId],
     folder: &str,
 ) -> Result<(), MetroError> {
-    let folder = find_folder(conn, folder, FolderKind::Feeds)?;
-    for feed in move_feeds(conn, ids, folder.id())? {
+    let folder = folders::find_folder(conn, folder, FolderKind::Feeds)?;
+    for feed in feeds::move_feeds(conn, ids, folder.id())? {
         let message = format!(
             "Moved feed {} \"{}\" to folder \"{}\"",
             feed.id, feed.title, feed.folder_name
@@ -408,9 +411,9 @@ fn rename(
     id: FeedId,
     title: &str,
 ) -> Result<(), MetroError> {
-    rename_feed(conn, id, title)?;
+    feeds::rename_feed(conn, id, title)?;
     // Re-read so the result carries the title exactly as stored (trimmed).
-    let feed = get_feed_info(conn, id)?;
+    let feed = feeds::get_feed_info(conn, id)?;
     let message = format!("Renamed feed {} to \"{}\"", feed.id, feed.title);
     output.outcome(&feed, &message)
 }
@@ -419,13 +422,13 @@ fn rename(
 /// `never` when unset.
 fn timestamp_or_never(seconds: Option<u64>) -> Cow<'static, str> {
     seconds.map_or(Cow::Borrowed("never"), |at| {
-        Cow::Owned(format_timestamp(at))
+        Cow::Owned(output::format_timestamp(at))
     })
 }
 
 /// `feeds info`: labelled metadata of one feed.
 fn info(conn: &Connection, output: &mut Output<'_>, id: FeedId) -> Result<(), MetroError> {
-    let feed = get_feed_info(conn, id)?;
+    let feed = feeds::get_feed_info(conn, id)?;
     let fields = [
         ("ID", Cow::Owned(feed.id.to_string())),
         ("Title", Cow::Borrowed(feed.title.as_str())),
@@ -446,6 +449,8 @@ fn info(conn: &Connection, output: &mut Output<'_>, id: FeedId) -> Result<(), Me
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use clap::Parser;
 
     use super::*;
@@ -462,7 +467,7 @@ mod tests {
 
     /// Parse `metro <args>` and return the usage error's exit code.
     fn parse_error_code(args: &[&str]) -> i32 {
-        let command_line = std::iter::once("metro").chain(args.iter().copied());
+        let command_line = iter::once("metro").chain(args.iter().copied());
         Cli::try_parse_from(command_line).unwrap_err().exit_code()
     }
 
@@ -580,13 +585,16 @@ mod tests {
 mod command_tests {
     use std::sync::Mutex;
 
-    use metro_core::db::migrations::run_migrations;
-    use metro_core::db::open_in_memory;
-    use metro_core::http::client::{FetchResult, FetchStatus};
-    use metro_core::http::discovery::Discovery;
-    use metro_core::models::FeedKind;
-    use metro_core::parse::{FeedMetadata, FetchedEntry};
-    use metro_core::store::folders::create_folder;
+    use metro_core::{
+        db::{self, migrations},
+        http::{
+            client::{FetchResult, FetchStatus},
+            discovery::Discovery,
+        },
+        models::FeedKind,
+        parse::{FeedMetadata, FetchedEntry},
+    };
+    use serde_json::Value;
 
     use super::*;
     use crate::output::OutputFormat;
@@ -595,8 +603,8 @@ mod command_tests {
     const HOMEPAGE: &str = "https://atom.example.com";
 
     fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
         conn
     }
 
@@ -730,7 +738,7 @@ mod command_tests {
             &MockFetcher::new(atom_result),
         )
         .unwrap();
-        let value: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(text.trim_end()).unwrap();
         value["id"].as_str().unwrap().parse().unwrap()
     }
 
@@ -751,7 +759,7 @@ mod command_tests {
             text,
             "Subscribed to f1 \"Atom Blog\" (atom, 2 new entries) in folder \"Unsorted\"\n"
         );
-        let info = get_feed_info(&conn, FeedId(1)).unwrap();
+        let info = feeds::get_feed_info(&conn, FeedId(1)).unwrap();
         assert_eq!(info.kind, FeedKind::Atom);
         assert_eq!(info.entry_count, 2);
         // A direct feed URL is requested exactly once.
@@ -761,7 +769,7 @@ mod command_tests {
     #[test]
     fn test_add_with_autodiscovery_folder_and_title_json() {
         let mut conn = test_conn();
-        create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let args = AddArgs {
             url: HOMEPAGE.to_string(),
             folder: Some("tech".to_string()),
@@ -774,7 +782,7 @@ mod command_tests {
 
         // The homepage, then the feed it advertises.
         assert_eq!(network.calls(), 2);
-        let value: serde_json::Value = serde_json::from_str(text.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(text.trim_end()).unwrap();
         assert_eq!(value["status"], "subscribed");
         assert_eq!(value["url"], FEED_URL);
         assert_eq!(value["title"], "Mine");
@@ -787,7 +795,7 @@ mod command_tests {
     #[test]
     fn test_add_duplicate_reports_existing_feed() {
         let mut conn = test_conn();
-        create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let id = subscribe(&mut conn, FEED_URL, Some("Tech"));
         let fetcher = MockFetcher::new(atom_result);
 
@@ -804,10 +812,10 @@ mod command_tests {
             format!("Already subscribed: {id} \"Atom Blog\" in folder \"Tech\" ({FEED_URL})\n")
         );
         assert_eq!(fetcher.calls(), 0);
-        assert_eq!(list_feeds(&conn, None).unwrap().len(), 1);
+        assert_eq!(feeds::list_feeds(&conn, None).unwrap().len(), 1);
 
         let json = exec_add(&mut conn, OutputFormat::Json, &add_args(FEED_URL), &fetcher).unwrap();
-        let value: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(json.trim_end()).unwrap();
         assert_eq!(value["status"], "duplicate");
         assert_eq!(value["id"], id.to_string());
     }
@@ -840,15 +848,15 @@ mod command_tests {
             &MockFetcher::new(atom_result),
         )
         .unwrap();
-        let value: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(json.trim_end()).unwrap();
         assert_eq!(value["status"], "dry_run");
         assert_eq!(value["kind"], "atom");
         assert_eq!(value["site_url"], "https://atom.example.com/");
         assert_eq!(value["entry_count"], 2);
         assert_eq!(value["folder_name"], "Unsorted");
 
-        assert_eq!(list_feeds(&conn, None).unwrap(), []);
-        assert_eq!(list_folders(&conn, FolderKind::Feeds).unwrap(), []);
+        assert_eq!(feeds::list_feeds(&conn, None).unwrap(), []);
+        assert_eq!(folders::list_folders(&conn, FolderKind::Feeds).unwrap(), []);
     }
 
     #[test]
@@ -869,7 +877,7 @@ mod command_tests {
             exec_add(&mut conn, OutputFormat::Human, &add_args(FEED_URL), &parse).unwrap_err();
         assert_eq!(err.exit_code(), 1, "{err}");
 
-        assert_eq!(list_feeds(&conn, None).unwrap(), []);
+        assert_eq!(feeds::list_feeds(&conn, None).unwrap(), []);
     }
 
     #[test]
@@ -901,7 +909,7 @@ mod command_tests {
     #[test]
     fn test_list_grouped_flat_and_json() {
         let mut conn = test_conn();
-        create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let unsorted = subscribe(&mut conn, "https://a.example.com/feed.xml", None);
         let tech = subscribe(&mut conn, "https://b.example.com/feed.xml", Some("Tech"));
 
@@ -938,7 +946,7 @@ mod command_tests {
             FeedsCommand::List { folder: None },
         )
         .unwrap();
-        let values: Vec<serde_json::Value> = json
+        let values: Vec<Value> = json
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();
@@ -988,7 +996,7 @@ mod command_tests {
         )
         .unwrap_err();
         assert_eq!(err.exit_code(), 3, "{err}");
-        assert_eq!(list_feeds(&conn, None).unwrap().len(), 2);
+        assert_eq!(feeds::list_feeds(&conn, None).unwrap().len(), 2);
 
         let text = exec(
             &mut conn,
@@ -1005,14 +1013,14 @@ mod command_tests {
                  Removed feed {two} \"Atom Blog\" and its 2 entries\n"
             )
         );
-        assert_eq!(list_feeds(&conn, None).unwrap(), []);
+        assert_eq!(feeds::list_feeds(&conn, None).unwrap(), []);
     }
 
     #[test]
     fn test_move_feeds() {
         let mut conn = test_conn();
-        create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
-        create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+        folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        folders::create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
         let id = subscribe(&mut conn, FEED_URL, None);
 
         let text = exec(
@@ -1028,7 +1036,7 @@ mod command_tests {
             text,
             format!("Moved feed {id} \"Atom Blog\" to folder \"Tech\"\n")
         );
-        assert_eq!(get_feed_info(&conn, id).unwrap().folder_name, "Tech");
+        assert_eq!(feeds::get_feed_info(&conn, id).unwrap().folder_name, "Tech");
 
         // Saved folders are another namespace: not found as a feed folder.
         let err = exec(
@@ -1105,7 +1113,7 @@ mod command_tests {
         assert_eq!(info.id, id);
         assert_eq!(info.error_state.as_deref(), Some("HTTP 500"));
         assert_eq!(info.last_error_at, Some(1_767_315_600));
-        let raw: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap();
+        let raw: Value = serde_json::from_str(json.trim_end()).unwrap();
         assert_eq!(raw["last_error_at"], 1_767_315_600);
 
         let missing = exec(
@@ -1119,7 +1127,7 @@ mod command_tests {
     #[test]
     fn test_info_never_fetched_feed() {
         let mut conn = test_conn();
-        metro_core::store::feeds::add_feed(&mut conn, FEED_URL, None, None).unwrap();
+        feeds::add_feed(&mut conn, FEED_URL, None, None).unwrap();
 
         let text = exec(
             &mut conn,
@@ -1137,7 +1145,7 @@ mod command_tests {
             FeedsCommand::Info { id: FeedId(1) },
         )
         .unwrap();
-        let raw: serde_json::Value = serde_json::from_str(json.trim_end()).unwrap();
+        let raw: Value = serde_json::from_str(json.trim_end()).unwrap();
         assert!(raw["last_error_at"].is_null(), "{json}");
     }
 }

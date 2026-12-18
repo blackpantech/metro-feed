@@ -44,7 +44,7 @@
 //! pages that advertise both RSS and Atom return whichever appears first in
 //! the markup. Relative `href` values are resolved against the URL of the
 //! response after redirects, which is what a browser would do. Accepted
-//! feed URLs are normalized with [`normalize_url`] so they match the form
+//! feed URLs are normalized with [`url::normalize_url`] so they match the form
 //! stored by the feed management API. The body is decoded as UTF-8 for the
 //! scan, replacing invalid sequences.
 //!
@@ -81,12 +81,14 @@
 
 use std::time::Duration;
 
+use ::url::Url;
 use scraper::{Html, Selector};
-use url::Url;
 
-use crate::MetroError;
-use crate::http::client::{FetchConfig, FetchResult, FetchedDocument, Fetcher, NotAFeed};
-use crate::url::normalize_url;
+use crate::{
+    MetroError,
+    http::client::{FetchConfig, FetchResult, FetchedDocument, Fetcher, NotAFeed},
+    url,
+};
 
 /// Media types accepted on `<link type="...">` tags for feed autodiscovery.
 const FEED_LINK_TYPES: &[&str] = &[
@@ -337,7 +339,7 @@ fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroErro
         // Normalization both validates the URL and returns it in the canonical
         // form used by the feed management API. A link that fails validation is
         // skipped so the next candidate can be considered.
-        if let Ok(normalized) = normalize_url(resolved.as_str()) {
+        if let Ok(normalized) = url::normalize_url(resolved.as_str()) {
             return Ok(Some(normalized));
         }
     }
@@ -352,8 +354,17 @@ fn is_alternate(token: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        thread,
+    };
 
+    use super::*;
     use crate::http::client::FetchStatus;
 
     /// Wrap a fragment of markup in a minimal HTML document.
@@ -514,10 +525,7 @@ mod tests {
     /// Spawn a local HTTP server answering every request with `200 OK`, the
     /// given `Content-Type`, an `ETag`, and `body`. Returns the base URL and
     /// a counter of requests served.
-    fn serve(
-        content_type: &'static str,
-        body: &'static str,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    fn serve(content_type: &'static str, body: &'static str) -> (String, Arc<AtomicUsize>) {
         serve_status("200 OK", content_type, body)
     }
 
@@ -526,17 +534,12 @@ mod tests {
         status: &'static str,
         content_type: &'static str,
         body: &'static str,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        use std::io::{BufRead, BufReader, Write};
-        use std::net::TcpListener;
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
+    ) -> (String, Arc<AtomicUsize>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let served = Arc::new(AtomicUsize::new(0));
         let counter = Arc::clone(&served);
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
                 let mut reader = BufReader::new(&stream);
@@ -567,8 +570,8 @@ mod tests {
         })
     }
 
-    fn served(counter: &std::sync::atomic::AtomicUsize) -> usize {
-        counter.load(std::sync::atomic::Ordering::SeqCst)
+    fn served(counter: &AtomicUsize) -> usize {
+        counter.load(Ordering::SeqCst)
     }
 
     #[test]

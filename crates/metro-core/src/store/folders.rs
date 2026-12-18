@@ -61,9 +61,11 @@ use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::MetroError;
-use crate::db::rows::folder_id_from_row_id;
-use crate::models::{Folder, FolderId, FolderKind};
+use crate::{
+    MetroError,
+    db::rows,
+    models::{Folder, FolderId, FolderKind},
+};
 
 /// Name of the default folder that receives feeds added without an explicit
 /// folder.
@@ -123,7 +125,7 @@ fn folder_from_columns(row_id: i64, name: String, kind_text: &str) -> Result<Fol
             "invalid folder kind {kind_text:?} stored in database"
         ))
     })?;
-    let id = folder_id_from_row_id(row_id)?;
+    let id = rows::folder_id_from_row_id(row_id)?;
     Ok(Folder::new(id, name, kind))
 }
 
@@ -141,7 +143,7 @@ fn insert_folder(
         "INSERT INTO folders (name, kind) VALUES (?1, ?2)",
         params![name, kind.as_str()],
     )?;
-    folder_id_from_row_id(tx.last_insert_rowid())
+    rows::folder_id_from_row_id(tx.last_insert_rowid())
 }
 
 /// What a creation does when a folder with the same (kind, name) exists.
@@ -196,7 +198,7 @@ fn create_folder_with(
 
     let folder_id = match (existing_id, on_existing) {
         (None, _) => insert_folder(&tx, name, kind)?,
-        (Some(row_id), OnExisting::Reuse) => folder_id_from_row_id(row_id)?,
+        (Some(row_id), OnExisting::Reuse) => rows::folder_id_from_row_id(row_id)?,
         (Some(_), OnExisting::Reject) => {
             // Dropping the transaction rolls it back; nothing was written.
             return Err(MetroError::Generic(format!(
@@ -441,13 +443,12 @@ pub fn ensure_default(conn: &mut Connection) -> Result<FolderId, MetroError> {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db::migrations::run_migrations;
-    use crate::db::open_in_memory;
+    use crate::db::{self, migrations};
 
     /// Open a migrated in-memory database for folder tests.
     fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
         conn
     }
 

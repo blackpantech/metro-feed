@@ -1,25 +1,23 @@
 //! Unit tests for the refresh worker pool and writer (mock fetcher, in-memory
 //! database).
 
-use super::*;
-
 use std::time::Duration;
 
 use rusqlite::params;
 
-use crate::feed_sync::test_support::{
-    MockFetcher, entry, entry_count, modified, not_modified, recent_published, row_count, test_conn,
+use super::*;
+use crate::{
+    feed_sync::test_support::{self, MockFetcher},
+    models::{FeedKind, FolderKind},
+    parse::FetchedEntry,
+    store::{feeds, folders},
 };
-use crate::models::{FeedKind, FolderKind};
-use crate::parse::FetchedEntry;
-use crate::store::feeds::{add_feed, move_feed, rename_feed};
-use crate::store::folders::create_folder;
 
 /// Subscribe `count` feeds with provisional metadata; returns their IDs.
 fn add_feeds(conn: &mut Connection, count: usize) -> Vec<FeedId> {
     (0..count)
         .map(|index| {
-            add_feed(
+            feeds::add_feed(
                 conn,
                 &format!("https://feed{index}.example.com/rss"),
                 None,
@@ -101,11 +99,14 @@ impl<T> FetchFn for T where
 
 fn per_feed_entry_fetcher() -> MockFetcher<impl FetchFn> {
     MockFetcher::new(|url, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             Some("Feed"),
             None,
-            vec![entry(&format!("{url}#1"), Some(&format!("{url}/1")))],
+            vec![test_support::entry(
+                &format!("{url}#1"),
+                Some(&format!("{url}/1")),
+            )],
         ))
     })
 }
@@ -116,7 +117,7 @@ fn per_feed_entry_fetcher() -> MockFetcher<impl FetchFn> {
 
 #[test]
 fn test_default_concurrency_is_eight() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 12);
     let fetcher = per_feed_entry_fetcher();
 
@@ -129,7 +130,7 @@ fn test_default_concurrency_is_eight() {
 
 #[test]
 fn test_custom_concurrency_bounds_parallel_fetches() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 12);
     let fetcher = per_feed_entry_fetcher().with_delay(Duration::from_millis(40));
 
@@ -153,7 +154,7 @@ fn test_custom_concurrency_bounds_parallel_fetches() {
 
 #[test]
 fn test_pool_is_capped_by_number_of_feeds() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 3);
     let fetcher = per_feed_entry_fetcher();
 
@@ -164,7 +165,7 @@ fn test_pool_is_capped_by_number_of_feeds() {
 
 #[test]
 fn test_zero_concurrency_is_usage_error() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = per_feed_entry_fetcher();
 
@@ -186,7 +187,7 @@ fn test_zero_concurrency_is_usage_error() {
 
 #[test]
 fn test_no_feeds_is_a_successful_noop() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_all(&mut conn, &fetcher);
@@ -198,7 +199,7 @@ fn test_no_feeds_is_a_successful_noop() {
 
 #[test]
 fn test_fifty_feeds_are_all_fetched_and_stored() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 50);
     let fetcher = per_feed_entry_fetcher();
 
@@ -208,7 +209,7 @@ fn test_fifty_feeds_are_all_fetched_and_stored() {
     assert_eq!(fetcher.calls().len(), 50);
     assert_eq!(report.succeeded(), 50);
     assert_eq!(report.new_entries(), 50);
-    assert_eq!(row_count(&conn, "entries"), 50);
+    assert_eq!(test_support::row_count(&conn, "entries"), 50);
     // Results are sorted by feed ID.
     let result_ids: Vec<FeedId> = report.results.iter().map(|r| r.feed_id).collect();
     assert_eq!(result_ids, ids);
@@ -216,7 +217,7 @@ fn test_fifty_feeds_are_all_fetched_and_stored() {
 
 #[test]
 fn test_cached_validators_are_sent() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     conn.execute(
         "UPDATE feeds SET etag = '\"v1\"', last_modified = 'Thu, 01 Jan 2026 00:00:00 GMT' \
@@ -224,7 +225,7 @@ fn test_cached_validators_are_sent() {
         params![id.inner()],
     )
     .unwrap();
-    let fetcher = MockFetcher::new(|_, _, _| Ok(not_modified()));
+    let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
     refresh_all(&mut conn, &fetcher);
 
@@ -239,16 +240,16 @@ fn test_cached_validators_are_sent() {
 
 #[test]
 fn test_duplicate_guid_is_skipped() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
             vec![
-                entry("guid-1", Some("https://example.com/1")),
-                entry("guid-2", Some("https://example.com/2")),
+                test_support::entry("guid-1", Some("https://example.com/1")),
+                test_support::entry("guid-2", Some("https://example.com/2")),
             ],
         ))
     });
@@ -262,21 +263,21 @@ fn test_duplicate_guid_is_skipped() {
         second.results[0].outcome,
         FeedOutcome::Updated { new_entries: 0 }
     ));
-    assert_eq!(entry_count(&conn, id), 2);
+    assert_eq!(test_support::entry_count(&conn, id), 2);
 }
 
 #[test]
 fn test_duplicate_url_with_different_guid_is_skipped() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
             vec![
-                entry("guid-1", Some("https://example.com/post")),
-                entry("guid-2", Some("https://example.com/post")),
+                test_support::entry("guid-1", Some("https://example.com/post")),
+                test_support::entry("guid-2", Some("https://example.com/post")),
             ],
         ))
     });
@@ -284,43 +285,46 @@ fn test_duplicate_url_with_different_guid_is_skipped() {
     let report = refresh_all(&mut conn, &fetcher);
 
     assert_eq!(report.new_entries(), 1);
-    assert_eq!(entry_count(&conn, id), 1);
+    assert_eq!(test_support::entry_count(&conn, id), 1);
 }
 
 /// Dedup is scoped per feed: the same guid published by two feeds is
 /// two entries, one per feed.
 #[test]
 fn test_same_guid_in_two_feeds_stores_two_entries() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 2);
     let fetcher = MockFetcher::new(|url, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
-            vec![entry("shared-guid", Some(&format!("{url}/post")))],
+            vec![test_support::entry(
+                "shared-guid",
+                Some(&format!("{url}/post")),
+            )],
         ))
     });
 
     let report = refresh_all(&mut conn, &fetcher);
 
     assert_eq!(report.new_entries(), 2);
-    assert_eq!(entry_count(&conn, ids[0]), 1);
-    assert_eq!(entry_count(&conn, ids[1]), 1);
+    assert_eq!(test_support::entry_count(&conn, ids[0]), 1);
+    assert_eq!(test_support::entry_count(&conn, ids[1]), 1);
 }
 
 /// The URL guard is scoped per feed too: the same article URL in two feeds
 /// (with distinct guids) is two entries.
 #[test]
 fn test_same_url_in_two_feeds_stores_two_entries() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 2);
     let fetcher = MockFetcher::new(|url, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
-            vec![entry(
+            vec![test_support::entry(
                 &format!("{url}#post"),
                 Some("https://example.com/post"),
             )],
@@ -330,8 +334,8 @@ fn test_same_url_in_two_feeds_stores_two_entries() {
     let report = refresh_all(&mut conn, &fetcher);
 
     assert_eq!(report.new_entries(), 2);
-    assert_eq!(entry_count(&conn, ids[0]), 1);
-    assert_eq!(entry_count(&conn, ids[1]), 1);
+    assert_eq!(test_support::entry_count(&conn, ids[0]), 1);
+    assert_eq!(test_support::entry_count(&conn, ids[1]), 1);
 }
 
 /// Sharing a guid and a URL with another feed does not weaken dedup inside
@@ -339,19 +343,19 @@ fn test_same_url_in_two_feeds_stores_two_entries() {
 /// the same fetch and on the next refresh.
 #[test]
 fn test_duplicate_within_one_feed_is_still_skipped_when_shared_across_feeds() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 2);
     let fetcher = MockFetcher::new(|_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
             vec![
-                entry("shared-guid", Some("https://example.com/post")),
+                test_support::entry("shared-guid", Some("https://example.com/post")),
                 // Same guid, new URL: skipped by UNIQUE(feed_id, guid).
-                entry("shared-guid", Some("https://example.com/other")),
+                test_support::entry("shared-guid", Some("https://example.com/other")),
                 // New guid, same URL: skipped by the per-feed URL guard.
-                entry("another-guid", Some("https://example.com/post")),
+                test_support::entry("another-guid", Some("https://example.com/post")),
             ],
         ))
     });
@@ -361,41 +365,47 @@ fn test_duplicate_within_one_feed_is_still_skipped_when_shared_across_feeds() {
 
     assert_eq!(first.new_entries(), 2);
     assert_eq!(second.new_entries(), 0);
-    assert_eq!(entry_count(&conn, ids[0]), 1);
-    assert_eq!(entry_count(&conn, ids[1]), 1);
+    assert_eq!(test_support::entry_count(&conn, ids[0]), 1);
+    assert_eq!(test_support::entry_count(&conn, ids[1]), 1);
 }
 
 #[test]
 fn test_entries_without_url_are_not_deduplicated_by_url() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
-            vec![entry("guid-1", None), entry("guid-2", None)],
+            vec![
+                test_support::entry("guid-1", None),
+                test_support::entry("guid-2", None),
+            ],
         ))
     });
 
     let report = refresh_all(&mut conn, &fetcher);
 
     assert_eq!(report.new_entries(), 2);
-    assert_eq!(entry_count(&conn, id), 2);
+    assert_eq!(test_support::entry_count(&conn, id), 2);
 }
 
 #[test]
 fn test_guidless_entries_fall_back_to_url_then_content_hash() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
-        let mut hashed = entry("", None);
+        let mut hashed = test_support::entry("", None);
         hashed.title = Some("Only a title".to_string());
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
-            vec![entry("", Some("https://example.com/a")), hashed],
+            vec![
+                test_support::entry("", Some("https://example.com/a")),
+                hashed,
+            ],
         ))
     });
 
@@ -413,14 +423,14 @@ fn test_guidless_entries_fall_back_to_url_then_content_hash() {
         .collect();
     assert_eq!(keys[0], "https://example.com/a");
     assert!(keys[1].starts_with("hash:"));
-    assert_eq!(entry_count(&conn, id), 2);
+    assert_eq!(test_support::entry_count(&conn, id), 2);
 }
 
 #[test]
 fn test_new_entries_are_unread_with_first_seen() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 1);
-    let before = now_unix();
+    let before = writer::now_unix();
     let fetcher = per_feed_entry_fetcher();
 
     refresh_all(&mut conn, &fetcher);
@@ -434,16 +444,19 @@ fn test_new_entries_are_unread_with_first_seen() {
         .unwrap();
     assert_eq!(is_read, 0);
     assert!(first_seen >= before);
-    assert_eq!(published, Some(i64::try_from(recent_published()).unwrap()));
+    assert_eq!(
+        published,
+        Some(i64::try_from(test_support::recent_published()).unwrap())
+    );
 }
 
 #[test]
 fn test_success_sets_last_fetch_and_validators() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    let before = now_unix();
+    let before = writer::now_unix();
     let fetcher = MockFetcher::new(|_, _, _| {
-        let mut result = modified(FeedKind::Rss, None, None, Vec::new());
+        let mut result = test_support::modified(FeedKind::Rss, None, None, Vec::new());
         result.etag = Some("\"v2\"".to_string());
         result.last_modified = Some("Sat, 03 Jan 2026 00:00:00 GMT".to_string());
         Ok(result)
@@ -462,7 +475,7 @@ fn test_success_sets_last_fetch_and_validators() {
 
 #[test]
 fn test_progress_events_are_sent() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 5);
     let fetcher = per_feed_entry_fetcher();
     let (sender, receiver) = mpsc::channel();
@@ -508,7 +521,7 @@ fn test_progress_events_are_sent() {
 
 #[test]
 fn test_dropped_progress_receiver_does_not_fail_refresh() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 3);
     let fetcher = per_feed_entry_fetcher();
     let (sender, receiver) = mpsc::channel();
@@ -531,15 +544,15 @@ fn test_dropped_progress_receiver_does_not_fail_refresh() {
 
 #[test]
 fn test_failure_records_error_and_keeps_last_fetch() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     set_column(&conn, id, "last_fetch", Some(1_000));
     let fetcher =
         MockFetcher::new(|_, _, _| Err(MetroError::Network("connection refused".to_string())));
 
-    let before = now_unix();
+    let before = writer::now_unix();
     let report = refresh_all(&mut conn, &fetcher);
-    let after = now_unix();
+    let after = writer::now_unix();
 
     let state = feed_state(&conn, id);
     assert_eq!(
@@ -564,17 +577,17 @@ fn test_failure_records_error_and_keeps_last_fetch() {
 
 #[test]
 fn test_repeated_failures_increment_and_success_resets() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
     refresh_all(&mut conn, &failing);
     // Leave backoff so the second refresh fetches (and fails) again.
-    set_column(&conn, id, "next_retry", Some(now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
     refresh_all(&mut conn, &failing);
     assert_eq!(feed_state(&conn, id).consecutive_failures, Some(2));
 
-    set_column(&conn, id, "next_retry", Some(now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
     refresh_all(&mut conn, &per_feed_entry_fetcher());
 
     let state = feed_state(&conn, id);
@@ -587,7 +600,7 @@ fn test_repeated_failures_increment_and_success_resets() {
 
 #[test]
 fn test_not_modified_clears_error_state_and_last_error_at() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
     refresh_all(&mut conn, &failing);
@@ -595,8 +608,11 @@ fn test_not_modified_clears_error_state_and_last_error_at() {
     assert!(failed.error_state.is_some());
     assert!(failed.last_error_at.is_some());
 
-    set_column(&conn, id, "next_retry", Some(now_unix() - 1));
-    refresh_all(&mut conn, &MockFetcher::new(|_, _, _| Ok(not_modified())));
+    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
+    refresh_all(
+        &mut conn,
+        &MockFetcher::new(|_, _, _| Ok(test_support::not_modified())),
+    );
 
     let state = feed_state(&conn, id);
     assert_eq!(state.error_state, None);
@@ -607,17 +623,17 @@ fn test_not_modified_clears_error_state_and_last_error_at() {
 
 #[test]
 fn test_partial_failure_continues_and_reports() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 10);
     let fetcher = MockFetcher::new(|url, _, _| {
         if url.contains("feed3.") || url.contains("feed5.") || url.contains("feed7.") {
             Err(MetroError::Network(format!("{url} is down")))
         } else {
-            Ok(modified(
+            Ok(test_support::modified(
                 FeedKind::Rss,
                 None,
                 None,
-                vec![entry(url, Some(&format!("{url}/1")))],
+                vec![test_support::entry(url, Some(&format!("{url}/1")))],
             ))
         }
     });
@@ -635,7 +651,7 @@ fn test_partial_failure_continues_and_reports() {
 
 #[test]
 fn test_exit_status_all_ok_and_all_failed() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 2);
 
     let ok = refresh_all(&mut conn, &per_feed_entry_fetcher());
@@ -650,11 +666,11 @@ fn test_exit_status_all_ok_and_all_failed() {
 
 #[test]
 fn test_panicking_fetcher_is_isolated() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 4);
     let fetcher = MockFetcher::new(|url, _, _| {
         assert!(!url.contains("feed1."), "boom");
-        Ok(not_modified())
+        Ok(test_support::not_modified())
     });
 
     let report = refresh_all(&mut conn, &fetcher);
@@ -667,10 +683,10 @@ fn test_panicking_fetcher_is_isolated() {
 
 #[test]
 fn test_target_specific_feeds_and_folder() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 3);
-    let folder = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
-    move_feed(&mut conn, ids[2], folder).unwrap();
+    let folder = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+    feeds::move_feed(&mut conn, ids[2], folder).unwrap();
     let fetcher = per_feed_entry_fetcher();
 
     let picked = refresh_feeds(
@@ -696,7 +712,7 @@ fn test_target_specific_feeds_and_folder() {
 
 #[test]
 fn test_unknown_target_feed_is_not_found() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = per_feed_entry_fetcher();
 
@@ -718,11 +734,11 @@ fn test_unknown_target_feed_is_not_found() {
 
 #[test]
 fn test_kind_and_site_url_follow_the_feed() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     assert_eq!(feed_state(&conn, id).kind, "rss");
     let fetcher = MockFetcher::new(|_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Atom,
             None,
             Some("https://atom.example.com/"),
@@ -739,16 +755,30 @@ fn test_kind_and_site_url_follow_the_feed() {
 
 #[test]
 fn test_kind_updates_on_every_200() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
 
     refresh_all(
         &mut conn,
-        &MockFetcher::new(|_, _, _| Ok(modified(FeedKind::Atom, None, None, Vec::new()))),
+        &MockFetcher::new(|_, _, _| {
+            Ok(test_support::modified(
+                FeedKind::Atom,
+                None,
+                None,
+                Vec::new(),
+            ))
+        }),
     );
     refresh_all(
         &mut conn,
-        &MockFetcher::new(|_, _, _| Ok(modified(FeedKind::Json, None, None, Vec::new()))),
+        &MockFetcher::new(|_, _, _| {
+            Ok(test_support::modified(
+                FeedKind::Json,
+                None,
+                None,
+                Vec::new(),
+            ))
+        }),
     );
 
     assert_eq!(feed_state(&conn, id).kind, "json");
@@ -756,9 +786,16 @@ fn test_kind_updates_on_every_200() {
 
 #[test]
 fn test_missing_site_url_keeps_stored_value() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    let fetcher = MockFetcher::new(|_, _, _| Ok(modified(FeedKind::Rss, None, None, Vec::new())));
+    let fetcher = MockFetcher::new(|_, _, _| {
+        Ok(test_support::modified(
+            FeedKind::Rss,
+            None,
+            None,
+            Vec::new(),
+        ))
+    });
 
     refresh_all(&mut conn, &fetcher);
 
@@ -767,11 +804,11 @@ fn test_missing_site_url_keeps_stored_value() {
 
 #[test]
 fn test_title_filled_on_first_successful_fetch() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     assert_eq!(feed_state(&conn, id).title, "feed0.example.com");
     let fetcher = MockFetcher::new(|_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             Some("Real Title"),
             None,
@@ -786,10 +823,16 @@ fn test_title_filled_on_first_successful_fetch() {
 
 #[test]
 fn test_blank_feed_title_is_not_applied() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    let fetcher =
-        MockFetcher::new(|_, _, _| Ok(modified(FeedKind::Rss, Some("   "), None, Vec::new())));
+    let fetcher = MockFetcher::new(|_, _, _| {
+        Ok(test_support::modified(
+            FeedKind::Rss,
+            Some("   "),
+            None,
+            Vec::new(),
+        ))
+    });
 
     refresh_all(&mut conn, &fetcher);
 
@@ -798,10 +841,10 @@ fn test_blank_feed_title_is_not_applied() {
 
 #[test]
 fn test_custom_title_is_preserved_after_first_fetch() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             Some("Feed Title"),
             None,
@@ -809,7 +852,7 @@ fn test_custom_title_is_preserved_after_first_fetch() {
         ))
     });
     refresh_all(&mut conn, &fetcher);
-    rename_feed(&mut conn, id, "My Name").unwrap();
+    feeds::rename_feed(&mut conn, id, "My Name").unwrap();
 
     refresh_all(&mut conn, &fetcher);
 
@@ -818,7 +861,7 @@ fn test_custom_title_is_preserved_after_first_fetch() {
 
 #[test]
 fn test_failed_first_fetch_keeps_title_eligible() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     refresh_all(
         &mut conn,
@@ -830,7 +873,14 @@ fn test_failed_first_fetch_keeps_title_eligible() {
 
     refresh_all(
         &mut conn,
-        &MockFetcher::new(|_, _, _| Ok(modified(FeedKind::Rss, Some("Later"), None, Vec::new()))),
+        &MockFetcher::new(|_, _, _| {
+            Ok(test_support::modified(
+                FeedKind::Rss,
+                Some("Later"),
+                None,
+                Vec::new(),
+            ))
+        }),
     );
 
     assert_eq!(feed_state(&conn, id).title, "Later");
@@ -838,12 +888,12 @@ fn test_failed_first_fetch_keeps_title_eligible() {
 
 #[test]
 fn test_not_modified_updates_last_fetch_only() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     refresh_all(
         &mut conn,
         &MockFetcher::new(|_, _, _| {
-            let mut result = modified(
+            let mut result = test_support::modified(
                 FeedKind::Atom,
                 Some("Atom Title"),
                 Some("https://site.example.com/"),
@@ -858,7 +908,7 @@ fn test_not_modified_updates_last_fetch_only() {
     let report = refresh_all(
         &mut conn,
         &MockFetcher::new(|_, etag, _| {
-            let mut result = not_modified();
+            let mut result = test_support::not_modified();
             // Like the real fetcher, a 304 preserves the cached validators.
             result.etag = etag.map(str::to_string);
             Ok(result)
@@ -883,9 +933,9 @@ fn test_not_modified_updates_last_fetch_only() {
 
 #[test]
 fn test_feed_in_backoff_is_skipped() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 2);
-    let deadline = now_unix() + 3_600;
+    let deadline = writer::now_unix() + 3_600;
     set_column(&conn, ids[0], "next_retry", Some(deadline));
     let fetcher = per_feed_entry_fetcher();
     let (sender, receiver) = mpsc::channel();
@@ -927,9 +977,9 @@ fn test_feed_in_backoff_is_skipped() {
 
 #[test]
 fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    set_column(&conn, id, "next_retry", Some(now_unix() + 3_600));
+    set_column(&conn, id, "next_retry", Some(writer::now_unix() + 3_600));
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_feeds(
@@ -946,9 +996,9 @@ fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
 
 #[test]
 fn test_feed_past_backoff_is_fetched() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    set_column(&conn, id, "next_retry", Some(now_unix() - 60));
+    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 60));
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_all(&mut conn, &fetcher);
@@ -960,13 +1010,13 @@ fn test_feed_past_backoff_is_fetched() {
 
 #[test]
 fn test_first_failure_sets_one_minute_backoff() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
-    let before = now_unix();
+    let before = writer::now_unix();
     refresh_all(&mut conn, &failing);
-    let after = now_unix();
+    let after = writer::now_unix();
 
     let state = feed_state(&conn, id);
     assert_eq!(state.consecutive_failures, Some(1));
@@ -979,7 +1029,7 @@ fn test_first_failure_sets_one_minute_backoff() {
 
 #[test]
 fn test_failure_backoff_follows_schedule_and_caps() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
     let expected_delays = [60, 300, 1_800, 7_200, 43_200, 86_400, 86_400, 86_400];
@@ -987,9 +1037,9 @@ fn test_failure_backoff_follows_schedule_and_caps() {
     for (index, delay) in expected_delays.into_iter().enumerate() {
         // Leave the previous backoff so the feed is fetched (and fails) again.
         set_column(&conn, id, "next_retry", None);
-        let before = now_unix();
+        let before = writer::now_unix();
         let report = refresh_all(&mut conn, &failing);
-        let after = now_unix();
+        let after = writer::now_unix();
 
         assert_eq!(report.skipped, []);
         let state = feed_state(&conn, id);
@@ -1008,7 +1058,7 @@ fn test_failure_backoff_follows_schedule_and_caps() {
 
 #[test]
 fn test_failed_feed_is_skipped_by_next_refresh() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
@@ -1026,7 +1076,7 @@ fn test_failed_feed_is_skipped_by_next_refresh() {
 
 #[test]
 fn test_failing_feed_is_never_deleted() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
@@ -1035,7 +1085,7 @@ fn test_failing_feed_is_never_deleted() {
         refresh_all(&mut conn, &failing);
     }
 
-    assert_eq!(row_count(&conn, "feeds"), 1);
+    assert_eq!(test_support::row_count(&conn, "feeds"), 1);
     assert_eq!(feed_state(&conn, id).consecutive_failures, Some(10));
 }
 
@@ -1045,7 +1095,7 @@ fn test_failing_feed_is_never_deleted() {
 
 /// Unix seconds `days` days before now.
 fn days_ago(days: i64) -> i64 {
-    now_unix() - days * 86_400
+    writer::now_unix() - days * 86_400
 }
 
 /// Insert a stored entry with an explicit publication date.
@@ -1053,7 +1103,7 @@ fn insert_dated_entry(conn: &Connection, feed_id: FeedId, guid: &str, published:
     conn.execute(
         "INSERT INTO entries (feed_id, guid, url, title, published, first_seen) \
          VALUES (?1, ?2, '', ?2, ?3, ?4)",
-        params![feed_id.inner(), guid, published, now_unix()],
+        params![feed_id.inner(), guid, published, writer::now_unix()],
     )
     .unwrap();
 }
@@ -1072,7 +1122,7 @@ fn entry_guids(conn: &Connection) -> Vec<String> {
 
 /// A fetched entry with an explicit publication date (`None` = omitted).
 fn dated_entry(guid: &str, published: Option<i64>) -> FetchedEntry {
-    let mut fetched = entry(guid, None);
+    let mut fetched = test_support::entry(guid, None);
     fetched.published = published.map(|seconds| u64::try_from(seconds).unwrap());
     fetched
 }
@@ -1080,7 +1130,7 @@ fn dated_entry(guid: &str, published: Option<i64>) -> FetchedEntry {
 /// A mock fetcher answering every feed with the given dated entries.
 fn dated_fetcher(entries: Vec<(&'static str, Option<i64>)>) -> MockFetcher<impl FetchFn> {
     MockFetcher::new(move |_, _, _| {
-        Ok(modified(
+        Ok(test_support::modified(
             FeedKind::Rss,
             None,
             None,
@@ -1096,7 +1146,7 @@ fn dated_fetcher(entries: Vec<(&'static str, Option<i64>)>) -> MockFetcher<impl 
 /// counted as new nor reported as pruned (task 17.2).
 #[test]
 fn test_refresh_skips_entries_older_than_default_window() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = dated_fetcher(vec![
         ("old", Some(days_ago(DEFAULT_WINDOW_DAYS.into()) - 60)),
@@ -1120,7 +1170,7 @@ fn test_refresh_skips_entries_older_than_default_window() {
 
 #[test]
 fn test_refresh_inserts_recent_and_undated_entries() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = dated_fetcher(vec![
         ("recent", Some(days_ago(1))),
@@ -1132,13 +1182,13 @@ fn test_refresh_inserts_recent_and_undated_entries() {
 
     assert_eq!(report.new_entries(), 3);
     assert_eq!(report.pruned, 0);
-    assert_eq!(entry_count(&conn, id), 3);
+    assert_eq!(test_support::entry_count(&conn, id), 3);
 }
 
 /// The insert-time skip uses the refresh's prune window, not the default.
 #[test]
 fn test_refresh_skip_uses_custom_prune_window() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = dated_fetcher(vec![
         ("ten-days", Some(days_ago(10))),
@@ -1164,7 +1214,7 @@ fn test_refresh_skip_uses_custom_prune_window() {
 /// Stored entries that age out are still pruned, and only they are counted.
 #[test]
 fn test_refresh_prunes_only_aged_out_entries() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "aged-out", Some(days_ago(40)));
     let fetcher = dated_fetcher(vec![
@@ -1181,12 +1231,12 @@ fn test_refresh_prunes_only_aged_out_entries() {
 
 #[test]
 fn test_refresh_prunes_all_feeds_even_when_not_refreshed() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 2);
     insert_dated_entry(&conn, ids[0], "old-0", Some(days_ago(40)));
     insert_dated_entry(&conn, ids[1], "old-1", Some(days_ago(40)));
     insert_dated_entry(&conn, ids[1], "new-1", Some(days_ago(1)));
-    let fetcher = MockFetcher::new(|_, _, _| Ok(not_modified()));
+    let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
     let targets = [ids[0]];
     let report = refresh_feeds(
@@ -1203,14 +1253,14 @@ fn test_refresh_prunes_all_feeds_even_when_not_refreshed() {
 
 #[test]
 fn test_refresh_prunes_after_partial_failure() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let ids = add_feeds(&mut conn, 2);
     insert_dated_entry(&conn, ids[1], "old", Some(days_ago(90)));
     let fetcher = MockFetcher::new(|url, _, _| {
         if url.contains("feed1.") {
             Err(MetroError::Network(format!("{url} is down")))
         } else {
-            Ok(not_modified())
+            Ok(test_support::not_modified())
         }
     });
 
@@ -1221,12 +1271,12 @@ fn test_refresh_prunes_after_partial_failure() {
         Err(MetroError::PartialSuccess(_))
     ));
     assert_eq!(report.pruned, 1);
-    assert_eq!(row_count(&conn, "entries"), 0);
+    assert_eq!(test_support::row_count(&conn, "entries"), 0);
 }
 
 #[test]
 fn test_refresh_prunes_when_every_feed_fails_or_is_skipped() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "old-a", Some(days_ago(31)));
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
@@ -1239,29 +1289,29 @@ fn test_refresh_prunes_when_every_feed_fails_or_is_skipped() {
     let skipped = refresh_all(&mut conn, &failing);
     assert!(skipped.results.is_empty());
     assert_eq!(skipped.pruned, 1);
-    assert_eq!(row_count(&conn, "entries"), 0);
+    assert_eq!(test_support::row_count(&conn, "entries"), 0);
 }
 
 #[test]
 fn test_refresh_prunes_unread_entries() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "unread-old", Some(days_ago(45)));
-    let fetcher = MockFetcher::new(|_, _, _| Ok(not_modified()));
+    let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
     let report = refresh_all(&mut conn, &fetcher);
 
     assert_eq!(report.pruned, 1);
-    assert_eq!(row_count(&conn, "entries"), 0);
+    assert_eq!(test_support::row_count(&conn, "entries"), 0);
 }
 
 #[test]
 fn test_refresh_respects_custom_prune_window() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "ten-days", Some(days_ago(10)));
     insert_dated_entry(&conn, id, "two-days", Some(days_ago(2)));
-    let fetcher = MockFetcher::new(|_, _, _| Ok(not_modified()));
+    let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
     let report = refresh_feeds(
         &mut conn,
@@ -1280,10 +1330,10 @@ fn test_refresh_respects_custom_prune_window() {
 
 #[test]
 fn test_zero_prune_window_is_usage_error_before_fetching() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "old", Some(days_ago(90)));
-    let fetcher = MockFetcher::new(|_, _, _| Ok(not_modified()));
+    let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
     let error = refresh_feeds(
         &mut conn,
@@ -1298,16 +1348,16 @@ fn test_zero_prune_window_is_usage_error_before_fetching() {
 
     assert!(matches!(error, MetroError::Usage(_)));
     assert_eq!(fetcher.calls(), []);
-    assert_eq!(row_count(&conn, "entries"), 1);
+    assert_eq!(test_support::row_count(&conn, "entries"), 1);
 }
 
 #[test]
 fn test_nothing_to_prune_reports_zero() {
-    let mut conn = test_conn();
+    let mut conn = test_support::test_conn();
     add_feeds(&mut conn, 1);
 
     let report = refresh_all(&mut conn, &per_feed_entry_fetcher());
 
     assert_eq!(report.pruned, 0);
-    assert_eq!(row_count(&conn, "entries"), 1);
+    assert_eq!(test_support::row_count(&conn, "entries"), 1);
 }

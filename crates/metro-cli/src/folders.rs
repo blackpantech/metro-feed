@@ -36,10 +36,10 @@
 //!   created / renamed / removed folder as one JSON object.
 
 use clap::{Args, Subcommand, ValueEnum};
-use metro_core::MetroError;
-use metro_core::models::{Folder, FolderKind};
-use metro_core::store::folders::{
-    create_new_folder, delete_folder, find_folder, list_folders, rename_folder,
+use metro_core::{
+    MetroError,
+    models::{Folder, FolderKind},
+    store::folders,
 };
 use rusqlite::Connection;
 
@@ -133,11 +133,11 @@ pub fn run(
 ) -> Result<(), MetroError> {
     match &args.command {
         FoldersCommand::List { kind } => {
-            let folders = list_folders(conn, kind.kind.into())?;
+            let folders = folders::list_folders(conn, kind.kind.into())?;
             output.list(&folders, folder_columns)
         }
         FoldersCommand::Add { name, kind } => {
-            let folder = create_new_folder(conn, name, kind.kind.into())?;
+            let folder = folders::create_new_folder(conn, name, kind.kind.into())?;
             let message = format!("Created {} folder \"{}\"", folder.kind(), folder.name());
             output.outcome(&folder, &message)
         }
@@ -147,10 +147,10 @@ pub fn run(
             kind,
         } => {
             let kind = kind.kind.into();
-            let old = find_folder(conn, old_name, kind)?;
-            rename_folder(conn, old.id(), new_name)?;
+            let old = folders::find_folder(conn, old_name, kind)?;
+            folders::rename_folder(conn, old.id(), new_name)?;
             // Re-read so the result carries the name exactly as stored.
-            let renamed = find_folder(conn, new_name, kind)?;
+            let renamed = folders::find_folder(conn, new_name, kind)?;
             let message = format!(
                 "Renamed {kind} folder \"{}\" to \"{}\"",
                 old.name(),
@@ -159,8 +159,8 @@ pub fn run(
             output.outcome(&renamed, &message)
         }
         FoldersCommand::Remove { name, kind } => {
-            let folder = find_folder(conn, name, kind.kind.into())?;
-            delete_folder(conn, folder.id())?;
+            let folder = folders::find_folder(conn, name, kind.kind.into())?;
+            folders::delete_folder(conn, folder.id())?;
             let message = format!("Removed {} folder \"{}\"", folder.kind(), folder.name());
             output.outcome(&folder, &message)
         }
@@ -169,6 +169,8 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use clap::Parser;
 
     use super::*;
@@ -253,7 +255,7 @@ mod tests {
             &["folders", "rename", "OnlyOne"][..],
             &["folders"][..],
         ] {
-            let command_line = std::iter::once("metro").chain(args.iter().copied());
+            let command_line = iter::once("metro").chain(args.iter().copied());
             let err = Cli::try_parse_from(command_line).unwrap_err();
             assert_eq!(err.exit_code(), 2, "args {args:?}");
         }
@@ -268,17 +270,18 @@ mod tests {
 
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use metro_core::db::migrations::run_migrations;
-    use metro_core::db::open_in_memory;
-    use metro_core::store::feeds::add_feed;
-    use metro_core::store::folders::{create_folder, ensure_default};
+    use metro_core::{
+        db::{self, migrations},
+        store::feeds,
+    };
+    use serde_json::Value;
 
     use super::*;
     use crate::output::OutputFormat;
 
     fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
         conn
     }
 
@@ -357,7 +360,7 @@ mod command_tests {
         assert_eq!(names, ["News", "Tech"]);
         assert!(folders.iter().all(|f| f.kind() == FolderKind::Feeds));
         // IDs are `fo`-prefixed strings, distinct from feed IDs.
-        let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
         assert_eq!(first["id"], folders[0].id().to_string());
         assert!(first["id"].as_str().unwrap().starts_with("fo"), "{first}");
     }
@@ -468,8 +471,8 @@ mod command_tests {
     #[test]
     fn test_remove_non_empty_folder_fails() {
         let mut conn = test_conn();
-        let folder_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
-        add_feed(
+        let folder_id = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        feeds::add_feed(
             &mut conn,
             "https://example.com/feed.xml",
             None,
@@ -497,7 +500,7 @@ mod command_tests {
     #[test]
     fn test_remove_default_folder_fails() {
         let mut conn = test_conn();
-        ensure_default(&mut conn).unwrap();
+        folders::ensure_default(&mut conn).unwrap();
 
         let err = exec(
             &mut conn,
@@ -519,7 +522,7 @@ mod command_tests {
     #[test]
     fn test_rename_default_folder_fails() {
         let mut conn = test_conn();
-        ensure_default(&mut conn).unwrap();
+        folders::ensure_default(&mut conn).unwrap();
 
         let err = exec(
             &mut conn,

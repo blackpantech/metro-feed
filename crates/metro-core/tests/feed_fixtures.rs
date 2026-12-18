@@ -14,15 +14,17 @@
 //! each fixture lists what it covers. Timestamps are Unix seconds and were
 //! cross-checked with `date -u -d <rfc3339> +%s`.
 
-use metro_core::MetroError;
-use metro_core::models::FeedKind;
-use metro_core::parse::{FeedMetadata, FetchedEntry, parse_feed};
-use metro_core::test_utils::load_fixture;
+use metro_core::{
+    MetroError,
+    models::FeedKind,
+    parse::{self, FeedMetadata, FetchedEntry},
+    test_utils,
+};
 
 /// Load and parse a fixture, resolving relative links against `base_uri`.
 fn parse_fixture(name: &str, base_uri: &str) -> (FeedMetadata, Vec<FetchedEntry>) {
-    let bytes = load_fixture(name).unwrap();
-    parse_feed(&bytes, Some(base_uri)).unwrap()
+    let bytes = test_utils::load_fixture(name).unwrap();
+    parse::parse_feed(&bytes, Some(base_uri)).unwrap()
 }
 
 #[test]
@@ -152,8 +154,8 @@ fn json_feed_fixture_parses() {
 
 #[test]
 fn non_feed_fixture_is_a_parse_error() {
-    let bytes = load_fixture("not-a-feed.html").unwrap();
-    let error = parse_feed(&bytes, None).unwrap_err();
+    let bytes = test_utils::load_fixture("not-a-feed.html").unwrap();
+    let error = parse::parse_feed(&bytes, None).unwrap_err();
     // Unparsable bodies map to the generic error (exit code 1), not Network.
     assert!(matches!(error, MetroError::Generic(_)), "got {error:?}");
 }

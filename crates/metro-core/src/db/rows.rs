@@ -5,8 +5,10 @@
 //! row id or timestamp can only come from database corruption, so it maps to
 //! [`MetroError::Generic`].
 
-use crate::MetroError;
-use crate::models::{FeedId, FolderId};
+use crate::{
+    MetroError,
+    models::{FeedId, FolderId},
+};
 
 /// Convert a non-negative SQLite row id into a [`FeedId`].
 pub(crate) fn feed_id_from_row_id(row_id: i64) -> Result<FeedId, MetroError> {

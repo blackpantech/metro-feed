@@ -26,7 +26,7 @@
 //! time (Unix seconds; `feed-fetching` spec), `consecutive_failures` is
 //! incremented, and `next_retry` is set to that same failure time plus the
 //! exponential backoff delay for the new counter value, computed by
-//! [`next_retry_at`] (1m, 5m, 30m, 2h, 12h, then 24h for every further
+//! [`backoff::next_retry_at`] (1m, 5m, 30m, 2h, 12h, then 24h for every further
 //! failure; `backoff` spec). Until that deadline passes, the refresh
 //! pipeline skips the feed (see `refresh::partition_by_backoff`).
 //! `last_fetch` is never touched by a failure, so `last_fetch IS NULL`
@@ -36,7 +36,7 @@
 //!
 //! Deduplication is scoped **per feed**: two feeds that publish the same
 //! guid or URL each keep their own entry. Each entry is inserted with
-//! `INSERT OR IGNORE` keyed on [`dedup_key`] (guid → url → content hash)
+//! `INSERT OR IGNORE` keyed on [`dedup::dedup_key`] (guid → url → content hash)
 //! through the `UNIQUE(feed_id, guid)` constraint. In addition, an entry
 //! whose non-empty URL already exists **in the same feed** is skipped even
 //! when its guid is new, which is the spec's "duplicate url is skipped" rule;
@@ -60,14 +60,16 @@
 //! is missing), `is_read = 0`, and an empty `url` / `title` when the feed
 //! omits them (both columns are `NOT NULL`).
 
+use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::MetroError;
-use crate::feed_sync::backoff::next_retry_at;
-use crate::feed_sync::dedup::{dedup_key, entry_url};
-use crate::http::client::{FetchResult, FetchStatus};
-use crate::models::FeedId;
-use crate::store::prune::is_outside_window;
+use crate::{
+    MetroError,
+    feed_sync::{backoff, dedup},
+    http::client::{FetchResult, FetchStatus},
+    models::FeedId,
+    store::prune,
+};
 
 /// Insert one entry unless its key or (non-empty) URL is already stored for
 /// the same feed.
@@ -84,7 +86,7 @@ const INSERT_ENTRY_SQL: &str = "INSERT OR IGNORE INTO entries \
 
 /// Current time as Unix seconds, the unit of every timestamp column.
 pub(crate) fn now_unix() -> i64 {
-    jiff::Timestamp::now().as_second()
+    Timestamp::now().as_second()
 }
 
 /// Persist a successful refresh fetch in its own `IMMEDIATE` transaction.
@@ -234,15 +236,15 @@ fn insert_entries(
             .and_then(|seconds| i64::try_from(seconds).ok());
         // Same rule as pruning: an entry the post-refresh prune would delete
         // right away is never stored, so it is not counted as new either.
-        if is_outside_window(published.unwrap_or(now), cutoff) {
+        if prune::is_outside_window(published.unwrap_or(now), cutoff) {
             continue;
         }
 
-        let key = dedup_key(entry);
+        let key = dedup::dedup_key(entry);
         inserted += statement.execute(params![
             feed_id.inner(),
             key.as_ref(),
-            entry_url(entry),
+            dedup::entry_url(entry),
             entry.title.as_deref().unwrap_or_default(),
             entry.author.as_deref(),
             published,
@@ -259,7 +261,7 @@ fn insert_entries(
 ///
 /// Sets `error_state` to `message` and `last_error_at` to the failure time
 /// (now), increments `consecutive_failures`, and sets `next_retry` to the
-/// backoff deadline from [`next_retry_at`] for the incremented counter,
+/// backoff deadline from [`backoff::next_retry_at`] for the incremented counter,
 /// relative to that same failure time. `last_fetch` is left
 /// untouched (it is success-only). A feed that was removed meanwhile is silently ignored:
 /// there is no row left to annotate.
@@ -293,7 +295,7 @@ pub(crate) fn store_refresh_failure(
         .and_then(|count| u32::try_from(count).ok())
         .unwrap_or_default()
         .saturating_add(1);
-    let next_retry = next_retry_at(failures, now);
+    let next_retry = backoff::next_retry_at(failures, now);
 
     tx.execute(
         "UPDATE feeds SET error_state = ?1, last_error_at = ?2, \

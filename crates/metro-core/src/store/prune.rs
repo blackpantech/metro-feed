@@ -59,6 +59,7 @@
 //! `IMMEDIATE` transaction, so a concurrent `metro` process never observes a
 //! partially applied prune and the returned count matches what was deleted.
 
+use jiff::Timestamp;
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::MetroError;
@@ -91,7 +92,7 @@ const PRUNE_SQL: &str = "DELETE FROM entries \
 ///   entry dated before this second, which is never a sensible window).
 /// - [`MetroError::Generic`] if a database operation fails.
 pub fn prune_entries(conn: &mut Connection, window_days: u32) -> Result<usize, MetroError> {
-    prune_entries_at(conn, window_days, jiff::Timestamp::now().as_second())
+    prune_entries_at(conn, window_days, Timestamp::now().as_second())
 }
 
 /// [`prune_entries`] with an explicit "now" (Unix seconds).
@@ -215,24 +216,24 @@ mod pure_tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-
-    use crate::db::migrations::run_migrations;
-    use crate::db::open_in_memory;
-    use crate::models::FeedId;
-    use crate::store::feeds::add_feed;
+    use crate::{
+        db::{self, migrations},
+        models::FeedId,
+        store::feeds,
+    };
 
     /// Synthetic "now": 2026-03-01T00:00:00Z.
     const NOW: i64 = 1_772_323_200;
     const DAY: i64 = 86_400;
 
     fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
         conn
     }
 
     fn new_feed(conn: &mut Connection) -> FeedId {
-        add_feed(conn, "https://example.com/feed.xml", None, None)
+        feeds::add_feed(conn, "https://example.com/feed.xml", None, None)
             .unwrap()
             .id
     }
@@ -400,7 +401,7 @@ mod tests {
     fn test_prune_entries_uses_the_current_time() {
         let mut conn = test_conn();
         let feed = new_feed(&mut conn);
-        let now = jiff::Timestamp::now().as_second();
+        let now = Timestamp::now().as_second();
         insert_entry(&conn, feed, "old", Some(now - 31 * DAY), Some(now), false);
         insert_entry(&conn, feed, "new", Some(now - DAY), Some(now), false);
 

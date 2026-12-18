@@ -1,6 +1,7 @@
 //! Error types for Metro.
 
 use thiserror::Error;
+use toml::{de, ser};
 
 /// Metro error types with exit code mapping.
 #[derive(Error, Debug)]
@@ -48,14 +49,14 @@ impl From<rusqlite::Error> for MetroError {
     }
 }
 
-impl From<toml::de::Error> for MetroError {
-    fn from(err: toml::de::Error) -> Self {
+impl From<de::Error> for MetroError {
+    fn from(err: de::Error) -> Self {
         MetroError::Usage(err.to_string())
     }
 }
 
-impl From<toml::ser::Error> for MetroError {
-    fn from(err: toml::ser::Error) -> Self {
+impl From<ser::Error> for MetroError {
+    fn from(err: ser::Error) -> Self {
         MetroError::Generic(err.to_string())
     }
 }

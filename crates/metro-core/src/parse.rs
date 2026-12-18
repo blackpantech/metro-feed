@@ -31,11 +31,12 @@
 //! [`parse_feed`] returns [`MetroError::Generic`] when the body is not a
 //! parsable feed.
 
-use feed_rs::model::{Entry as ParsedEntry, Feed as ParsedFeed, FeedType, Link, Text};
-use feed_rs::parser::Builder as ParserBuilder;
+use feed_rs::{
+    model::{Entry as ParsedEntry, Feed as ParsedFeed, FeedType, Link, Text},
+    parser::Builder as ParserBuilder,
+};
 
-use crate::MetroError;
-use crate::models::FeedKind;
+use crate::{MetroError, models::FeedKind};
 
 /// Feed-level metadata extracted from a parsed response.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -250,8 +251,10 @@ pub(crate) mod samples {
 
 #[cfg(test)]
 mod tests {
-    use super::samples::{ATOM_FEED, JAN_1_2026, JAN_2_2026, JSON_FEED, RSS_FEED};
-    use super::*;
+    use super::{
+        samples::{ATOM_FEED, JAN_1_2026, JAN_2_2026, JSON_FEED, RSS_FEED},
+        *,
+    };
 
     #[test]
     fn test_parse_rss_feed() {

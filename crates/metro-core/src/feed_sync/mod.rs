@@ -60,7 +60,7 @@
 //!   aborts with an error (invalid options, unknown target, database error).
 //!   The window is validated before anything is fetched.
 //! - **Out-of-window entries**: the window cutoff is computed
-//!   once per refresh ([`window_cutoff`], from the "now" captured when the
+//!   once per refresh ([`prune::window_cutoff`], from the "now" captured when the
 //!   refresh starts) and shared by the writer and the prune. The writer skips
 //!   fetched entries whose effective date (`published`, else now) is before
 //!   it, so entries already outside the window are never inserted and
@@ -86,23 +86,27 @@ mod writer;
 #[cfg(all(test, feature = "test-utils"))]
 mod test_support;
 
-use std::any::Any;
-use std::collections::HashSet;
-use std::panic::{self, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use std::{
+    any::Any,
+    collections::HashSet,
+    panic::{self, AssertUnwindSafe},
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::{self, Receiver, Sender},
+    },
+    thread::{self, Builder as ThreadBuilder},
+};
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
-
-use crate::MetroError;
-use crate::db::rows::feed_id_from_row_id;
-use crate::feed_sync::writer::{now_unix, store_refresh_failure, store_refresh_success};
-use crate::http::client::{FetchResult, Fetcher};
-use crate::models::{FeedId, FolderId};
-use crate::store::prune::{DEFAULT_WINDOW_DAYS, prune_before, window_cutoff};
-
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 pub use subscribe::{FeedPreview, SubscribeOutcome, subscribe_feed, subscribe_url};
+
+use crate::{
+    MetroError,
+    db::rows,
+    http::client::{FetchResult, Fetcher},
+    models::{FeedId, FolderId},
+    store::prune::{self, DEFAULT_WINDOW_DAYS},
+};
 
 /// Default number of worker threads used by [`refresh_feeds`].
 pub const DEFAULT_CONCURRENCY: usize = 8;
@@ -367,8 +371,8 @@ pub fn refresh_feeds<F: FeedFetcher>(
     // One "now" and one cutoff for the whole refresh: the insert-time skip
     // and the post-refresh prune must agree. Also validates the window
     // before anything is fetched.
-    let now = now_unix();
-    let cutoff = window_cutoff(window_days, now)?;
+    let now = writer::now_unix();
+    let cutoff = prune::window_cutoff(window_days, now)?;
     let candidates = load_candidates(conn, target)?;
     let (due, mut skipped) = partition_by_backoff(candidates, now);
     let workers = pool_size.min(due.len());
@@ -389,7 +393,7 @@ pub fn refresh_feeds<F: FeedFetcher>(
     // Runs after every entry has been inserted (pruning spec: "Pruning runs
     // after refresh", also on partial failure), with the cutoff used for the
     // insert-time skip.
-    let pruned = prune_before(conn, cutoff)?;
+    let pruned = prune::prune_before(conn, cutoff)?;
 
     Ok(RefreshReport {
         workers,
@@ -452,7 +456,7 @@ impl StoredJob {
     /// Validate the row id and build a [`FeedJob`].
     fn into_job(self) -> Result<FeedJob, MetroError> {
         Ok(FeedJob {
-            id: feed_id_from_row_id(self.id)?,
+            id: rows::feed_id_from_row_id(self.id)?,
             url: self.url,
             etag: self.etag,
             last_modified: self.last_modified,
@@ -504,7 +508,7 @@ fn load_candidates(
 fn query_jobs(
     conn: &Connection,
     sql: &str,
-    params: &[&dyn rusqlite::ToSql],
+    params: &[&dyn ToSql],
 ) -> Result<Vec<FeedJob>, MetroError> {
     let mut statement = conn.prepare(sql)?;
     let rows = statement.query_map(params, StoredJob::from_row)?;
@@ -568,7 +572,7 @@ fn run_pool<F: FeedFetcher>(
             // borrow-based alternative for handing one to each thread.
             let sender = sender.clone();
             let (next_job, stop) = (&next_job, &stop);
-            let spawned = thread::Builder::new()
+            let spawned = ThreadBuilder::new()
                 .name(format!("metro-refresh-{worker}"))
                 .spawn_scoped(scope, move || {
                     worker_loop(fetcher, jobs, next_job, stop, &sender);
@@ -695,7 +699,7 @@ fn persist(
     cutoff: i64,
 ) -> Result<FeedOutcome, MetroError> {
     match fetched {
-        Ok(result) => match store_refresh_success(conn, feed_id, &result, cutoff) {
+        Ok(result) => match writer::store_refresh_success(conn, feed_id, &result, cutoff) {
             Ok(new_entries) if result.is_not_modified() => {
                 debug_assert_eq!(new_entries, 0, "a 304 carries no entries");
                 Ok(FeedOutcome::NotModified)
@@ -705,7 +709,7 @@ fn persist(
             Err(error) => Err(error),
         },
         Err(error) => {
-            store_refresh_failure(conn, feed_id, &error.to_string())?;
+            writer::store_refresh_failure(conn, feed_id, &error.to_string())?;
             Ok(FeedOutcome::Failed { error })
         }
     }

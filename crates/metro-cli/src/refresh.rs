@@ -70,27 +70,31 @@
 //! entries read. Titles and URLs come from remote feeds and are sanitized by
 //! the shared [`Output`].
 
-use std::collections::HashMap;
-use std::fmt::Display;
-use std::io::Write;
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
+use std::{
+    collections::HashMap,
+    fmt::Display,
+    io::Write,
+    sync::mpsc::{self, Receiver},
+    thread,
+};
 
 use clap::Args;
-use metro_core::MetroError;
-use metro_core::feed_sync::{
-    FeedFetcher, FeedOutcome, RefreshEvent, RefreshOptions, RefreshReport, RefreshTarget,
-    refresh_feeds,
+use metro_core::{
+    MetroError,
+    feed_sync::{
+        self, FeedFetcher, FeedOutcome, RefreshEvent, RefreshOptions, RefreshReport, RefreshTarget,
+    },
+    http::client::Fetcher,
+    models::{Entry, FeedId, FolderKind},
+    store::{
+        entries::{self, EntryFilter, EntryLimit, ReadFilter},
+        feeds, folders,
+    },
 };
-use metro_core::http::client::Fetcher;
-use metro_core::models::{Entry, FeedId, FolderKind};
-use metro_core::store::entries::{EntryFilter, EntryLimit, ReadFilter, list_feed_entries};
-use metro_core::store::feeds::list_feeds;
-use metro_core::store::folders::find_folder;
 use rusqlite::Connection;
 use serde::{Serialize, Serializer};
 
-use crate::output::{Output, format_timestamp, plural};
+use crate::output::{self, Output};
 
 /// Arguments of `metro refresh`.
 #[derive(Debug, Args)]
@@ -169,7 +173,7 @@ pub fn run_view(
     conn: &Connection,
     output: &mut Output<'_>,
 ) -> Result<(), MetroError> {
-    let entries = list_feed_entries(conn, args.id, &args.filter())?;
+    let entries = entries::list_feed_entries(conn, args.id, &args.filter())?;
     output.list(&entries, entry_columns)
 }
 
@@ -179,7 +183,7 @@ fn entry_columns(entry: &Entry) -> Vec<String> {
         entry.id().to_string(),
         entry
             .published()
-            .map_or_else(|| "-".to_string(), format_timestamp),
+            .map_or_else(|| "-".to_string(), output::format_timestamp),
         if entry.is_read() { "read" } else { "unread" }.to_string(),
         entry.title().to_string(),
         entry.url().to_string(),
@@ -199,7 +203,7 @@ fn refresh<F: FeedFetcher>(
     let folder = args
         .folder
         .as_deref()
-        .map(|name| find_folder(conn, name, FolderKind::Feeds))
+        .map(|name| folders::find_folder(conn, name, FolderKind::Feeds))
         .transpose()?;
     let target = match &folder {
         Some(folder) => RefreshTarget::Folder(folder.id()),
@@ -226,7 +230,7 @@ fn refresh_with_progress<F: FeedFetcher>(
             concurrency: jobs,
             ..RefreshOptions::default()
         };
-        return refresh_feeds(conn, fetcher, target, &options);
+        return feed_sync::refresh_feeds(conn, fetcher, target, &options);
     };
 
     let (sender, receiver) = mpsc::channel();
@@ -241,7 +245,7 @@ fn refresh_with_progress<F: FeedFetcher>(
                 progress: Some(&sender),
                 ..RefreshOptions::default()
             };
-            refresh_feeds(conn, fetcher, target, &options)
+            feed_sync::refresh_feeds(conn, fetcher, target, &options)
         };
         // Progress is advisory: a panicked renderer does not fail the
         // refresh, whose results are already persisted.
@@ -353,7 +357,7 @@ fn render_report(
     report: &RefreshReport,
 ) -> Result<(), MetroError> {
     // One query for every title instead of one per reported feed.
-    let feeds = list_feeds(conn, None)?;
+    let feeds = feeds::list_feeds(conn, None)?;
     let titles: HashMap<FeedId, &str> = feeds.iter().map(|f| (f.id(), f.title())).collect();
     let title = |id: FeedId| titles.get(&id).copied();
 
@@ -408,7 +412,10 @@ fn problem_row(record: &FeedRecord<'_>) -> Option<Vec<String>> {
         FeedStatusRecord::Failed { error, .. } => ("failed", error.to_string()),
         FeedStatusRecord::Skipped { next_retry } => (
             "skipped",
-            format!("in backoff, retry after {}", format_timestamp(*next_retry)),
+            format!(
+                "in backoff, retry after {}",
+                output::format_timestamp(*next_retry)
+            ),
         ),
         FeedStatusRecord::Updated { .. } | FeedStatusRecord::NotModified => return None,
     };
@@ -426,25 +433,28 @@ fn summary_message(record: &RefreshRecord<'_>) -> String {
     format!(
         "Refreshed {} {}: {} ok, {} failed, {} skipped; {} new {}, {} pruned",
         record.fetched,
-        plural(record.fetched, "feed", "feeds"),
+        output::plural(record.fetched, "feed", "feeds"),
         record.succeeded,
         record.failed,
         record.skipped,
         record.new_entries,
-        plural(record.new_entries, "entry", "entries"),
+        output::plural(record.new_entries, "entry", "entries"),
         record.pruned,
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use clap::Parser;
+    use metro_core::feed_sync::FeedStatus;
 
     use super::*;
     use crate::{Cli, Commands};
 
     fn parse(args: &[&str]) -> Commands {
-        let command_line = std::iter::once("metro").chain(args.iter().copied());
+        let command_line = iter::once("metro").chain(args.iter().copied());
         Cli::try_parse_from(command_line).unwrap().command.unwrap()
     }
 
@@ -463,7 +473,7 @@ mod tests {
     }
 
     fn parse_error_code(args: &[&str]) -> i32 {
-        let command_line = std::iter::once("metro").chain(args.iter().copied());
+        let command_line = iter::once("metro").chain(args.iter().copied());
         Cli::try_parse_from(command_line).unwrap_err().exit_code()
     }
 
@@ -560,7 +570,7 @@ mod tests {
                     feed_id: FeedId(completed as u64),
                     completed,
                     total: 2,
-                    status: metro_core::feed_sync::FeedStatus::NotModified,
+                    status: FeedStatus::NotModified,
                 })
                 .unwrap();
         }
@@ -594,21 +604,22 @@ mod tests {
 /// reaches the network).
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use metro_core::db::migrations::run_migrations;
-    use metro_core::db::open_in_memory;
-    use metro_core::http::client::{FetchResult, FetchStatus};
-    use metro_core::models::FeedKind;
-    use metro_core::parse::{FeedMetadata, FetchedEntry};
-    use metro_core::store::feeds::add_feed;
-    use metro_core::store::folders::create_folder;
+    use jiff::Timestamp;
+    use metro_core::{
+        db::{self, migrations},
+        http::client::{FetchResult, FetchStatus},
+        models::FeedKind,
+        parse::{FeedMetadata, FetchedEntry},
+    };
     use rusqlite::params;
+    use serde_json::Value;
 
     use super::*;
     use crate::output::OutputFormat;
 
     fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
         conn
     }
 
@@ -641,7 +652,7 @@ mod command_tests {
                 last_modified: None,
             });
         }
-        let now = u64::try_from(jiff::Timestamp::now().as_second()).unwrap();
+        let now = u64::try_from(Timestamp::now().as_second()).unwrap();
         let entry = |n: u64| FetchedEntry {
             guid: format!("{url}#{n}"),
             url: Some(format!("{url}/{n}")),
@@ -697,7 +708,7 @@ mod command_tests {
     }
 
     fn feed(conn: &mut Connection, url: &str) -> FeedId {
-        add_feed(conn, url, None, None).unwrap().id
+        feeds::add_feed(conn, url, None, None).unwrap().id
     }
 
     #[test]
@@ -772,15 +783,15 @@ mod command_tests {
     #[test]
     fn test_refresh_targets_ids_and_folder() {
         let mut conn = test_conn();
-        let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        let tech = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let one = feed(&mut conn, "https://a.example.com/feed");
-        let two = add_feed(&mut conn, "https://b.example.com/feed", None, Some(tech))
+        let two = feeds::add_feed(&mut conn, "https://b.example.com/feed", None, Some(tech))
             .unwrap()
             .id;
 
         let (out, result) = exec_refresh(&mut conn, OutputFormat::Json, &args(&[one], None), None);
         assert!(result.is_ok(), "{result:?}");
-        let value: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(out.trim_end()).unwrap();
         assert_eq!(value["fetched"], 1);
         assert_eq!(value["feeds"][0]["id"], one.to_string());
 
@@ -791,7 +802,7 @@ mod command_tests {
             None,
         );
         assert!(result.is_ok(), "{result:?}");
-        let value: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(out.trim_end()).unwrap();
         assert_eq!(value["fetched"], 1);
         assert_eq!(value["feeds"][0]["id"], two.to_string());
     }
@@ -833,7 +844,7 @@ mod command_tests {
         let (out, result) = exec_refresh(&mut conn, OutputFormat::Json, &args(&[], None), None);
         assert_eq!(result.unwrap_err().exit_code(), 5);
         assert_eq!(out.lines().count(), 1, "{out}");
-        let value: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(out.trim_end()).unwrap();
         assert_eq!(value["fetched"], 3);
         assert_eq!(value["succeeded"], 2);
         assert_eq!(value["failed"], 1);
@@ -857,7 +868,7 @@ mod command_tests {
 
         // Second run: the failing feed is reported as skipped.
         let (out, _) = exec_refresh(&mut conn, OutputFormat::Json, &args(&[], None), None);
-        let value: serde_json::Value = serde_json::from_str(out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(out.trim_end()).unwrap();
         assert_eq!(value["skipped"], 1);
         assert_eq!(value["feeds"][2]["status"], "skipped");
         assert!(value["feeds"][2]["next_retry"].as_u64().is_some());
@@ -943,7 +954,7 @@ mod command_tests {
         assert_eq!(out.lines().count(), 1);
 
         let out = exec_view(&conn, OutputFormat::Json, &view_args(id, true, false, None));
-        let lines: Vec<serde_json::Value> = out
+        let lines: Vec<Value> = out
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
             .collect();

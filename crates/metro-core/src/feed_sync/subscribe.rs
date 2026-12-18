@@ -68,19 +68,21 @@
 use rusqlite::{Connection, TransactionBehavior};
 use serde::Serialize;
 
-use crate::MetroError;
-use crate::feed_sync::FeedFetcher;
-use crate::feed_sync::writer::{apply_fetch_success, now_unix};
-use crate::http::client::FetchResult;
-use crate::http::discovery::{Discovery, FeedDiscoverer};
-use crate::models::{FeedId, FeedKind, FolderId};
-use crate::store::feeds::{
-    NewFeed, ensure_feed_folder, find_feed_by_url, insert_feed, url_placeholders,
-    validate_explicit_title,
+use crate::{
+    MetroError,
+    feed_sync::{FeedFetcher, writer},
+    http::{
+        client::FetchResult,
+        discovery::{Discovery, FeedDiscoverer},
+    },
+    models::{FeedId, FeedKind, FolderId},
+    store::{
+        feeds::{self, NewFeed},
+        folders,
+        prune::{self, DEFAULT_WINDOW_DAYS},
+    },
+    url,
 };
-use crate::store::folders::ensure_default;
-use crate::store::prune::{DEFAULT_WINDOW_DAYS, window_cutoff};
-use crate::url::normalize_url;
 
 /// Metadata [`subscribe_feed`] stores (or, in dry-run mode, would store).
 ///
@@ -151,14 +153,14 @@ pub fn subscribe_feed<F: FeedFetcher>(
     folder_id: Option<FolderId>,
     dry_run: bool,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let normalized = normalize_url(url)?;
-    let explicit_title = validate_explicit_title(title)?;
+    let normalized = url::normalize_url(url)?;
+    let explicit_title = feeds::validate_explicit_title(title)?;
 
-    if let Some(id) = find_feed_by_url(conn, &normalized)? {
+    if let Some(id) = feeds::find_feed_by_url(conn, &normalized)? {
         return Ok(SubscribeOutcome::Duplicate { id });
     }
     if let Some(folder_id) = folder_id {
-        ensure_feed_folder(conn, folder_id)?;
+        feeds::ensure_feed_folder(conn, folder_id)?;
     }
 
     let result = fetcher.fetch(&normalized, None, None)?;
@@ -203,17 +205,17 @@ fn store_subscription(
     // resolve it before taking the write lock, as `add_feed` does.
     let target_folder = match folder_id {
         Some(folder_id) => folder_id,
-        None => ensure_default(conn)?,
+        None => folders::ensure_default(conn)?,
     };
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if let Some(id) = find_feed_by_url(&tx, &feed.url)? {
+    if let Some(id) = feeds::find_feed_by_url(&tx, &feed.url)? {
         // Another process subscribed the same URL while we were fetching.
         tx.rollback()?;
         return Ok(SubscribeOutcome::Duplicate { id });
     }
 
-    let id = insert_feed(
+    let id = feeds::insert_feed(
         &tx,
         &NewFeed {
             url: &feed.url,
@@ -225,9 +227,9 @@ fn store_subscription(
     )?;
     // The final title is already stored, so no title candidate is offered.
     // Entries outside the default window are skipped, as a refresh would.
-    let now = now_unix();
-    let cutoff = window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
-    let new_entries = apply_fetch_success(&tx, id, result, None, now, cutoff)?;
+    let now = writer::now_unix();
+    let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
+    let new_entries = writer::apply_fetch_success(&tx, id, result, None, now, cutoff)?;
     tx.commit()?;
 
     Ok(SubscribeOutcome::Subscribed {
@@ -268,15 +270,15 @@ pub fn subscribe_url<D: FeedDiscoverer, F: FeedFetcher>(
     folder_id: Option<FolderId>,
     dry_run: bool,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let normalized = normalize_url(url)?;
-    let explicit_title = validate_explicit_title(title)?;
+    let normalized = url::normalize_url(url)?;
+    let explicit_title = feeds::validate_explicit_title(title)?;
     // Same order of checks as `subscribe_feed`: a duplicate wins over folder
     // validation.
-    if let Some(id) = find_feed_by_url(conn, &normalized)? {
+    if let Some(id) = feeds::find_feed_by_url(conn, &normalized)? {
         return Ok(SubscribeOutcome::Duplicate { id });
     }
     if let Some(folder_id) = folder_id {
-        ensure_feed_folder(conn, folder_id)?;
+        feeds::ensure_feed_folder(conn, folder_id)?;
     }
 
     // The normalized URL is requested so a direct feed's response is the one
@@ -314,7 +316,7 @@ fn preview(
         )));
     };
 
-    let placeholders = url_placeholders(&normalized_url)?;
+    let placeholders = feeds::url_placeholders(&normalized_url)?;
     let declared_title = metadata
         .title
         .as_deref()
@@ -342,22 +344,22 @@ fn preview(
 
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
-    use super::*;
+    use std::sync::Mutex;
 
     use rusqlite::params;
 
-    use crate::feed_sync::test_support::{
-        MockFetcher, atom_result, entry, modified, not_modified, row_count, test_conn,
+    use super::*;
+    use crate::{
+        feed_sync::test_support::{self, MockFetcher},
+        models::FolderKind,
     };
-    use crate::models::FolderKind;
-    use crate::store::folders::create_folder;
 
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";
 
     #[test]
     fn test_subscribe_stores_real_metadata_and_entries() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
 
@@ -407,7 +409,7 @@ mod tests {
             Some("Fri, 02 Jan 2026 00:00:00 GMT")
         );
         assert!(last_fetch.is_some());
-        assert_eq!(row_count(&conn, "entries"), 2);
+        assert_eq!(test_support::row_count(&conn, "entries"), 2);
 
         // The fetch was unconditional and used the normalized URL.
         let calls = fetcher.calls();
@@ -421,18 +423,18 @@ mod tests {
     /// outside it is not inserted, recent and undated entries are.
     #[test]
     fn test_subscribe_skips_entries_outside_default_window() {
-        let mut conn = test_conn();
-        let now = now_unix();
+        let mut conn = test_support::test_conn();
+        let now = writer::now_unix();
         let fetcher = MockFetcher::new(move |_, _, _| {
-            let mut old = entry("old", None);
+            let mut old = test_support::entry("old", None);
             old.published = u64::try_from(now - i64::from(DEFAULT_WINDOW_DAYS + 1) * 86_400).ok();
-            let mut undated = entry("undated", None);
+            let mut undated = test_support::entry("undated", None);
             undated.published = None;
-            Ok(modified(
+            Ok(test_support::modified(
                 FeedKind::Rss,
                 None,
                 None,
-                vec![old, entry("recent", None), undated],
+                vec![old, test_support::entry("recent", None), undated],
             ))
         });
 
@@ -460,8 +462,8 @@ mod tests {
 
     #[test]
     fn test_subscribe_explicit_title_wins() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_feed(
             &mut conn,
@@ -489,9 +491,14 @@ mod tests {
 
     #[test]
     fn test_subscribe_falls_back_to_placeholders() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| {
-            Ok(modified(FeedKind::Rss, None, None, vec![entry("g1", None)]))
+            Ok(test_support::modified(
+                FeedKind::Rss,
+                None,
+                None,
+                vec![test_support::entry("g1", None)],
+            ))
         });
 
         let outcome = subscribe_feed(
@@ -515,9 +522,9 @@ mod tests {
 
     #[test]
     fn test_subscribe_uses_given_folder() {
-        let mut conn = test_conn();
-        let folder = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let folder = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome =
             subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, Some(folder), false).unwrap();
@@ -537,22 +544,22 @@ mod tests {
 
     #[test]
     fn test_subscribe_network_failure_writes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let fetcher =
             MockFetcher::new(|_, _, _| Err(MetroError::Network("connection refused".to_string())));
 
         let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
 
         assert!(matches!(error, MetroError::Network(_)));
-        assert_eq!(row_count(&conn, "feeds"), 0);
-        assert_eq!(row_count(&conn, "entries"), 0);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_support::row_count(&conn, "entries"), 0);
         // Not even the default folder is created.
-        assert_eq!(row_count(&conn, "folders"), 0);
+        assert_eq!(test_support::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_parse_failure_writes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| {
             Err(MetroError::Generic("failed to parse feed".to_string()))
         });
@@ -561,25 +568,25 @@ mod tests {
 
         assert!(matches!(error, MetroError::Generic(_)));
         assert_eq!(error.exit_code(), 1);
-        assert_eq!(row_count(&conn, "feeds"), 0);
-        assert_eq!(row_count(&conn, "folders"), 0);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_support::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_unexpected_not_modified_is_network_error() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(not_modified()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
         let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
 
         assert!(matches!(error, MetroError::Network(_)));
-        assert_eq!(row_count(&conn, "feeds"), 0);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
     }
 
     #[test]
     fn test_subscribe_duplicate_is_returned_without_fetching() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let first = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
             panic!("expected Subscribed, got {first:?}");
@@ -597,13 +604,13 @@ mod tests {
 
         assert_eq!(second, SubscribeOutcome::Duplicate { id });
         assert_eq!(fetcher.calls().len(), 1, "duplicate must not be fetched");
-        assert_eq!(row_count(&conn, "feeds"), 1);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
     }
 
     #[test]
     fn test_subscribe_dry_run_writes_nothing() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, true).unwrap();
 
@@ -613,15 +620,15 @@ mod tests {
         assert_eq!(feed.kind, FeedKind::Atom);
         assert_eq!(feed.title, "Atom Blog");
         assert_eq!(feed.entry_count, 2);
-        assert_eq!(row_count(&conn, "feeds"), 0);
-        assert_eq!(row_count(&conn, "entries"), 0);
-        assert_eq!(row_count(&conn, "folders"), 0);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_support::row_count(&conn, "entries"), 0);
+        assert_eq!(test_support::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_unknown_folder_fails_before_fetching() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let error = subscribe_feed(
             &mut conn,
@@ -639,8 +646,8 @@ mod tests {
 
     #[test]
     fn test_subscribe_rejects_blank_title_and_bad_url() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let blank = subscribe_feed(&mut conn, &fetcher, ATOM_URL, Some("  "), None, false);
         assert!(matches!(blank, Err(MetroError::Usage(_))));
@@ -652,7 +659,7 @@ mod tests {
     /// A discoverer answering from a closure and recording its inputs.
     struct MockDiscoverer<R> {
         respond: R,
-        calls: std::sync::Mutex<Vec<String>>,
+        calls: Mutex<Vec<String>>,
     }
 
     /// Discovery result of a direct feed URL serving [`atom_result`].
@@ -661,7 +668,7 @@ mod tests {
         reason = "mock responder: must match the fallible `Fn(&str) -> Result<_, MetroError>` signature the mock takes"
     )]
     fn direct_feed(_url: &str) -> Result<Discovery, MetroError> {
-        Ok(Discovery::Feed(atom_result()))
+        Ok(Discovery::Feed(test_support::atom_result()))
     }
 
     /// Discovery result of a page advertising [`ATOM_URL`].
@@ -677,7 +684,7 @@ mod tests {
         fn new(respond: R) -> Self {
             Self {
                 respond,
-                calls: std::sync::Mutex::new(Vec::new()),
+                calls: Mutex::new(Vec::new()),
             }
         }
 
@@ -695,9 +702,9 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_discovers_then_subscribes() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let discoverer = MockDiscoverer::new(page_linking_atom);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_url(
             &mut conn,
@@ -720,16 +727,16 @@ mod tests {
         let calls = fetcher.calls();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].url, ATOM_URL);
-        assert_eq!(row_count(&conn, "feeds"), 1);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
     }
 
     /// A direct feed URL is stored from discovery's single response: the
     /// fetcher is never called, and the response validators are kept.
     #[test]
     fn test_subscribe_url_direct_feed_reuses_first_response() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_url(
             &mut conn,
@@ -779,14 +786,14 @@ mod tests {
             Some("Fri, 02 Jan 2026 00:00:00 GMT")
         );
         assert!(last_fetch.is_some());
-        assert_eq!(row_count(&conn, "entries"), 2);
+        assert_eq!(test_support::row_count(&conn, "entries"), 2);
     }
 
     #[test]
     fn test_subscribe_url_direct_feed_dry_run_writes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome =
             subscribe_url(&mut conn, &discoverer, &fetcher, ATOM_URL, None, None, true).unwrap();
@@ -797,15 +804,15 @@ mod tests {
         assert_eq!(feed.url, ATOM_URL);
         assert_eq!(feed.entry_count, 2);
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(row_count(&conn, "feeds"), 0);
-        assert_eq!(row_count(&conn, "folders"), 0);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_support::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_url_duplicate_input_skips_network() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let first = subscribe_url(
             &mut conn,
             &discoverer,
@@ -842,8 +849,8 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_discovered_duplicate_is_reported() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let first = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
             panic!("expected Subscribed, got {first:?}");
@@ -868,9 +875,9 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_validates_before_network() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let bad_url = subscribe_url(&mut conn, &discoverer, &fetcher, "nope", None, None, false);
         assert!(matches!(bad_url, Err(MetroError::Usage(_))));
@@ -901,8 +908,8 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_discovery_errors_write_nothing() {
-        let mut conn = test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let offline = MockDiscoverer::new(|_| Err(MetroError::Network("timed out".to_string())));
         let no_feed = MockDiscoverer::new(|_| Err(MetroError::NotFound("no feed".to_string())));
         let homepage = "https://blog.example.com";
@@ -913,15 +920,15 @@ mod tests {
         assert_eq!(missing.unwrap_err().exit_code(), 3);
 
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(row_count(&conn, "feeds"), 0);
-        assert_eq!(row_count(&conn, "folders"), 0);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_support::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_url_dry_run_writes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_support::test_conn();
         let discoverer = MockDiscoverer::new(page_linking_atom);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_url(
             &mut conn,
@@ -935,7 +942,7 @@ mod tests {
         .unwrap();
 
         assert!(matches!(outcome, SubscribeOutcome::DryRun { .. }));
-        assert_eq!(row_count(&conn, "feeds"), 0);
-        assert_eq!(row_count(&conn, "folders"), 0);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_support::row_count(&conn, "folders"), 0);
     }
 }

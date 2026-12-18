@@ -1,7 +1,8 @@
 //! Database migrations for Metro.
 
-use crate::MetroError;
 use rusqlite::Connection;
+
+use crate::MetroError;
 
 /// Get the current schema version from `user_version` pragma.
 ///
@@ -55,18 +56,18 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), MetroError> {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db::open_in_memory;
+    use crate::db;
 
     #[test]
     fn test_fresh_db_version_zero() {
-        let conn = open_in_memory().unwrap();
+        let conn = db::open_in_memory().unwrap();
         let version = get_version(&conn).unwrap();
         assert_eq!(version, 0);
     }
 
     #[test]
     fn test_migration_advances_version() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -76,7 +77,7 @@ mod tests {
 
     #[test]
     fn test_migration_idempotent() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         // Run migrations twice
         run_migrations(&mut conn).unwrap();
@@ -89,7 +90,7 @@ mod tests {
 
     #[test]
     fn test_migration_creates_all_tables() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -109,7 +110,7 @@ mod tests {
 
     #[test]
     fn test_migration_fk_enforcement() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -151,7 +152,7 @@ mod tests {
 
     #[test]
     fn test_migration_fk_cascade_delete() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -197,7 +198,7 @@ mod tests {
     /// accepted.
     #[test]
     fn test_migration_unique_guid_per_feed_constraint() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -250,7 +251,7 @@ mod tests {
     /// `(feed_id, guid)`, and no unique index on `guid` alone.
     #[test]
     fn test_migration_entries_unique_index_is_feed_scoped() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -282,7 +283,7 @@ mod tests {
 
     #[test]
     fn test_migration_indexes_exist() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -313,7 +314,7 @@ mod tests {
     /// `feed-fetching` spec.
     #[test]
     fn test_migration_feeds_backoff_columns() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 
@@ -354,7 +355,7 @@ mod tests {
     /// no retry deadline, and no failure timestamp.
     #[test]
     fn test_migration_feeds_backoff_defaults() {
-        let mut conn = open_in_memory().unwrap();
+        let mut conn = db::open_in_memory().unwrap();
 
         run_migrations(&mut conn).unwrap();
 

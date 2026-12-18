@@ -32,9 +32,11 @@
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
-use crate::MetroError;
-use crate::db::rows::{feed_id_from_row_id, timestamp_from_row};
-use crate::models::{Entry, EntryId, FeedId};
+use crate::{
+    MetroError,
+    db::rows,
+    models::{Entry, EntryId, FeedId},
+};
 
 /// Number of entries [`EntryLimit::Recent`] returns.
 ///
@@ -189,12 +191,12 @@ impl StoredEntry {
         })?;
         Ok(Entry {
             id,
-            feed_id: feed_id_from_row_id(self.feed_id)?,
+            feed_id: rows::feed_id_from_row_id(self.feed_id)?,
             guid: self.guid,
             url: self.url,
             title: self.title,
             author: self.author,
-            published: timestamp_from_row(self.published)?,
+            published: rows::timestamp_from_row(self.published)?,
             summary: self.summary,
             content: self.content,
             is_read: self.is_read,
@@ -229,18 +231,19 @@ mod limit_tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db::migrations::run_migrations;
-    use crate::db::open_in_memory;
-    use crate::store::feeds::add_feed;
+    use crate::{
+        db::{self, migrations},
+        store::feeds,
+    };
 
     fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
+        let mut conn = db::open_in_memory().unwrap();
+        migrations::run_migrations(&mut conn).unwrap();
         conn
     }
 
     fn feed(conn: &mut Connection, url: &str) -> FeedId {
-        add_feed(conn, url, None, None).unwrap().id
+        feeds::add_feed(conn, url, None, None).unwrap().id
     }
 
     /// Insert an entry with explicit dates and read state; returns its ID.

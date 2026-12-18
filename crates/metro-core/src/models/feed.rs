@@ -2,8 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::enums::FeedKind;
-use super::id::{FeedId, FolderId};
+use super::{
+    enums::FeedKind,
+    id::{FeedId, FolderId},
+};
 
 /// A subscribed feed.
 ///
