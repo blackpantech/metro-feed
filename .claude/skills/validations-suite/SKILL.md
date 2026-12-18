@@ -24,7 +24,7 @@ Run these commands **in order, one at a time**:
 
 1. **Fix before advancing.** If a command reports errors or warnings, fix them, then re-run *that same command* until it is clean. Only then move to the next one. Never batch fixes across steps.
 2. **Restart when fixes are invasive.** If a fix in a later step changes code meaningfully (not just a lint tweak), re-run from step 1 so earlier gates still hold.
-3. **Fixes must respect CLAUDE.md conventions:** no `.unwrap()` in production code, avoid `.clone()`, no `crate::`/`super::` in production code (import explicitly at the top), keep docs up to date, pick `MetroError` variants by their exit-code contract.
+3. **Fixes must respect CLAUDE.md conventions:** no `.unwrap()` in production code, avoid `.clone()`, follow the Imports rule (no inline `crate::…`/`super::…` paths, in tests too; functions called as `module::function()`, types and constants by their bare name), keep docs up to date, pick `MetroError` variants by their exit-code contract.
 4. **Do not silence lints lazily.** Prefer real fixes. Only use `#[expect(clippy::..., reason = "...")]` when the lint is genuinely inapplicable, always with a concrete `reason`. Not-yet-used code gets `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]` per the apply guidance.
 5. **Pedantic step (5):** fix pedantic findings in code touched by the current change. If findings are in untouched, pre-existing code, report them rather than refactoring unrelated modules, unless the user asks otherwise.
 6. **Never weaken tests** (deleting, `#[ignore]`-ing, or loosening assertions) to make a step pass. If a failure looks like a real bug or is pre-existing and out of scope, stop and report it.

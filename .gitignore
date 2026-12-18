@@ -17,3 +17,6 @@ target
 rustc-ice-*.txt
 
 docs/tickets
+
+# Per-ticket worktrees created by the implement-tickets workflow
+.claude/worktrees/

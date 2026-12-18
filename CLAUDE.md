@@ -71,7 +71,11 @@ Module-level `//!` docs in each file document semantics and design decisions in 
 
 - Keep a clean architecture. Follow SOLID principles.
 - Document extensively the code to preserve knowledge and guide coding agents.
-- Avoid using `crate::` or `super::` in production code. Import them explicitly at the top of files.
+- **Imports**, in production code and tests alike:
+  - Never write inline `crate::…` / `super::…` paths in the middle of a file (in function bodies, signatures, type annotations or expressions). Import everything with a `use` at the top of the file, or at the top of a `mod tests` block. The `use crate::…` / `use super::…` lines themselves are fine.
+  - **Functions**: import the parent module and call through it, so the call shows where the function lives: `use crate::db;` then `db::resolve_path()`, not `resolve_path()`. The same goes for `std` and external crates (`use std::fs;` then `fs::read()`).
+  - **Structs, enums, traits, type aliases and constants**: import the item itself and use its bare name: `use crate::models::Entry;` then `Entry { .. }`, not `models::Entry { .. }`. Enum variants and associated items keep their type prefix (`FeedKind::Youtube`, `Entry::new()`).
+  - Exception: a function defined in the same file is called by its bare name. This includes the functions a `mod tests` block reaches through `use super::*;`.
 - Avoid using `.clone()`.
 - No `.unwrap()` in production code. Catch all errors to avoid panics and crashes.
 - Never reference tickets (`T-07`, `docs/tickets/…`) or OpenSpec design decision IDs (`D6`, "design decision D11", "open question 1") in code, comments, docs, or tests. Tickets are temporary local files that are never pushed, and decision numbers are scoped to one change's `design.md` (archived afterwards), so both become dangling references. Write a short summary of the rule or rationale inline instead (e.g. "`last_fetch` is success-only, so `IS NULL` means never fetched" rather than "(D6)"). Spec references (`spec §4`, "`backoff` spec") are fine: specs are committed.
