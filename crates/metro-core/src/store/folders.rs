@@ -509,14 +509,7 @@ pub fn ensure_default(conn: &mut Connection) -> Result<FolderId, MetroError> {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db::{self, migrations};
-
-    /// Open a migrated in-memory database for folder tests.
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
+    use crate::test_utils;
 
     /// Insert a minimal feed row into the given folder using direct SQL.
     ///
@@ -540,7 +533,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_returns_new_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         assert!(id.inner() > 0);
 
@@ -552,7 +545,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_duplicate_returns_existing_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let second = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         assert_eq!(first, second);
@@ -564,7 +557,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_same_name_different_kinds_are_separate() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feeds_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let saved_id = create_folder(&mut conn, "Tech", FolderKind::Saved).unwrap();
         assert_ne!(feeds_id, saved_id);
@@ -576,7 +569,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_case_insensitive_preserves_first_casing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let second = create_folder(&mut conn, "TECH", FolderKind::Feeds).unwrap();
         assert_eq!(first, second);
@@ -589,7 +582,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_trims_surrounding_whitespace() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "  Tech  ", FolderKind::Feeds).unwrap();
 
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
@@ -600,7 +593,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_empty_name_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             create_folder(&mut conn, "", FolderKind::Feeds),
             Err(MetroError::Usage(_))
@@ -613,7 +606,7 @@ mod tests {
 
     #[test]
     fn test_list_folders_sorted_case_insensitive() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_folder(&mut conn, "banana", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "Apple", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "Cherry", FolderKind::Feeds).unwrap();
@@ -625,14 +618,14 @@ mod tests {
 
     #[test]
     fn test_list_folders_empty() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(folders.len(), 0);
     }
 
     #[test]
     fn test_list_folders_filters_by_kind() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "Tech", FolderKind::Saved).unwrap();
 
@@ -647,7 +640,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_succeeds() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         rename_folder(&mut conn, id, "Technology").unwrap();
@@ -660,7 +653,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_to_duplicate_name_fails() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let tech_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "News", FolderKind::Feeds).unwrap();
 
@@ -684,7 +677,7 @@ mod tests {
     fn test_rename_folder_to_same_kind_name_in_other_namespace_ok() {
         // A Saved folder named "News" does not conflict with renaming a
         // Feeds folder to "News": separate namespaces.
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feeds_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "News", FolderKind::Saved).unwrap();
 
@@ -697,7 +690,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_to_own_name_is_noop() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         rename_folder(&mut conn, id, "tech").unwrap();
@@ -709,7 +702,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_nonexistent_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             rename_folder(&mut conn, FolderId::new(999), "Whatever"),
             Err(MetroError::NotFound(_))
@@ -718,7 +711,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_empty_name_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         assert!(matches!(
             rename_folder(&mut conn, id, "   "),
@@ -728,7 +721,7 @@ mod tests {
 
     #[test]
     fn test_delete_folder_empty_succeeds() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         delete_folder(&mut conn, id).unwrap();
@@ -738,7 +731,7 @@ mod tests {
 
     #[test]
     fn test_delete_folder_non_empty_fails() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         insert_feed_row(&conn, id.inner());
 
@@ -756,7 +749,7 @@ mod tests {
 
     #[test]
     fn test_delete_folder_nonexistent_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             delete_folder(&mut conn, FolderId::new(999)),
             Err(MetroError::NotFound(_))
@@ -765,7 +758,7 @@ mod tests {
 
     #[test]
     fn test_ensure_default_creates_unsorted_feeds_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = ensure_default(&mut conn).unwrap();
         assert!(id.inner() > 0);
 
@@ -778,7 +771,7 @@ mod tests {
 
     #[test]
     fn test_ensure_default_is_idempotent() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = ensure_default(&mut conn).unwrap();
         let second = ensure_default(&mut conn).unwrap();
         assert_eq!(first, second);
@@ -789,7 +782,7 @@ mod tests {
 
     #[test]
     fn test_delete_default_folder_refused() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = ensure_default(&mut conn).unwrap();
 
         // Refused even though it is empty, with the non-empty-deletion variant.
@@ -809,7 +802,7 @@ mod tests {
     fn test_delete_default_folder_refused_with_other_casing() {
         // A user-created "unsorted" is reused by ensure_default, so it is the
         // default folder too.
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "unsorted", FolderKind::Feeds).unwrap();
         assert_eq!(ensure_default(&mut conn).unwrap(), id);
 
@@ -822,7 +815,7 @@ mod tests {
 
     #[test]
     fn test_rename_default_folder_refused() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = ensure_default(&mut conn).unwrap();
 
         // Neither a new name nor a re-casing of its own name is allowed.
@@ -841,7 +834,7 @@ mod tests {
 
     #[test]
     fn test_default_protection_leaves_other_folders_unaffected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         ensure_default(&mut conn).unwrap();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         // A saved folder named "Unsorted" is not the default folder.
@@ -860,7 +853,7 @@ mod tests {
 
     #[test]
     fn test_rename_other_folder_to_default_name_conflicts() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         ensure_default(&mut conn).unwrap();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
@@ -876,7 +869,7 @@ mod tests {
     fn test_rename_other_folder_to_default_name_without_default_succeeds() {
         // Before the default exists, "Unsorted" is a free name; the renamed
         // folder then becomes the default that ensure_default reuses.
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         rename_folder(&mut conn, tech, DEFAULT_FOLDER_NAME).unwrap();
         assert_eq!(ensure_default(&mut conn).unwrap(), tech);
@@ -884,7 +877,7 @@ mod tests {
 
     #[test]
     fn test_create_new_folder_creates() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let created = create_new_folder(&mut conn, "  Tech ", FolderKind::Feeds).unwrap();
         assert_eq!(created.name(), "Tech");
         assert_eq!(created.kind(), FolderKind::Feeds);
@@ -894,7 +887,7 @@ mod tests {
 
     #[test]
     fn test_create_new_folder_duplicate_rejected_case_insensitive() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_new_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let err = create_new_folder(&mut conn, " tech ", FolderKind::Feeds).unwrap_err();
         assert!(matches!(err, MetroError::Generic(_)), "got {err:?}");
@@ -903,21 +896,21 @@ mod tests {
 
     #[test]
     fn test_create_new_folder_other_kind_is_separate() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_new_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_new_folder(&mut conn, "Tech", FolderKind::Saved).unwrap();
     }
 
     #[test]
     fn test_create_new_folder_empty_name_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let err = create_new_folder(&mut conn, "  ", FolderKind::Feeds).unwrap_err();
         assert!(matches!(err, MetroError::Usage(_)), "got {err:?}");
     }
 
     #[test]
     fn test_find_folder_case_insensitive_returns_stored_casing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let folder = find_folder(&conn, "  TECH ", FolderKind::Feeds).unwrap();
         assert_eq!(folder.id(), id);
@@ -927,7 +920,7 @@ mod tests {
 
     #[test]
     fn test_find_folder_wrong_kind_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let err = find_folder(&conn, "Tech", FolderKind::Saved).unwrap_err();
         assert!(matches!(err, MetroError::NotFound(_)), "got {err:?}");
@@ -935,7 +928,7 @@ mod tests {
 
     #[test]
     fn test_find_folder_empty_name_rejected() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let err = find_folder(&conn, "", FolderKind::Feeds).unwrap_err();
         assert!(matches!(err, MetroError::Usage(_)), "got {err:?}");
     }
@@ -957,7 +950,7 @@ mod tests {
 
     #[test]
     fn test_scoped_helpers_leave_nothing_after_rollback() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         let tx = write_transaction(&mut conn);
         ensure_default_in(&tx).unwrap();
@@ -970,7 +963,7 @@ mod tests {
 
     #[test]
     fn test_scoped_helpers_are_stored_by_the_callers_commit() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         let tx = write_transaction(&mut conn);
         let default = ensure_default_in(&tx).unwrap();
@@ -991,7 +984,7 @@ mod tests {
     /// The returned folder carries the stored casing, not the requested one.
     #[test]
     fn test_scoped_helpers_reuse_existing_folders() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let default = create_folder(&mut conn, "unsorted", FolderKind::Feeds).unwrap();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
@@ -1009,7 +1002,7 @@ mod tests {
 
     #[test]
     fn test_find_or_create_feed_folder_in_ignores_saved_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let saved = create_folder(&mut conn, "Reading", FolderKind::Saved).unwrap();
 
         let tx = write_transaction(&mut conn);
@@ -1021,7 +1014,7 @@ mod tests {
 
     #[test]
     fn test_find_or_create_feed_folder_in_rejects_blank_name() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let tx = write_transaction(&mut conn);
 
         for name in ["", "  \t"] {

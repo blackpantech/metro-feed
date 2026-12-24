@@ -390,7 +390,7 @@ mod tests {
         db,
         feed_sync::test_support::{self, MockFetcher, MockResolver},
         models::{FeedKind, FolderKind},
-        test_utils,
+        test_utils::{self, TempPath},
     };
 
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";
@@ -439,7 +439,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_stores_real_metadata_and_entries() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
@@ -504,7 +504,7 @@ mod tests {
     /// outside it is not inserted, recent and undated entries are.
     #[test]
     fn test_subscribe_skips_entries_outside_default_window() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let now = writer::now_unix();
         let fetcher = MockFetcher::new(move |_, _, _| {
             let mut old = test_support::entry("old", None);
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_explicit_title_wins() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_feed(
@@ -572,7 +572,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_falls_back_to_placeholders() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| {
             Ok(test_support::modified(
                 FeedKind::Rss,
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_uses_given_folder() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let folder = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
@@ -625,7 +625,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_network_failure_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher =
             MockFetcher::new(|_, _, _| Err(MetroError::Network("connection refused".to_string())));
 
@@ -640,7 +640,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_parse_failure_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| {
             Err(MetroError::Generic("failed to parse feed".to_string()))
         });
@@ -655,7 +655,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_unexpected_not_modified_is_network_error() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
         let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
@@ -666,7 +666,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_duplicate_is_returned_without_fetching() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let first = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
@@ -694,7 +694,7 @@ mod tests {
     #[test]
     fn test_subscribe_youtube_variant_stores_canonical_feed() {
         for declared_site_url in [Some(CHANNEL_PAGE), None] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
             let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(declared_site_url)));
 
             let outcome =
@@ -728,7 +728,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_youtube_variant_of_subscribed_feed_is_duplicate() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feeds::add_feed(&mut conn, CHANNEL_FEED, None, None)
             .unwrap()
             .id;
@@ -746,7 +746,7 @@ mod tests {
     /// variant, without any request, and keeps its stored URL.
     #[test]
     fn test_subscribe_channel_stored_under_another_url_is_duplicate() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let id = insert_legacy_channel_feed(&mut conn);
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -765,7 +765,7 @@ mod tests {
     /// duplicate.
     #[test]
     fn test_store_subscription_rechecks_channel_stored_under_another_url() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let id = insert_legacy_channel_feed(&mut conn);
 
         let outcome = store_subscription(
@@ -788,10 +788,10 @@ mod tests {
     /// nothing behind, not even the default folder it no longer needs.
     #[test]
     fn test_subscribe_losing_a_race_leaves_no_default_folder() {
-        let path = test_utils::temp_db_path();
-        let mut conn = db::open_migrated(&path).unwrap();
+        let file = TempPath::new();
+        let mut conn = db::open_migrated(file.path()).unwrap();
         let fetcher = MockFetcher::new(|url, _, _| {
-            let mut other = db::open(&path)?;
+            let mut other = db::open(file.path())?;
             let folder = folders::create_folder(&mut other, "Elsewhere", FolderKind::Feeds)?;
             feeds::add_feed(&mut other, url, None, Some(folder))?;
             Ok(test_support::atom_result())
@@ -810,14 +810,11 @@ mod tests {
         assert_eq!(folder_names, ["Elsewhere"]);
         assert_eq!(test_support::row_count(&conn, "feeds"), 1);
         assert_eq!(test_support::row_count(&conn, "entries"), 0);
-
-        drop(conn);
-        test_utils::cleanup_temp_db(&path);
     }
 
     #[test]
     fn test_subscribe_database_error_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         conn.execute_batch(
             "CREATE TRIGGER refuse_entries BEFORE INSERT ON entries \
              BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
@@ -835,7 +832,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_youtube_dry_run_reports_youtube_kind() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
         let outcome =
@@ -853,7 +850,7 @@ mod tests {
     /// A playlist feed has no channel: it is a regular feed.
     #[test]
     fn test_subscribe_youtube_playlist_keeps_parsed_kind() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let playlist = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01";
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -874,7 +871,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_dry_run_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, true).unwrap();
@@ -892,7 +889,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_unknown_folder_fails_before_fetching() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let error = subscribe_feed(
@@ -911,7 +908,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_rejects_blank_title_and_bad_url() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
         let blank = subscribe_feed(&mut conn, &fetcher, ATOM_URL, Some("  "), None, false);
@@ -972,7 +969,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_discovers_then_subscribes() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(page_linking_atom);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
@@ -1005,7 +1002,7 @@ mod tests {
     /// fetcher is never called, and the response validators are kept.
     #[test]
     fn test_subscribe_url_direct_feed_reuses_first_response() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
@@ -1063,7 +1060,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_direct_feed_dry_run_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
@@ -1091,7 +1088,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_duplicate_input_skips_network() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let first = subscribe_url(
@@ -1132,7 +1129,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_discovered_duplicate_is_reported() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let first = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
@@ -1161,7 +1158,7 @@ mod tests {
     /// recognize a variant of an already-subscribed one.
     #[test]
     fn test_subscribe_url_youtube_variant_is_duplicate() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feeds::add_feed(&mut conn, CHANNEL_FEED, None, None)
             .unwrap()
             .id;
@@ -1204,7 +1201,7 @@ mod tests {
     /// Same for a channel stored under a non-canonical URL.
     #[test]
     fn test_subscribe_url_channel_stored_under_another_url_is_duplicate() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let id = insert_legacy_channel_feed(&mut conn);
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
         let discoverer = MockDiscoverer::new(|_| Ok(Discovery::Link(CHANNEL_FEED.to_string())));
@@ -1238,7 +1235,7 @@ mod tests {
     /// under its canonical URL.
     #[test]
     fn test_subscribe_url_youtube_variant_stores_canonical_feed() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
         let discoverer = MockDiscoverer::new(|_| Ok(Discovery::Feed(channel_result(None))));
 
@@ -1271,7 +1268,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_validates_before_network() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
@@ -1315,7 +1312,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_discovery_errors_write_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
         let offline = MockDiscoverer::new(|_| Err(MetroError::Network("timed out".to_string())));
         let no_feed = MockDiscoverer::new(|_| Err(MetroError::NotFound("no feed".to_string())));
@@ -1351,7 +1348,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_dry_run_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(page_linking_atom);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
@@ -1421,7 +1418,7 @@ mod tests {
     #[test]
     fn test_subscribe_url_channel_id_fetches_canonical_feed_once() {
         for input in [CHANNEL_ID, CHANNEL_PAGE] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
             let resolver = MockResolver::new(fixture_channel);
             let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -1470,7 +1467,7 @@ mod tests {
                 "/user/metrofixture",
             ),
         ] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
             let resolver = MockResolver::new(fixture_channel);
             let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -1493,11 +1490,11 @@ mod tests {
     /// needs its channel page.
     #[test]
     fn test_subscribe_url_subscribed_channel_is_duplicate() {
-        let mut canonical = test_support::test_conn();
+        let mut canonical = test_utils::test_conn();
         let canonical_id = feeds::add_feed(&mut canonical, CHANNEL_FEED, None, None)
             .unwrap()
             .id;
-        let mut legacy = test_support::test_conn();
+        let mut legacy = test_utils::test_conn();
         let legacy_id = insert_legacy_channel_feed(&mut legacy);
 
         for (conn, id) in [(&mut canonical, canonical_id), (&mut legacy, legacy_id)] {
@@ -1526,7 +1523,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_unsupported_youtube_page_is_usage_error() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let resolver = MockResolver::new(fixture_channel);
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -1553,7 +1550,7 @@ mod tests {
     /// autodiscovery.
     #[test]
     fn test_subscribe_url_malformed_channel_input_is_usage_error() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let resolver = MockResolver::new(fixture_channel);
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -1570,7 +1567,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_resolution_errors_are_returned_unchanged() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
         let missing = MockResolver::new(|_| Err(MetroError::NotFound("no channel".to_string())));
         let offline = MockResolver::new(|_| Err(MetroError::Network("timed out".to_string())));
@@ -1590,7 +1587,7 @@ mod tests {
 
     #[test]
     fn test_subscribe_url_fetch_failure_after_resolution_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let resolver = MockResolver::new(fixture_channel);
         let fetcher = MockFetcher::new(|_, _, _| Err(MetroError::Network("refused".to_string())));
 
@@ -1615,7 +1612,7 @@ mod tests {
     /// request.
     #[test]
     fn test_subscribe_url_validates_folder_and_title_before_resolution() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let resolver = MockResolver::new(fixture_channel);
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -1657,7 +1654,7 @@ mod tests {
             (CHANNEL_ID, vec![]),
             ("@metrofixture", vec!["/@metrofixture"]),
         ] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
             let resolver = MockResolver::new(fixture_channel);
             let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
@@ -1679,7 +1676,7 @@ mod tests {
     #[test]
     fn test_subscribe_url_youtube_uses_explicit_title_and_folder() {
         for input in [CHANNEL_ID, "@metrofixture"] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
             let folder = folders::create_folder(&mut conn, "Videos", FolderKind::Feeds).unwrap();
             let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 

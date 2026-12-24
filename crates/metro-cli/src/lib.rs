@@ -365,33 +365,17 @@ mod end_to_end_tests {
         db,
         interchange::{self, ImportFormat},
         store::feeds,
-        test_utils,
+        test_utils::{self, TempPath},
     };
     use serde_json::Value;
 
     use super::*;
 
-    /// A temporary database removed (with its WAL side files) on drop.
-    struct TempDb(PathBuf);
-
-    impl Drop for TempDb {
-        fn drop(&mut self) {
-            test_utils::cleanup_temp_db(&self.0);
-            for suffix in ["-wal", "-shm"] {
-                let mut side = self.0.as_os_str().to_owned();
-                side.push(suffix);
-                let _ = fs::remove_file(side);
-            }
-        }
-    }
-
     /// A temporary path whose file name is not Unicode. Only for Linux: the
     /// file systems of macOS may refuse such names.
     #[cfg(target_os = "linux")]
-    fn path_that_is_not_unicode() -> PathBuf {
-        let mut path = test_utils::temp_db_path().into_os_string();
-        path.push(OsStr::from_bytes(b"\xff"));
-        PathBuf::from(path)
+    fn path_that_is_not_unicode() -> TempPath {
+        TempPath::with_suffix(OsStr::from_bytes(b"\xff"))
     }
 
     struct Run {
@@ -400,19 +384,23 @@ mod end_to_end_tests {
         err: String,
     }
 
-    fn metro<S: AsRef<OsStr>>(db: &TempDb, args: &[S]) -> Run {
+    fn metro<S: AsRef<OsStr>>(db: &TempPath, args: &[S]) -> Run {
         metro_with_progress(db, args, None)
     }
 
     /// [`metro`] with a progress sink, as when stderr is a terminal.
     fn metro_with_progress<S: AsRef<OsStr>>(
-        db: &TempDb,
+        db: &TempPath,
         args: &[S],
         progress: Option<&mut (dyn Write + Send)>,
     ) -> Run {
-        let command_line = [OsStr::new("metro"), OsStr::new("--db"), db.0.as_os_str()]
-            .into_iter()
-            .chain(args.iter().map(AsRef::as_ref));
+        let command_line = [
+            OsStr::new("metro"),
+            OsStr::new("--db"),
+            db.path().as_os_str(),
+        ]
+        .into_iter()
+        .chain(args.iter().map(AsRef::as_ref));
         let cli = Cli::try_parse_from(command_line).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = execute(&cli, &mut out, &mut err, false, progress);
@@ -425,7 +413,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_folders_round_trip() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
 
         let run = metro(&db, &["folders", "add", "Tech"]);
         assert_eq!(run.code, 0, "{}", run.err);
@@ -509,7 +497,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_add_with_autodiscovery_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         // Two requests: discovery (`/`), then the feed fetch (`/feed.xml`).
         let base = serve_blog();
 
@@ -576,7 +564,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_add_dry_run_and_failures_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let base = serve(
             vec![
                 ("/feed.xml", "application/rss+xml", rss()),
@@ -616,7 +604,7 @@ mod end_to_end_tests {
     /// single request; a page without a feed link still exits 3.
     #[test]
     fn test_feeds_add_detects_feeds_by_body_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let page = "<html><head><title>No feed</title></head><body></body></html>";
         // Exactly one request per `feeds add`: a second request for the
         // same feed would be refused once these three are served.
@@ -661,7 +649,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_usage_and_not_found_exit_codes() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         assert_eq!(metro(&db, &["feeds", "info", "f9"]).code, 3);
         assert_eq!(metro(&db, &["feeds", "remove", "f9"]).code, 3);
         assert_eq!(
@@ -689,7 +677,7 @@ mod end_to_end_tests {
     /// that is already subscribed.
     #[test]
     fn test_feeds_add_youtube_exit_codes_without_network() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
 
         for url in [
             "https://youtu.be/xyz",
@@ -718,8 +706,8 @@ mod end_to_end_tests {
 
     /// Subscribe to `urls` without network access (core `add_feed`), so a
     /// refresh can then hit feeds that would fail at `feeds add` time.
-    fn add_feeds_offline(db: &TempDb, urls: &[String]) {
-        let mut conn = db::open_migrated(&db.0).unwrap();
+    fn add_feeds_offline(db: &TempPath, urls: &[String]) {
+        let mut conn = db::open_migrated(db.path()).unwrap();
         for url in urls {
             feeds::add_feed(&mut conn, url, None, None).unwrap();
         }
@@ -727,7 +715,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_refresh_and_view_exit_codes_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         // First refresh: 3 requests; second refresh: only the healthy feed
         // is due again (the failing ones are in backoff): 1 request.
         let base = serve_with_status(
@@ -800,7 +788,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_refresh_all_feeds_failing_exits_1_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let base = serve_with_status(
             vec![(
                 "/error.xml",
@@ -832,7 +820,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_refresh_without_feeds_exits_0_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let run = metro(&db, &["refresh"]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert!(run.out.starts_with("Refreshed 0 feeds"), "{}", run.out);
@@ -840,7 +828,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_folders_errors_map_to_exit_codes_on_stderr() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         assert_eq!(metro(&db, &["folders", "add", "Tech"]).code, 0);
 
         let duplicate = metro(&db, &["folders", "add", "tech"]);
@@ -860,7 +848,7 @@ mod end_to_end_tests {
     /// that names the problem.
     #[test]
     fn test_import_file_errors_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let opml = test_utils::fixture_path("import/subscriptions.opml");
         let page = test_utils::fixture_path("not-a-feed.html");
         let missing = test_utils::fixture_path("import/missing.opml");
@@ -887,8 +875,8 @@ mod end_to_end_tests {
 
     #[test]
     fn test_import_unsupported_format_exits_2_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
-        let db_path = db.0.to_string_lossy();
+        let db = TempPath::new();
+        let db_path = db.path().to_string_lossy();
         let args = [
             "metro", "--db", &db_path, "import", "subs", "--format", "pocket",
         ];
@@ -899,7 +887,7 @@ mod end_to_end_tests {
     /// reach the terminal.
     #[test]
     fn test_import_errors_are_sanitized_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
 
         // The exit code depends on whether the platform allows such a name.
         let run = metro(&db, &["import", "no\u{1b}[2J\nfile"]);
@@ -907,9 +895,9 @@ mod end_to_end_tests {
         assert!(run.err.contains("no [2J file"), "{:?}", run.err);
         assert_eq!(run.err.lines().count(), 1, "{:?}", run.err);
 
-        let file = TempDb(test_utils::temp_db_path());
-        fs::write(&file.0, "<opml><a\u{1b}[2J/></opml>").unwrap();
-        let run = metro(&db, &["import", &file.0.to_string_lossy()]);
+        let file = TempPath::new();
+        fs::write(file.path(), "<opml><a\u{1b}[2J/></opml>").unwrap();
+        let run = metro(&db, &["import", &file.path().to_string_lossy()]);
         assert_eq!(run.code, 1, "{}", run.err);
         assert!(run.err.contains("invalid OPML"), "{:?}", run.err);
         assert!(!run.err.contains('\u{1b}'), "{:?}", run.err);
@@ -918,7 +906,7 @@ mod end_to_end_tests {
     /// Any request would fail an item: the hosts do not exist.
     #[test]
     fn test_import_of_subscribed_feeds_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let urls = [
             "https://news.example.com/rss.xml",
             "https://qa.example.org/feed?format=atom&lang=en",
@@ -957,7 +945,7 @@ mod end_to_end_tests {
     /// The document alone is on stdout, and `--json` does not change it.
     #[test]
     fn test_export_to_stdout_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let url = "https://news.example.com/rss.xml?a=1&b=2";
         add_feeds_offline(&db, &[url.to_string()]);
 
@@ -982,8 +970,8 @@ mod end_to_end_tests {
     /// created.
     #[test]
     fn test_export_file_errors_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
-        let missing = db.0.with_extension("missing");
+        let db = TempPath::new();
+        let missing = db.path().with_extension("missing");
         // Cannot be replaced by any user on any platform.
         let directory = test_utils::fixtures_dir();
 
@@ -1001,7 +989,7 @@ mod end_to_end_tests {
 
     /// Export from `db` to `file`, a path that leads to `db` itself: refused,
     /// and the database still works.
-    fn assert_export_spares_the_database(db: &TempDb, file: &Path) {
+    fn assert_export_spares_the_database(db: &TempPath, file: &Path) {
         assert_eq!(metro(db, &["folders", "add", "Tech"]).code, 0);
 
         let file = file.to_string_lossy();
@@ -1018,27 +1006,27 @@ mod end_to_end_tests {
 
     #[test]
     fn test_export_over_the_database_is_refused_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
-        assert_export_spares_the_database(&db, &db.0);
+        let db = TempPath::new();
+        assert_export_spares_the_database(&db, db.path());
     }
 
     #[cfg(unix)]
     #[test]
     fn test_export_over_a_link_to_the_database_is_refused_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         // Not a database itself, but removed the same way.
-        let link = TempDb(test_utils::temp_db_path());
-        unix::fs::symlink(&db.0, &link.0).unwrap();
+        let link = TempPath::new();
+        unix::fs::symlink(db.path(), link.path()).unwrap();
 
-        assert_export_spares_the_database(&db, &link.0);
+        assert_export_spares_the_database(&db, link.path());
 
-        assert!(link.0.is_symlink());
+        assert!(link.path().is_symlink());
     }
 
     #[test]
     fn test_export_unsupported_values_exit_2_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
-        let db_path = db.0.to_string_lossy();
+        let db = TempPath::new();
+        let db_path = db.path().to_string_lossy();
         for args in [
             &["export", "saved"][..],
             &["export", "all"][..],
@@ -1051,7 +1039,7 @@ mod end_to_end_tests {
                 .collect();
             assert_eq!(run(&args), 2, "{args:?}");
         }
-        assert!(!db.0.exists());
+        assert!(!db.path().exists());
     }
 
     /// Names, URLs, ids, formats and unknown flags are text: `clap` refuses
@@ -1059,7 +1047,7 @@ mod end_to_end_tests {
     #[cfg(unix)]
     #[test]
     fn test_text_arguments_that_are_not_unicode_exit_2_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         let text = OsStr::from_bytes(b"caf\xe9");
         for args in [
             &["folders", "add"][..],
@@ -1075,19 +1063,23 @@ mod end_to_end_tests {
             &["--log"][..],
             &[][..],
         ] {
-            let args: Vec<OsString> = [OsStr::new("metro"), OsStr::new("--db"), db.0.as_os_str()]
-                .into_iter()
-                .chain(args.iter().map(OsStr::new))
-                .chain([text])
-                .map(OsStr::to_os_string)
-                .collect();
+            let args: Vec<OsString> = [
+                OsStr::new("metro"),
+                OsStr::new("--db"),
+                db.path().as_os_str(),
+            ]
+            .into_iter()
+            .chain(args.iter().map(OsStr::new))
+            .chain([text])
+            .map(OsStr::to_os_string)
+            .collect();
             assert_eq!(run(&args), 2, "{args:?}");
         }
         for flag in [&b"-\xe9"[..], b"--\xe9", b"--json=\xe9"] {
             let args = [OsStr::new("metro"), OsStr::from_bytes(flag)].map(OsStr::to_os_string);
             assert_eq!(run(&args), 2, "{args:?}");
         }
-        assert!(!db.0.exists());
+        assert!(!db.path().exists());
     }
 
     /// The database, the export and the import, all under names that are not
@@ -1095,25 +1087,29 @@ mod end_to_end_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_paths_that_are_not_unicode_work_end_to_end() {
-        let db = TempDb(path_that_is_not_unicode());
+        let db = path_that_is_not_unicode();
         // Not a database, but removed the same way.
-        let file = TempDb(path_that_is_not_unicode());
+        let file = path_that_is_not_unicode();
         let url = "https://news.example.com/rss.xml";
         add_feeds_offline(&db, &[url.to_string()]);
-        assert!(db.0.exists());
-        let shown = file.0.display().to_string();
+        assert!(db.path().exists());
+        let shown = file.path().display().to_string();
         assert!(shown.contains('\u{fffd}'), "{shown}");
 
-        let export = [OsStr::new("export"), OsStr::new("-o"), file.0.as_os_str()];
+        let export = [
+            OsStr::new("export"),
+            OsStr::new("-o"),
+            file.path().as_os_str(),
+        ];
         let run = metro(&db, &export);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(
             run.out,
             format!("Wrote {shown} with 1 feed and 0 folders\n")
         );
-        assert!(fs::read_to_string(&file.0).unwrap().contains(url));
+        assert!(fs::read_to_string(file.path()).unwrap().contains(url));
 
-        let run = metro(&db, &[OsStr::new("import"), file.0.as_os_str()]);
+        let run = metro(&db, &[OsStr::new("import"), file.path().as_os_str()]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(
             run.out,
@@ -1126,13 +1122,13 @@ mod end_to_end_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_export_json_with_a_path_that_is_not_unicode_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
-        let file = TempDb(path_that_is_not_unicode());
+        let db = TempPath::new();
+        let file = path_that_is_not_unicode();
         let args = [
             OsStr::new("--json"),
             OsStr::new("export"),
             OsStr::new("-o"),
-            file.0.as_os_str(),
+            file.path().as_os_str(),
         ];
         // The second run replaces the file of the first.
         for _ in 0..2 {
@@ -1140,8 +1136,8 @@ mod end_to_end_tests {
             assert_eq!(run.code, 0, "{}", run.err);
             assert_eq!(run.err, "");
             let written: Value = serde_json::from_str(run.out.trim_end()).unwrap();
-            assert_eq!(written["path"], file.0.display().to_string());
-            assert!(file.0.exists());
+            assert_eq!(written["path"], file.path().display().to_string());
+            assert!(file.path().exists());
         }
     }
 
@@ -1150,35 +1146,39 @@ mod end_to_end_tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn test_errors_on_paths_that_are_not_unicode_end_to_end() {
-        let db = TempDb(path_that_is_not_unicode());
+        let db = path_that_is_not_unicode();
         assert_eq!(metro(&db, &["folders", "add", "Tech"]).code, 0);
 
         let run = metro(
             &db,
-            &[OsStr::new("export"), OsStr::new("-o"), db.0.as_os_str()],
+            &[
+                OsStr::new("export"),
+                OsStr::new("-o"),
+                db.path().as_os_str(),
+            ],
         );
         assert_eq!(run.code, 1, "{}", run.err);
         assert_eq!(run.out, "");
         let message = format!(
             "cannot write {}: it may be the database Metro is using",
-            db.0.display()
+            db.path().display()
         );
         assert!(run.err.contains(&message), "{}", run.err);
         assert_eq!(metro(&db, &["folders", "list"]).out, "Tech\n");
 
         let missing = path_that_is_not_unicode();
-        let run = metro(&db, &[OsStr::new("import"), missing.as_os_str()]);
+        let run = metro(&db, &[OsStr::new("import"), missing.path().as_os_str()]);
         assert_eq!(run.code, 3, "{}", run.err);
-        let message = format!("cannot read {}", missing.display());
+        let message = format!("cannot read {}", missing.path().display());
         assert!(run.err.contains(&message), "{}", run.err);
 
         // A directory cannot be opened as a database.
-        fs::create_dir(&missing).unwrap();
-        let directory = TempDb(missing);
+        let directory = missing;
+        fs::create_dir(directory.path()).unwrap();
         let run = metro(&directory, &["folders", "list"]);
-        fs::remove_dir(&directory.0).unwrap();
+        fs::remove_dir(directory.path()).unwrap();
         assert_eq!(run.code, 1, "{}", run.err);
-        let shown = directory.0.display().to_string();
+        let shown = directory.path().display().to_string();
         assert!(run.err.contains(&shown), "{}", run.err);
     }
 
@@ -1186,7 +1186,7 @@ mod end_to_end_tests {
     /// local server.
     #[test]
     fn test_export_then_import_end_to_end() {
-        let source = TempDb(test_utils::temp_db_path());
+        let source = TempPath::new();
         // One request per feed, made by the import.
         let base = serve(
             vec![
@@ -1205,14 +1205,14 @@ mod end_to_end_tests {
             assert_eq!(metro(&source, args).code, 0, "{args:?}");
         }
 
-        let file = TempDb(test_utils::temp_db_path());
-        let file = file.0.to_string_lossy();
+        let file = TempPath::new();
+        let file = file.path().to_string_lossy();
         let run = metro(&source, &["export", "-o", &file]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(run.out, format!("Wrote {file} with 2 feeds and 1 folder\n"));
         assert_eq!(run.err, "");
 
-        let target = TempDb(test_utils::temp_db_path());
+        let target = TempPath::new();
         let run = metro(&target, &["import", &file]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(run.out, "2 added, 0 skipped, 0 failed; 2 new entries\n");
@@ -1229,18 +1229,18 @@ mod end_to_end_tests {
     /// `--json`, whose output is for machines.
     #[test]
     fn test_progress_line_is_off_with_json_end_to_end() {
-        let db = TempDb(test_utils::temp_db_path());
+        let db = TempPath::new();
         // One request per command below.
         let base = serve(vec![("/feed.xml", "application/rss+xml", rss())], 4);
         let feed_url = format!("{base}/feed.xml");
-        let file = TempDb(test_utils::temp_db_path());
+        let file = TempPath::new();
         let opml = format!(
             "<opml version=\"2.0\"><body>\
              <outline type=\"rss\" text=\"Local Blog\" xmlUrl=\"{feed_url}\"/>\
              </body></opml>"
         );
-        fs::write(&file.0, opml).unwrap();
-        let file = file.0.to_string_lossy();
+        fs::write(file.path(), opml).unwrap();
+        let file = file.path().to_string_lossy();
 
         // The dry run saves nothing, so the second import fetches again.
         let import = ["import", file.as_ref(), "--dry-run"];
@@ -1256,7 +1256,7 @@ mod end_to_end_tests {
 
     /// Run a command that fetches, without and then with `--json`: `line` is
     /// drawn the first time and nothing the second.
-    fn assert_progress(db: &TempDb, args: &[&str], line: &str) {
+    fn assert_progress(db: &TempPath, args: &[&str], line: &str) {
         for (flags, expected) in [(&[][..], line), (&["--json"][..], "")] {
             let mut sink = Vec::new();
             let run = metro_with_progress(db, &[args, flags].concat(), Some(&mut sink));

@@ -11,6 +11,7 @@ use crate::{
     models::{FeedKind, FolderKind},
     parse::FetchedEntry,
     store::{feeds, folders},
+    test_utils,
 };
 
 /// Subscribe `count` feeds with provisional metadata; returns their IDs.
@@ -117,7 +118,7 @@ fn per_feed_entry_fetcher() -> MockFetcher<impl FetchFn> {
 
 #[test]
 fn test_default_concurrency_is_eight() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 12);
     let fetcher = per_feed_entry_fetcher();
 
@@ -130,7 +131,7 @@ fn test_default_concurrency_is_eight() {
 
 #[test]
 fn test_custom_concurrency_bounds_parallel_fetches() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 12);
     let fetcher = per_feed_entry_fetcher().with_delay(Duration::from_millis(40));
 
@@ -154,7 +155,7 @@ fn test_custom_concurrency_bounds_parallel_fetches() {
 
 #[test]
 fn test_pool_is_capped_by_number_of_feeds() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 3);
     let fetcher = per_feed_entry_fetcher();
 
@@ -165,7 +166,7 @@ fn test_pool_is_capped_by_number_of_feeds() {
 
 #[test]
 fn test_zero_concurrency_is_usage_error() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = per_feed_entry_fetcher();
 
@@ -187,7 +188,7 @@ fn test_zero_concurrency_is_usage_error() {
 
 #[test]
 fn test_no_feeds_is_a_successful_noop() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_all(&mut conn, &fetcher);
@@ -199,7 +200,7 @@ fn test_no_feeds_is_a_successful_noop() {
 
 #[test]
 fn test_fifty_feeds_are_all_fetched_and_stored() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 50);
     let fetcher = per_feed_entry_fetcher();
 
@@ -217,7 +218,7 @@ fn test_fifty_feeds_are_all_fetched_and_stored() {
 
 #[test]
 fn test_cached_validators_are_sent() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     conn.execute(
         "UPDATE feeds SET etag = '\"v1\"', last_modified = 'Thu, 01 Jan 2026 00:00:00 GMT' \
@@ -240,7 +241,7 @@ fn test_cached_validators_are_sent() {
 
 #[test]
 fn test_duplicate_guid_is_skipped() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
         Ok(test_support::modified(
@@ -268,7 +269,7 @@ fn test_duplicate_guid_is_skipped() {
 
 #[test]
 fn test_duplicate_url_with_different_guid_is_skipped() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
         Ok(test_support::modified(
@@ -292,7 +293,7 @@ fn test_duplicate_url_with_different_guid_is_skipped() {
 /// two entries, one per feed.
 #[test]
 fn test_same_guid_in_two_feeds_stores_two_entries() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
     let fetcher = MockFetcher::new(|url, _, _| {
         Ok(test_support::modified(
@@ -317,7 +318,7 @@ fn test_same_guid_in_two_feeds_stores_two_entries() {
 /// (with distinct guids) is two entries.
 #[test]
 fn test_same_url_in_two_feeds_stores_two_entries() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
     let fetcher = MockFetcher::new(|url, _, _| {
         Ok(test_support::modified(
@@ -343,7 +344,7 @@ fn test_same_url_in_two_feeds_stores_two_entries() {
 /// the same fetch and on the next refresh.
 #[test]
 fn test_duplicate_within_one_feed_is_still_skipped_when_shared_across_feeds() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
     let fetcher = MockFetcher::new(|_, _, _| {
         Ok(test_support::modified(
@@ -371,7 +372,7 @@ fn test_duplicate_within_one_feed_is_still_skipped_when_shared_across_feeds() {
 
 #[test]
 fn test_entries_without_url_are_not_deduplicated_by_url() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
         Ok(test_support::modified(
@@ -393,7 +394,7 @@ fn test_entries_without_url_are_not_deduplicated_by_url() {
 
 #[test]
 fn test_guidless_entries_fall_back_to_url_then_content_hash() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
         let mut hashed = test_support::entry("", None);
@@ -428,7 +429,7 @@ fn test_guidless_entries_fall_back_to_url_then_content_hash() {
 
 #[test]
 fn test_new_entries_are_unread_with_first_seen() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
     let before = writer::now_unix();
     let fetcher = per_feed_entry_fetcher();
@@ -452,7 +453,7 @@ fn test_new_entries_are_unread_with_first_seen() {
 
 #[test]
 fn test_success_sets_last_fetch_and_validators() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let before = writer::now_unix();
     let fetcher = MockFetcher::new(|_, _, _| {
@@ -475,7 +476,7 @@ fn test_success_sets_last_fetch_and_validators() {
 
 #[test]
 fn test_progress_events_are_sent() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 5);
     let fetcher = per_feed_entry_fetcher();
     let (sender, receiver) = mpsc::channel();
@@ -521,7 +522,7 @@ fn test_progress_events_are_sent() {
 
 #[test]
 fn test_dropped_progress_receiver_does_not_fail_refresh() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 3);
     let fetcher = per_feed_entry_fetcher();
     let (sender, receiver) = mpsc::channel();
@@ -544,7 +545,7 @@ fn test_dropped_progress_receiver_does_not_fail_refresh() {
 
 #[test]
 fn test_failure_records_error_and_keeps_last_fetch() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     set_column(&conn, id, "last_fetch", Some(1_000));
     let fetcher =
@@ -577,7 +578,7 @@ fn test_failure_records_error_and_keeps_last_fetch() {
 
 #[test]
 fn test_repeated_failures_increment_and_success_resets() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
@@ -600,7 +601,7 @@ fn test_repeated_failures_increment_and_success_resets() {
 
 #[test]
 fn test_not_modified_clears_error_state_and_last_error_at() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
     refresh_all(&mut conn, &failing);
@@ -623,7 +624,7 @@ fn test_not_modified_clears_error_state_and_last_error_at() {
 
 #[test]
 fn test_partial_failure_continues_and_reports() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 10);
     let fetcher = MockFetcher::new(|url, _, _| {
         if url.contains("feed3.") || url.contains("feed5.") || url.contains("feed7.") {
@@ -651,7 +652,7 @@ fn test_partial_failure_continues_and_reports() {
 
 #[test]
 fn test_exit_status_all_ok_and_all_failed() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 2);
 
     let ok = refresh_all(&mut conn, &per_feed_entry_fetcher());
@@ -666,7 +667,7 @@ fn test_exit_status_all_ok_and_all_failed() {
 
 #[test]
 fn test_panicking_fetcher_is_isolated() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 4);
     let fetcher = MockFetcher::new(|url, _, _| {
         assert!(!url.contains("feed1."), "boom");
@@ -683,7 +684,7 @@ fn test_panicking_fetcher_is_isolated() {
 
 #[test]
 fn test_target_specific_feeds_and_folder() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 3);
     let folder = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
     feeds::move_feed(&mut conn, ids[2], folder).unwrap();
@@ -712,7 +713,7 @@ fn test_target_specific_feeds_and_folder() {
 
 #[test]
 fn test_unknown_target_feed_is_not_found() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = per_feed_entry_fetcher();
 
@@ -734,7 +735,7 @@ fn test_unknown_target_feed_is_not_found() {
 
 #[test]
 fn test_kind_and_site_url_follow_the_feed() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     assert_eq!(feed_state(&conn, id).kind, "rss");
     let fetcher = MockFetcher::new(|_, _, _| {
@@ -755,7 +756,7 @@ fn test_kind_and_site_url_follow_the_feed() {
 
 #[test]
 fn test_kind_updates_on_every_200() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
 
     refresh_all(
@@ -801,7 +802,7 @@ fn atom_fetcher() -> MockFetcher<impl FetchFn> {
 #[test]
 fn test_youtube_channel_feed_kind_is_kept_or_corrected() {
     for stored_kind in ["youtube", "atom"] {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feeds::add_feed(
             &mut conn,
             "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
@@ -831,7 +832,7 @@ fn test_youtube_channel_feed_kind_is_kept_or_corrected() {
 /// A playlist feed has no channel, so its document decides as for any feed.
 #[test]
 fn test_youtube_playlist_feed_kind_follows_the_feed() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = feeds::add_feed(
         &mut conn,
         "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01",
@@ -848,7 +849,7 @@ fn test_youtube_playlist_feed_kind_follows_the_feed() {
 
 #[test]
 fn test_missing_site_url_keeps_stored_value() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
         Ok(test_support::modified(
@@ -866,7 +867,7 @@ fn test_missing_site_url_keeps_stored_value() {
 
 #[test]
 fn test_title_filled_on_first_successful_fetch() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     assert_eq!(feed_state(&conn, id).title, "feed0.example.com");
     let fetcher = MockFetcher::new(|_, _, _| {
@@ -885,7 +886,7 @@ fn test_title_filled_on_first_successful_fetch() {
 
 #[test]
 fn test_blank_feed_title_is_not_applied() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
         Ok(test_support::modified(
@@ -903,7 +904,7 @@ fn test_blank_feed_title_is_not_applied() {
 
 #[test]
 fn test_custom_title_is_preserved_after_first_fetch() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = MockFetcher::new(|_, _, _| {
         Ok(test_support::modified(
@@ -923,7 +924,7 @@ fn test_custom_title_is_preserved_after_first_fetch() {
 
 #[test]
 fn test_failed_first_fetch_keeps_title_eligible() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     refresh_all(
         &mut conn,
@@ -950,7 +951,7 @@ fn test_failed_first_fetch_keeps_title_eligible() {
 
 #[test]
 fn test_not_modified_updates_last_fetch_only() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     refresh_all(
         &mut conn,
@@ -995,7 +996,7 @@ fn test_not_modified_updates_last_fetch_only() {
 
 #[test]
 fn test_feed_in_backoff_is_skipped() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
     let deadline = writer::now_unix() + 3_600;
     set_column(&conn, ids[0], "next_retry", Some(deadline));
@@ -1039,7 +1040,7 @@ fn test_feed_in_backoff_is_skipped() {
 
 #[test]
 fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     set_column(&conn, id, "next_retry", Some(writer::now_unix() + 3_600));
     let fetcher = per_feed_entry_fetcher();
@@ -1058,7 +1059,7 @@ fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
 
 #[test]
 fn test_feed_past_backoff_is_fetched() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     set_column(&conn, id, "next_retry", Some(writer::now_unix() - 60));
     let fetcher = per_feed_entry_fetcher();
@@ -1072,7 +1073,7 @@ fn test_feed_past_backoff_is_fetched() {
 
 #[test]
 fn test_first_failure_sets_one_minute_backoff() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
@@ -1091,7 +1092,7 @@ fn test_first_failure_sets_one_minute_backoff() {
 
 #[test]
 fn test_failure_backoff_follows_schedule_and_caps() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
     let expected_delays = [60, 300, 1_800, 7_200, 43_200, 86_400, 86_400, 86_400];
@@ -1120,7 +1121,7 @@ fn test_failure_backoff_follows_schedule_and_caps() {
 
 #[test]
 fn test_failed_feed_is_skipped_by_next_refresh() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
@@ -1138,7 +1139,7 @@ fn test_failed_feed_is_skipped_by_next_refresh() {
 
 #[test]
 fn test_failing_feed_is_never_deleted() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
@@ -1208,7 +1209,7 @@ fn dated_fetcher(entries: Vec<(&'static str, Option<i64>)>) -> MockFetcher<impl 
 /// counted as new nor reported as pruned (task 17.2).
 #[test]
 fn test_refresh_skips_entries_older_than_default_window() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = dated_fetcher(vec![
         ("old", Some(days_ago(DEFAULT_WINDOW_DAYS.into()) - 60)),
@@ -1232,7 +1233,7 @@ fn test_refresh_skips_entries_older_than_default_window() {
 
 #[test]
 fn test_refresh_inserts_recent_and_undated_entries() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     let fetcher = dated_fetcher(vec![
         ("recent", Some(days_ago(1))),
@@ -1250,7 +1251,7 @@ fn test_refresh_inserts_recent_and_undated_entries() {
 /// The insert-time skip uses the refresh's prune window, not the default.
 #[test]
 fn test_refresh_skip_uses_custom_prune_window() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
     let fetcher = dated_fetcher(vec![
         ("ten-days", Some(days_ago(10))),
@@ -1276,7 +1277,7 @@ fn test_refresh_skip_uses_custom_prune_window() {
 /// Stored entries that age out are still pruned, and only they are counted.
 #[test]
 fn test_refresh_prunes_only_aged_out_entries() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "aged-out", Some(days_ago(40)));
     let fetcher = dated_fetcher(vec![
@@ -1293,7 +1294,7 @@ fn test_refresh_prunes_only_aged_out_entries() {
 
 #[test]
 fn test_refresh_prunes_all_feeds_even_when_not_refreshed() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
     insert_dated_entry(&conn, ids[0], "old-0", Some(days_ago(40)));
     insert_dated_entry(&conn, ids[1], "old-1", Some(days_ago(40)));
@@ -1315,7 +1316,7 @@ fn test_refresh_prunes_all_feeds_even_when_not_refreshed() {
 
 #[test]
 fn test_refresh_prunes_after_partial_failure() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
     insert_dated_entry(&conn, ids[1], "old", Some(days_ago(90)));
     let fetcher = MockFetcher::new(|url, _, _| {
@@ -1338,7 +1339,7 @@ fn test_refresh_prunes_after_partial_failure() {
 
 #[test]
 fn test_refresh_prunes_when_every_feed_fails_or_is_skipped() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "old-a", Some(days_ago(31)));
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
@@ -1356,7 +1357,7 @@ fn test_refresh_prunes_when_every_feed_fails_or_is_skipped() {
 
 #[test]
 fn test_refresh_prunes_unread_entries() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "unread-old", Some(days_ago(45)));
     let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
@@ -1369,7 +1370,7 @@ fn test_refresh_prunes_unread_entries() {
 
 #[test]
 fn test_refresh_respects_custom_prune_window() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "ten-days", Some(days_ago(10)));
     insert_dated_entry(&conn, id, "two-days", Some(days_ago(2)));
@@ -1392,7 +1393,7 @@ fn test_refresh_respects_custom_prune_window() {
 
 #[test]
 fn test_zero_prune_window_is_usage_error_before_fetching() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "old", Some(days_ago(90)));
     let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
@@ -1415,7 +1416,7 @@ fn test_zero_prune_window_is_usage_error_before_fetching() {
 
 #[test]
 fn test_nothing_to_prune_reports_zero() {
-    let mut conn = test_support::test_conn();
+    let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
 
     let report = refresh_all(&mut conn, &per_feed_entry_fetcher());

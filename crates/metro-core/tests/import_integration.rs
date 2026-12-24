@@ -48,9 +48,8 @@
 
 use std::{
     collections::{HashMap, HashSet},
-    fs, mem,
+    mem,
     ops::Range,
-    path::PathBuf,
     sync::{
         Mutex,
         atomic::{AtomicBool, Ordering},
@@ -72,7 +71,7 @@ use metro_core::{
         feeds,
         folders::{self, DEFAULT_FOLDER_NAME},
     },
-    test_utils,
+    test_utils::{self, TempPath},
     youtube::{self, ChannelId},
 };
 use rusqlite::Connection;
@@ -347,19 +346,6 @@ fn replace(document: &str, from: &str, to: &str) -> String {
 // Test harness
 // ---------------------------------------------------------------------------
 
-/// Deletes a temp database and its WAL sidecar files on drop.
-struct TempDb(PathBuf);
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        for suffix in ["", "-wal", "-shm"] {
-            let mut file = self.0.as_os_str().to_owned();
-            file.push(suffix);
-            let _ = fs::remove_file(file);
-        }
-    }
-}
-
 /// What a user sees of a subscription, and expects to find again after moving.
 #[derive(Debug, PartialEq, Eq)]
 struct Subscription {
@@ -375,17 +361,14 @@ struct Subscription {
 /// are removed (required on Windows).
 struct Library {
     conn: Connection,
-    _db: TempDb,
+    _db: TempPath,
 }
 
 impl Library {
     fn new() -> Self {
-        let path = test_utils::temp_db_path();
-        let conn = db::open_migrated(&path).unwrap();
-        Self {
-            conn,
-            _db: TempDb(path),
-        }
+        let db = TempPath::new();
+        let conn = db::open_migrated(db.path()).unwrap();
+        Self { conn, _db: db }
     }
 
     /// Import a file as `metro import <file>` does, and print how long it took.

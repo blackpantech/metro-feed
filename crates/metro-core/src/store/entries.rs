@@ -231,16 +231,7 @@ mod limit_tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::{
-        db::{self, migrations},
-        store::feeds,
-    };
-
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
+    use crate::{store::feeds, test_utils};
 
     fn feed(conn: &mut Connection, url: &str) -> FeedId {
         feeds::add_feed(conn, url, None, None).unwrap().id
@@ -278,7 +269,7 @@ mod tests {
 
     #[test]
     fn test_entries_are_newest_first_by_effective_date() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         insert(&conn, id, "old", Some(100), 999, false);
         insert(&conn, id, "undated", None, 0, false);
@@ -296,7 +287,7 @@ mod tests {
 
     #[test]
     fn test_entry_fields_round_trip() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         let entry_id = insert(&conn, id, "g", Some(42), 7, true);
 
@@ -314,7 +305,7 @@ mod tests {
 
     #[test]
     fn test_unread_filter() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         insert(&conn, id, "read", Some(300), 1, true);
         insert(&conn, id, "unread-old", Some(100), 1, false);
@@ -330,7 +321,7 @@ mod tests {
 
     #[test]
     fn test_limits() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         for n in 0..25 {
             insert(&conn, id, &format!("g{n:02}"), Some(n), 1, n % 2 == 0);
@@ -357,7 +348,7 @@ mod tests {
 
     #[test]
     fn test_only_the_requested_feed_is_listed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = feed(&mut conn, "https://one.example.com/feed.xml");
         let second = feed(&mut conn, "https://two.example.com/feed.xml");
         insert(&conn, first, "a", Some(1), 1, false);
@@ -375,14 +366,14 @@ mod tests {
 
     #[test]
     fn test_unknown_feed_is_not_found() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let err = list_feed_entries(&conn, FeedId::new(9), &EntryFilter::default()).unwrap_err();
         assert!(matches!(err, MetroError::NotFound(_)), "{err:?}");
     }
 
     #[test]
     fn test_zero_limit_is_usage_error_before_lookup() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let filter = EntryFilter {
             limit: EntryLimit::AtMost(0),
             ..EntryFilter::default()

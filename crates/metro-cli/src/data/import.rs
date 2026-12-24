@@ -419,12 +419,11 @@ mod command_tests {
 
     use jiff::Timestamp;
     use metro_core::{
-        db::{self, migrations},
         http::client::{FetchResult, FetchStatus},
         models::{FeedKind, Folder, FolderKind},
         parse::{FeedMetadata, FetchedEntry},
         store::{feeds, folders},
-        test_utils,
+        test_utils::{self, TempPath},
     };
     use serde_json::Value;
 
@@ -441,12 +440,6 @@ mod command_tests {
         "https://cafe.example.net/atom.xml",
         "https://untitled.example.com/feed.json",
     ];
-
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
 
     /// Answer to a request for a URL.
     type Respond = fn(&str) -> Result<FetchResult, MetroError>;
@@ -552,22 +545,11 @@ mod command_tests {
         Ok(feed_with_ages(url, ages))
     }
 
-    /// An import file removed on drop.
-    struct TempFile(PathBuf);
-
-    impl TempFile {
-        fn new(content: &str) -> Self {
-            // Any unique path will do, whatever its extension.
-            let path = test_utils::temp_db_path();
-            fs::write(&path, content).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempFile {
-        fn drop(&mut self) {
-            let _ = fs::remove_file(&self.0);
-        }
+    /// A temporary file holding `content`.
+    fn temp_file(content: &str) -> TempPath {
+        let file = TempPath::new();
+        fs::write(file.path(), content).unwrap();
+        file
     }
 
     fn args(file: &Path) -> ImportArgs {
@@ -627,7 +609,7 @@ mod command_tests {
 
     #[test]
     fn test_import_opml_creates_feeds_folders_and_entries() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(all_recent);
 
         let (out, result) = exec(
@@ -657,7 +639,7 @@ mod command_tests {
 
     #[test]
     fn test_reimport_skips_everything_without_request() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let args = fixture("subscriptions.opml");
         let (_, result) = exec(
             &mut conn,
@@ -688,7 +670,7 @@ mod command_tests {
 
     #[test]
     fn test_dry_run_prints_the_same_report_and_writes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(one_unreachable);
         let (dry, result) = exec(
             &mut conn,
@@ -715,7 +697,7 @@ mod command_tests {
     /// not reach the terminal.
     #[test]
     fn test_unreachable_feed_is_reported_and_exits_5() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let (out, result) = exec(
             &mut conn,
             OutputFormat::Tabular,
@@ -739,7 +721,7 @@ mod command_tests {
 
     #[test]
     fn test_invalid_items_are_reported_with_their_location() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let (out, result) = exec(
             &mut conn,
             OutputFormat::Tabular,
@@ -774,7 +756,7 @@ mod command_tests {
             ("takeout-fr.csv", FormatChoice::Auto),
             ("takeout.csv", FormatChoice::Given(ImportFormat::Takeout)),
         ] {
-            let mut conn = test_conn();
+            let mut conn = test_utils::test_conn();
             let (out, result) = exec(
                 &mut conn,
                 OutputFormat::Tabular,
@@ -794,7 +776,7 @@ mod command_tests {
 
     #[test]
     fn test_human_output_aligns_the_rows_only() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         feeds::add_feed(&mut conn, OPML_FEEDS[0], None, None).unwrap();
         let (out, result) = exec(
             &mut conn,
@@ -820,7 +802,7 @@ mod command_tests {
 
     #[test]
     fn test_json_output_is_one_report_object() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         feeds::add_feed(&mut conn, OPML_FEEDS[0], None, None).unwrap();
         let (out, result) = exec(
             &mut conn,
@@ -868,7 +850,7 @@ mod command_tests {
         let args = fixture("subscriptions.opml");
         for (respond, expected) in cases {
             for format in [OutputFormat::Human, OutputFormat::Tabular] {
-                let mut conn = test_conn();
+                let mut conn = test_utils::test_conn();
                 let fetcher = MockFetcher::new(respond);
                 let dry_args = dry_run(fixture("subscriptions.opml"));
                 let (out, result) = exec(&mut conn, format, &dry_args, &fetcher);
@@ -888,7 +870,7 @@ mod command_tests {
 
     #[test]
     fn test_note_is_absent_from_json() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let (out, result) = exec(
             &mut conn,
             OutputFormat::Json,
@@ -903,18 +885,18 @@ mod command_tests {
 
     #[test]
     fn test_dry_run_hides_the_ids_of_feeds_it_did_not_create() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let known = "https://known.example.com/rss";
         let new = "https://new.example.com/rss";
         feeds::add_feed(&mut conn, known, None, None).unwrap();
-        let file = TempFile::new(&format!(
+        let file = temp_file(&format!(
             "<opml version=\"2.0\"><body><outline xmlUrl=\"{new}\"/>\
              <outline xmlUrl=\"{new}\"/><outline xmlUrl=\"{known}\"/></body></opml>"
         ));
         let fetcher = MockFetcher::new(all_recent);
         let summary = "1 added, 2 skipped, 0 failed; 2 new entries";
 
-        let dry_args = dry_run(args(&file.0));
+        let dry_args = dry_run(args(file.path()));
         let (out, _) = exec(&mut conn, OutputFormat::Tabular, &dry_args, &fetcher);
         assert_eq!(
             out,
@@ -926,7 +908,12 @@ mod command_tests {
         let report: Value = serde_json::from_str(out.trim_end()).unwrap();
         assert_eq!(report["skipped"][0]["id"], report["added"][0]["id"]);
 
-        let (out, _) = exec(&mut conn, OutputFormat::Tabular, &args(&file.0), &fetcher);
+        let (out, _) = exec(
+            &mut conn,
+            OutputFormat::Tabular,
+            &args(file.path()),
+            &fetcher,
+        );
         assert_eq!(
             out,
             format!("skipped\t{new}\tf2\tUnsorted\nskipped\t{known}\tf1\tUnsorted\n{summary}\n")
@@ -935,7 +922,7 @@ mod command_tests {
 
     #[test]
     fn test_folder_override_ignores_a_saved_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Reading", FolderKind::Saved).unwrap();
         let args = ImportArgs {
             folder: Some("Reading".to_string()),
@@ -987,7 +974,7 @@ mod command_tests {
             (fixture("subscriptions-broken.opml"), 1, "invalid OPML"),
         ];
         for (args, exit_code, message) in cases {
-            let mut conn = test_conn();
+            let mut conn = test_utils::test_conn();
             let fetcher = MockFetcher::new(all_recent);
             let (out, result) = exec(&mut conn, OutputFormat::Tabular, &args, &fetcher);
             let error = result.unwrap_err();
@@ -1001,8 +988,8 @@ mod command_tests {
 
     #[test]
     fn test_text_from_the_file_is_sanitized() {
-        let mut conn = test_conn();
-        let file = TempFile::new(
+        let mut conn = test_utils::test_conn();
+        let file = temp_file(
             r#"{"subscriptions": [
                 {"service_id": 0, "url": "https://evil.example.com/\u001b[2J\ta\nb", "name": "A"}
             ]}"#,
@@ -1011,7 +998,7 @@ mod command_tests {
             let (out, result) = exec(
                 &mut conn,
                 format,
-                &args(&file.0),
+                &args(file.path()),
                 &MockFetcher::new(all_recent),
             );
             assert_eq!(result.unwrap_err().exit_code(), 5);
@@ -1023,7 +1010,7 @@ mod command_tests {
 
     #[test]
     fn test_progress_goes_to_the_progress_sink_only() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let args = fixture("subscriptions.opml");
         let fetcher = MockFetcher::new(all_recent);
 

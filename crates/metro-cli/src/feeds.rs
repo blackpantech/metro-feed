@@ -644,13 +644,13 @@ mod command_tests {
     use std::sync::Mutex;
 
     use metro_core::{
-        db::{self, migrations},
         http::{
             client::{FetchResult, FetchStatus},
             discovery::Discovery,
         },
         models::FeedKind,
         parse::{FeedMetadata, FetchedEntry},
+        test_utils,
         youtube::{self, ChannelId, ChannelPage},
     };
     use serde_json::Value;
@@ -664,12 +664,6 @@ mod command_tests {
     const CHANNEL_FEED: &str =
         "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
     const HANDLE: &str = "@metrofixture";
-
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
 
     /// Mock network serving feeds from a closure, recording every request.
     ///
@@ -886,7 +880,7 @@ mod command_tests {
 
     #[test]
     fn test_add_subscribes_into_unsorted_with_real_metadata() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(atom_result);
 
         let text = exec_add(
@@ -910,7 +904,7 @@ mod command_tests {
 
     #[test]
     fn test_add_with_autodiscovery_folder_and_title_json() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let args = AddArgs {
             url: HOMEPAGE.to_string(),
@@ -936,7 +930,7 @@ mod command_tests {
 
     #[test]
     fn test_add_duplicate_reports_existing_feed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let id = subscribe(&mut conn, FEED_URL, Some("Tech"));
         let fetcher = MockFetcher::new(atom_result);
@@ -964,7 +958,7 @@ mod command_tests {
 
     #[test]
     fn test_add_dry_run_shows_metadata_without_writing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let mut args = add_args(HOMEPAGE);
         args.dry_run = true;
 
@@ -1003,7 +997,7 @@ mod command_tests {
 
     #[test]
     fn test_add_fetch_failures_keep_their_exit_code_and_write_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let network = MockFetcher::new(|_: &str| Err(MetroError::Network("refused".to_string())));
         let parse = MockFetcher::new(|_: &str| Err(MetroError::Generic("not a feed".to_string())));
 
@@ -1024,7 +1018,7 @@ mod command_tests {
 
     #[test]
     fn test_add_rejects_bad_input_before_network() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(atom_result);
 
         let bad_url = exec_add(
@@ -1052,7 +1046,7 @@ mod command_tests {
     /// `youtube`. Knowing the id, the only request is the canonical feed.
     #[test]
     fn test_add_youtube_channel_by_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(atom_result);
 
         let text = exec_add_youtube(
@@ -1077,7 +1071,7 @@ mod command_tests {
 
     #[test]
     fn test_add_youtube_handle_dry_run_json_writes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let resolver = MockResolver::new(|| CHANNEL_ID.parse());
         let fetcher = MockFetcher::new(atom_result);
         let mut args = add_args(HANDLE);
@@ -1101,7 +1095,7 @@ mod command_tests {
 
     #[test]
     fn test_add_youtube_video_link_is_a_usage_error_without_request() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(atom_result);
 
         for url in [
@@ -1132,7 +1126,7 @@ mod command_tests {
     /// its hint do too. The channel feed is not requested.
     #[test]
     fn test_add_youtube_resolution_failures_keep_their_exit_code_and_hint() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let unknown = MockResolver::new(|| {
             Err(MetroError::NotFound(
                 "no such channel: pass the channel's UC… id instead".to_string(),
@@ -1164,7 +1158,7 @@ mod command_tests {
 
     #[test]
     fn test_add_youtube_feed_download_failure_is_a_network_error() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_: &str| Err(MetroError::Network("refused".to_string())));
 
         let err = exec_add_youtube(
@@ -1186,7 +1180,7 @@ mod command_tests {
     /// is not requested either way.
     #[test]
     fn test_add_youtube_duplicate_does_not_request_the_feed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feeds::add_feed(&mut conn, CHANNEL_FEED, Some("Channel feed"), None)
             .unwrap()
             .id;
@@ -1215,7 +1209,7 @@ mod command_tests {
 
     #[test]
     fn test_add_youtube_handle_checks_folder_and_title_before_network() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(atom_result);
         let mut unknown_folder = add_args(HANDLE);
         unknown_folder.folder = Some("Ghost".to_string());
@@ -1239,7 +1233,7 @@ mod command_tests {
 
     #[test]
     fn test_list_grouped_flat_and_json() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let unsorted = subscribe(&mut conn, "https://a.example.com/feed.xml", None);
         let tech = subscribe(&mut conn, "https://b.example.com/feed.xml", Some("Tech"));
@@ -1293,7 +1287,7 @@ mod command_tests {
 
     #[test]
     fn test_list_empty_and_unknown_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let empty = exec(
             &mut conn,
             OutputFormat::Human,
@@ -1314,7 +1308,7 @@ mod command_tests {
 
     #[test]
     fn test_remove_feeds_all_or_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let one = subscribe(&mut conn, "https://a.example.com/feed.xml", None);
         let two = subscribe(&mut conn, "https://b.example.com/feed.xml", None);
 
@@ -1349,7 +1343,7 @@ mod command_tests {
 
     #[test]
     fn test_move_feeds() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         folders::create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
         let id = subscribe(&mut conn, FEED_URL, None);
@@ -1384,7 +1378,7 @@ mod command_tests {
 
     #[test]
     fn test_rename_feed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = subscribe(&mut conn, FEED_URL, None);
 
         let text = exec(
@@ -1420,7 +1414,7 @@ mod command_tests {
 
     #[test]
     fn test_info_text_and_json() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = subscribe(&mut conn, FEED_URL, None);
         conn.execute(
             "UPDATE feeds SET last_fetch = 1767312000, error_state = 'HTTP 500', \
@@ -1459,7 +1453,7 @@ mod command_tests {
 
     #[test]
     fn test_info_youtube_feed_shows_channel_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
         let id = feeds::add_feed(&mut conn, url, Some("Channel feed"), None)
             .unwrap()
@@ -1484,7 +1478,7 @@ mod command_tests {
 
     #[test]
     fn test_info_never_fetched_feed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         feeds::add_feed(&mut conn, FEED_URL, None, None).unwrap();
 
         let text = exec(

@@ -61,10 +61,8 @@
 use std::{
     collections::HashSet,
     fmt::Write as _,
-    fs,
     io::{BufRead, BufReader, Write as _},
     net::{SocketAddr, TcpListener, TcpStream},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -86,7 +84,7 @@ use metro_core::{
         feeds,
         prune::DEFAULT_WINDOW_DAYS,
     },
-    test_utils,
+    test_utils::TempPath,
 };
 use rusqlite::Connection;
 
@@ -438,27 +436,13 @@ fn feed_document(index: usize, now: i64) -> (&'static str, String) {
 // Test harness
 // ---------------------------------------------------------------------------
 
-/// Deletes a temp database and its WAL sidecar files on drop.
-struct TempDb(PathBuf);
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        let path = self.0.as_os_str();
-        for suffix in ["", "-wal", "-shm"] {
-            let mut file = path.to_owned();
-            file.push(suffix);
-            let _ = fs::remove_file(file);
-        }
-    }
-}
-
 /// A migrated temp database subscribed to every feed of a running server.
 ///
 /// Field order matters: the connection is dropped before the database files
 /// are removed (required on Windows).
 struct Harness {
     conn: Connection,
-    _db: TempDb,
+    _db: TempPath,
     server: FeedServer,
     /// Feed IDs, indexed by feed number.
     feed_ids: Vec<FeedId>,
@@ -467,9 +451,8 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let server = FeedServer::start();
-        let path = test_utils::temp_db_path();
-        let mut conn = db::open_migrated(&path).unwrap();
-        let db = TempDb(path);
+        let db = TempPath::new();
+        let mut conn = db::open_migrated(db.path()).unwrap();
 
         let feed_ids = (0..FEED_COUNT)
             .map(|index| {
@@ -707,9 +690,8 @@ fn real_network_refresh_smoke() {
     /// The Rust blog's Atom feed: long-lived, served over HTTPS with validators.
     const PUBLIC_FEED: &str = "https://blog.rust-lang.org/feed.xml";
 
-    let path = test_utils::temp_db_path();
-    let mut conn = db::open_migrated(&path).unwrap();
-    let _db = TempDb(path);
+    let db = TempPath::new();
+    let mut conn = db::open_migrated(db.path()).unwrap();
     let feed_id = feeds::add_feed(&mut conn, PUBLIC_FEED, None, None)
         .unwrap()
         .id;
@@ -740,5 +722,4 @@ fn real_network_refresh_smoke() {
     )
     .unwrap();
     assert!(second.exit_status().is_ok(), "{:?}", second.results);
-    drop(conn);
 }

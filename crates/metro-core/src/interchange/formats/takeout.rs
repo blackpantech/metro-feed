@@ -813,7 +813,7 @@ mod fixture_tests {
     #[test]
     fn test_import_stores_channel_feeds_in_the_default_folder() {
         for name in ["import/takeout.csv", "import/takeout-fr.csv"] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
 
             let report = import(&mut conn, &load(name));
 
@@ -834,7 +834,7 @@ mod fixture_tests {
 
     #[test]
     fn test_second_language_adds_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         import(&mut conn, &load("import/takeout.csv"));
 
         let report = import(&mut conn, &load("import/takeout-fr.csv"));
@@ -846,7 +846,7 @@ mod fixture_tests {
 
     #[test]
     fn test_import_reports_unusable_rows_and_imports_the_rest() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let report = import(
             &mut conn,

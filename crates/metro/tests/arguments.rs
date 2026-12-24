@@ -15,29 +15,10 @@ use std::os::unix::ffi::OsStrExt;
 use std::{
     ffi::OsStr,
     fs,
-    path::PathBuf,
     process::{Command, Output},
 };
 
-use metro_core::test_utils;
-
-/// A temporary directory removed with its content on drop.
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> Self {
-        // Any unique path will do, whatever its extension.
-        let path = test_utils::temp_db_path();
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use metro_core::test_utils::TempDir;
 
 /// Run the binary with `home` in place of the user's directories, on Linux and
 /// macOS only. Windows ignores these variables, so pass `--db` to any command
@@ -45,9 +26,9 @@ impl Drop for TempDir {
 fn metro<S: AsRef<OsStr>>(home: &TempDir, args: &[S]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_metro"))
         .args(args)
-        .env("HOME", &home.0)
-        .env("XDG_DATA_HOME", &home.0)
-        .env("XDG_CONFIG_HOME", &home.0)
+        .env("HOME", home.path())
+        .env("XDG_DATA_HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path())
         .output()
         .unwrap()
 }
@@ -55,7 +36,7 @@ fn metro<S: AsRef<OsStr>>(home: &TempDir, args: &[S]) -> Output {
 /// Whether a run left nothing in `home`. On Windows, this says nothing about the
 /// default directories, which are not in `home` there (see [`metro`]).
 fn is_empty(home: &TempDir) -> bool {
-    fs::read_dir(&home.0).unwrap().next().is_none()
+    fs::read_dir(home.path()).unwrap().next().is_none()
 }
 
 #[test]
@@ -84,7 +65,7 @@ fn test_help_and_version_go_to_the_cli() {
 #[test]
 fn test_text_that_is_not_unicode_is_a_usage_error() {
     let home = TempDir::new();
-    let db = home.0.join("metro.db");
+    let db = home.join("metro.db");
     let args = [
         OsStr::new("--db"),
         db.as_os_str(),
@@ -104,8 +85,8 @@ fn test_text_that_is_not_unicode_is_a_usage_error() {
 #[test]
 fn test_paths_that_are_not_unicode_are_accepted() {
     let home = TempDir::new();
-    let db = home.0.join(OsStr::from_bytes(b"metro-\xff.db"));
-    let file = home.0.join(OsStr::from_bytes(b"subs-\xff.opml"));
+    let db = home.join(OsStr::from_bytes(b"metro-\xff.db"));
+    let file = home.join(OsStr::from_bytes(b"subs-\xff.opml"));
     for command in [
         &[OsStr::new("export"), OsStr::new("-o"), file.as_os_str()][..],
         &[OsStr::new("import"), file.as_os_str()][..],

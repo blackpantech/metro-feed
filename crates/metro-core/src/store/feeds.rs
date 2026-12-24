@@ -805,7 +805,7 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::db::{self, migrations};
+    use crate::test_utils;
 
     const CHANNEL_ID: &str = "UCmetroFixtureChannel001";
     const CHANNEL_FEED: &str =
@@ -816,13 +816,6 @@ mod tests {
     const LEGACY_CHANNEL_FEED: &str =
         "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
     const PLAYLIST_FEED: &str = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01";
-
-    /// Open a migrated in-memory database for feed tests.
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
 
     /// Insert a feed row using direct SQL, so its URL is stored exactly as
     /// given, like a row written before channel feeds were canonicalized.
@@ -861,7 +854,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_returns_new_id_and_default_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
         assert!(outcome.created);
@@ -883,7 +876,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_with_title_and_explicit_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let folder_id = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         let outcome = add_feed(
@@ -903,7 +896,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_rejects_explicitly_empty_title() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         assert!(matches!(
             add_feed(&mut conn, "https://example.com/feed.xml", Some("   "), None),
@@ -914,7 +907,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_duplicate_returns_existing_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         let first = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
         let second = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
@@ -927,7 +920,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_duplicate_creates_no_default_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let tech = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let first = add_feed(&mut conn, "https://example.com/feed.xml", None, Some(tech)).unwrap();
 
@@ -943,7 +936,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_database_error_writes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         conn.execute_batch(
             "CREATE TRIGGER refuse_feeds BEFORE INSERT ON feeds \
              BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
@@ -960,7 +953,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_duplicate_detection_normalizes_url() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         let first = add_feed(
             &mut conn,
@@ -1016,7 +1009,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_youtube_variants_are_duplicates() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         let first = add_feed(&mut conn, CHANNEL_FEED, None, None).unwrap();
         let second = add_feed(&mut conn, CHANNEL_FEED_VARIANT, None, None).unwrap();
@@ -1031,7 +1024,7 @@ mod tests {
     #[test]
     fn test_add_feed_finds_channel_stored_under_another_url() {
         for stored_url in [LEGACY_CHANNEL_FEED, CHANNEL_FEED_VARIANT] {
-            let mut conn = test_conn();
+            let mut conn = test_utils::test_conn();
             let id = insert_feed_row(&mut conn, stored_url);
 
             for url in [stored_url, CHANNEL_FEED, CHANNEL_FEED_VARIANT] {
@@ -1053,7 +1046,7 @@ mod tests {
     /// oldest row.
     #[test]
     fn test_find_feed_by_url_prefers_exact_match_then_lowest_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let oldest = insert_feed_row(&mut conn, LEGACY_CHANNEL_FEED);
         insert_feed_row(&mut conn, CHANNEL_FEED_VARIANT);
         assert_eq!(find_feed_by_url(&conn, CHANNEL_FEED).unwrap(), Some(oldest));
@@ -1069,7 +1062,7 @@ mod tests {
     /// row must be the feed of that very channel.
     #[test]
     fn test_find_feed_by_url_ignores_other_feeds_naming_the_channel() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         for url in [
             "https://example.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
             "https://www.youtube.com/feeds/videos.xml?playlist_id=UCmetroFixtureChannel001",
@@ -1091,7 +1084,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_youtube_provisional_metadata() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         add_feed(&mut conn, CHANNEL_FEED_VARIANT, None, None).unwrap();
 
@@ -1108,7 +1101,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_playlist_feed_is_a_regular_feed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         add_feed(&mut conn, PLAYLIST_FEED, None, None).unwrap();
 
@@ -1120,7 +1113,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_to_nonexistent_folder_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         assert!(matches!(
             add_feed(
@@ -1136,7 +1129,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_to_saved_folder_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let saved_id = folders::create_folder(&mut conn, "Saved", FolderKind::Saved).unwrap();
 
         assert!(matches!(
@@ -1153,7 +1146,7 @@ mod tests {
 
     #[test]
     fn test_add_feed_invalid_url_usage_error() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
 
         assert!(matches!(
             add_feed(&mut conn, "not a url", None, None),
@@ -1164,13 +1157,13 @@ mod tests {
 
     #[test]
     fn test_list_feeds_empty() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         assert_eq!(list_feeds(&conn, None).unwrap(), []);
     }
 
     #[test]
     fn test_list_feeds_sorted_by_folder_then_title() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let zeta_id = folders::create_folder(&mut conn, "Zeta", FolderKind::Feeds).unwrap();
         let alpha_id = folders::create_folder(&mut conn, "Alpha", FolderKind::Feeds).unwrap();
 
@@ -1205,7 +1198,7 @@ mod tests {
 
     #[test]
     fn test_list_feeds_filters_by_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = folders::create_folder(&mut conn, "First", FolderKind::Feeds).unwrap();
         let second = folders::create_folder(&mut conn, "Second", FolderKind::Feeds).unwrap();
 
@@ -1222,7 +1215,7 @@ mod tests {
 
     #[test]
     fn test_list_feeds_maps_optional_columns() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
         conn.execute(
             "UPDATE feeds SET etag = ?1, last_modified = ?2, last_fetch = ?3, error_state = ?4, \
@@ -1250,7 +1243,7 @@ mod tests {
 
     #[test]
     fn test_remove_feed_deletes_feed_and_entries() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
         insert_entry_row(&conn, outcome.id, "guid-1");
         insert_entry_row(&conn, outcome.id, "guid-2");
@@ -1263,7 +1256,7 @@ mod tests {
 
     #[test]
     fn test_remove_feed_nonexistent_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             remove_feed(&mut conn, FeedId::new(999)),
             Err(MetroError::NotFound(_))
@@ -1272,7 +1265,7 @@ mod tests {
 
     #[test]
     fn test_move_feed_to_another_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let target = folders::create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
 
@@ -1285,7 +1278,7 @@ mod tests {
 
     #[test]
     fn test_move_feed_missing_feed_or_folder_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
         let target = folders::create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
 
@@ -1301,7 +1294,7 @@ mod tests {
 
     #[test]
     fn test_move_feed_to_saved_folder_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let saved_id = folders::create_folder(&mut conn, "Saved", FolderKind::Saved).unwrap();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
 
@@ -1313,7 +1306,7 @@ mod tests {
 
     #[test]
     fn test_remove_feeds_removes_all_and_tolerates_repeats() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let one = add_feed(&mut conn, "https://example.com/one.xml", None, None).unwrap();
         let two = add_feed(&mut conn, "https://example.com/two.xml", None, None).unwrap();
         let three = add_feed(&mut conn, "https://example.com/three.xml", None, None).unwrap();
@@ -1337,7 +1330,7 @@ mod tests {
 
     #[test]
     fn test_remove_feeds_is_all_or_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let one = add_feed(&mut conn, "https://example.com/one.xml", None, None).unwrap();
 
         let error = remove_feeds(&mut conn, &[one.id, FeedId::new(999)]).unwrap_err();
@@ -1349,7 +1342,7 @@ mod tests {
 
     #[test]
     fn test_move_feeds_moves_all_or_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let target = folders::create_folder(&mut conn, "Target", FolderKind::Feeds).unwrap();
         let one = add_feed(&mut conn, "https://example.com/one.xml", None, None).unwrap();
         let two = add_feed(&mut conn, "https://example.com/two.xml", None, None).unwrap();
@@ -1370,7 +1363,7 @@ mod tests {
 
     #[test]
     fn test_rename_feed_updates_title() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
 
         rename_feed(&mut conn, outcome.id, "  New Title  ").unwrap();
@@ -1380,7 +1373,7 @@ mod tests {
 
     #[test]
     fn test_rename_feed_nonexistent_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             rename_feed(&mut conn, FeedId::new(999), "Title"),
             Err(MetroError::NotFound(_))
@@ -1389,7 +1382,7 @@ mod tests {
 
     #[test]
     fn test_rename_feed_empty_title_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
 
         assert!(matches!(
@@ -1401,7 +1394,7 @@ mod tests {
 
     #[test]
     fn test_get_feed_info_returns_complete_metadata() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let folder_id = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let outcome = add_feed(
             &mut conn,
@@ -1439,7 +1432,7 @@ mod tests {
 
     #[test]
     fn test_get_feed_info_defaults_for_unfetched_feed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let outcome = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
 
         let info = get_feed_info(&conn, outcome.id).unwrap();
@@ -1452,7 +1445,7 @@ mod tests {
 
     #[test]
     fn test_get_feed_info_channel_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let channel = add_feed(&mut conn, CHANNEL_FEED, None, None).unwrap().id;
         let playlist = add_feed(&mut conn, PLAYLIST_FEED, None, None).unwrap().id;
         let regular = add_feed(&mut conn, "https://example.com/feed.xml", None, None)
@@ -1479,7 +1472,7 @@ mod tests {
 
     #[test]
     fn test_get_feed_info_nonexistent_not_found() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         assert!(matches!(
             get_feed_info(&conn, FeedId::new(999)),
             Err(MetroError::NotFound(_))

@@ -555,22 +555,16 @@ mod tests {
 mod command_tests {
     use jiff::Timestamp;
     use metro_core::{
-        db::{self, migrations},
         http::client::{FetchResult, FetchStatus},
         models::FeedKind,
         parse::{FeedMetadata, FetchedEntry},
+        test_utils,
     };
     use rusqlite::params;
     use serde_json::Value;
 
     use super::*;
     use crate::output::OutputFormat;
-
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
 
     /// Fetcher answering every request from a closure.
     struct MockFetcher<R>(R);
@@ -662,7 +656,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_all_success_exits_ok() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         feed(&mut conn, "https://a.example.com/feed");
         feed(&mut conn, "https://b.example.com/same");
 
@@ -676,7 +670,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_partial_failure_reports_and_exits_5() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         feed(&mut conn, "https://a.example.com/feed");
         let failing = feed(&mut conn, "https://b.example.com/fail");
 
@@ -712,7 +706,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_total_failure_exits_1() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         feed(&mut conn, "https://a.example.com/fail");
         let (_, result) = exec_refresh(&mut conn, OutputFormat::Tabular, &args(&[], None), None);
         assert_eq!(result.unwrap_err().exit_code(), 1);
@@ -720,7 +714,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_without_feeds_is_ok() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let (out, result) = exec_refresh(&mut conn, OutputFormat::Human, &args(&[], None), None);
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(
@@ -731,7 +725,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_targets_ids_and_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let tech = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let one = feed(&mut conn, "https://a.example.com/feed");
         let two = feeds::add_feed(&mut conn, "https://b.example.com/feed", None, Some(tech))
@@ -758,7 +752,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_lookup_and_option_errors_fetch_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let (out, result) = exec_refresh(
             &mut conn,
             OutputFormat::Human,
@@ -785,7 +779,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_json_report_lists_every_feed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let ok = feed(&mut conn, "https://a.example.com/feed");
         let same = feed(&mut conn, "https://b.example.com/same");
         let failing = feed(&mut conn, "https://c.example.com/fail");
@@ -825,7 +819,7 @@ mod command_tests {
 
     #[test]
     fn test_refresh_progress_goes_to_the_progress_sink_only() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         feed(&mut conn, "https://a.example.com/feed");
         feed(&mut conn, "https://b.example.com/feed");
 
@@ -860,7 +854,7 @@ mod command_tests {
 
     #[test]
     fn test_view_lists_newest_first_with_read_state() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://a.example.com/feed");
         let (_, result) = exec_refresh(&mut conn, OutputFormat::Json, &args(&[], None), None);
         assert!(result.is_ok(), "{result:?}");
@@ -916,7 +910,7 @@ mod command_tests {
 
     #[test]
     fn test_view_undated_entry_and_errors() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://a.example.com/feed");
         conn.execute(
             "INSERT INTO entries (feed_id, guid, url, title) VALUES (?1, 'g', 'u', 'T')",

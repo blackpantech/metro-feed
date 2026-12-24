@@ -794,7 +794,7 @@ mod fixture_tests {
 
     #[test]
     fn test_import_stores_channels_as_youtube_feeds() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let (report, requested) = import(&mut conn, &export());
 
@@ -837,7 +837,7 @@ mod fixture_tests {
 
     #[test]
     fn test_import_titles_unnamed_channels_after_their_feed() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let (report, _) = import(
             &mut conn,
@@ -861,7 +861,7 @@ mod fixture_tests {
 
     #[test]
     fn test_importing_an_empty_export_does_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let (report, requested) = import(&mut conn, br#"{"subscriptions": []}"#);
 

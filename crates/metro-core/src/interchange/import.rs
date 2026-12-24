@@ -509,7 +509,7 @@ mod tests {
             test_support::{self, MockFetcher},
         },
         models::{FeedKind, FolderKind},
-        test_utils,
+        test_utils::{self, TempPath},
     };
 
     const RSS_URL: &str = "https://rss.example.com/feed.xml";
@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn test_new_feeds_are_fetched_and_stored_with_real_metadata() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
 
         let report = import(
@@ -717,7 +717,7 @@ mod tests {
 
     #[test]
     fn test_entries_outside_the_default_window_are_not_stored() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let old = feed_sync::now_unix() - i64::from(DEFAULT_WINDOW_DAYS + 1) * 86_400;
         let fetcher = MockFetcher::new(move |_, _, _| {
             let mut entry = test_support::entry("old", None);
@@ -775,7 +775,7 @@ mod tests {
 
     #[test]
     fn test_empty_import_does_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
 
         for options in [ImportOptions::default(), DRY_RUN] {
@@ -797,7 +797,7 @@ mod tests {
                 .collect()
         };
         for (concurrency, limit) in [(None, DEFAULT_CONCURRENCY), (Some(3), 3), (Some(1), 1)] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
             let fetcher = MockFetcher::new(serve).with_delay(Duration::from_millis(5));
             let options = ImportOptions {
                 concurrency,
@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn test_zero_concurrency_is_a_usage_error() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
         let parsed = ParsedImport {
             items: vec![item(RSS_URL)],
@@ -840,7 +840,7 @@ mod tests {
     /// Only the feeds that are fetched count, whether or not they succeed.
     #[test]
     fn test_progress_counts_fetched_feeds() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
         let (sender, receiver) = mpsc::channel();
         let parsed = ParsedImport {
@@ -876,7 +876,7 @@ mod tests {
 
     #[test]
     fn test_dropped_progress_receiver_does_not_fail_the_import() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
         let (sender, receiver) = mpsc::channel();
         drop(receiver);
@@ -913,7 +913,7 @@ mod tests {
             (None, None, "rss.example.com"),
             (Some(" "), Some(" "), "rss.example.com"),
         ] {
-            let mut conn = test_support::test_conn();
+            let mut conn = test_utils::test_conn();
             let fetcher = MockFetcher::new(|_, _, _| {
                 Ok(test_support::modified(
                     FeedKind::Rss,
@@ -941,7 +941,7 @@ mod tests {
 
     #[test]
     fn test_file_title_survives_a_refresh() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
         let report = import(
             &mut conn,
@@ -968,7 +968,7 @@ mod tests {
 
     #[test]
     fn test_invalid_urls_fail_without_stopping_the_others() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
 
         let report = import(
@@ -1009,7 +1009,7 @@ mod tests {
 
     #[test]
     fn test_parser_failures_are_reported_first() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
         let rejected = || ItemFailure {
             location: Some("row 7".to_string()),
@@ -1033,7 +1033,7 @@ mod tests {
 
     #[test]
     fn test_unfetchable_feeds_are_rejected() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let empty = "https://empty.example.com/rss";
         let fetcher = MockFetcher::new(|url, etag, last_modified| {
             if url == empty {
@@ -1095,7 +1095,7 @@ mod tests {
 
     #[test]
     fn test_repeat_of_an_unfetchable_feed_fails_too() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
 
         let report = import(
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[test]
     fn test_reimport_is_idempotent() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let items = || {
             vec![
                 in_folder(RSS_URL, "Tech"),
@@ -1162,7 +1162,7 @@ mod tests {
     /// The first item wins; the others are reported against its feed.
     #[test]
     fn test_duplicates_within_the_file_are_skipped() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
 
         let report = import(
@@ -1201,7 +1201,7 @@ mod tests {
 
     #[test]
     fn test_existing_feed_is_not_moved() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let news = folders::create_folder(&mut conn, "News", FolderKind::Feeds).unwrap();
         let id = feeds::add_feed(&mut conn, RSS_URL, Some("Kept"), Some(news))
             .unwrap()
@@ -1246,7 +1246,7 @@ mod tests {
 
     #[test]
     fn test_channel_stored_under_another_url_is_a_duplicate() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let id = insert_legacy_channel_feed(&mut conn).unwrap();
         let before = contents(&conn);
         let fetcher = MockFetcher::new(serve);
@@ -1273,11 +1273,11 @@ mod tests {
     /// it can write at all also shows that no lock is held during the fetch.
     #[test]
     fn test_feed_subscribed_during_the_fetch_is_skipped() {
-        let path = test_utils::temp_db_path();
-        let mut conn = db::open_migrated(&path).unwrap();
+        let file = TempPath::new();
+        let mut conn = db::open_migrated(file.path()).unwrap();
         let fetcher = MockFetcher::new(|url, etag, last_modified| {
             if url == RSS_URL {
-                subscribe_elsewhere(&path, url, "Elsewhere")?;
+                subscribe_elsewhere(file.path(), url, "Elsewhere")?;
             }
             serve(url, etag, last_modified)
         });
@@ -1307,17 +1307,14 @@ mod tests {
         // Neither the item's folder nor the default one is created for it.
         assert_eq!(feed_folders(&conn), ["Atom", "Elsewhere"]);
         assert_eq!(test_support::entry_count(&conn, id), 0);
-
-        drop(conn);
-        test_utils::cleanup_temp_db(&path);
     }
 
     #[test]
     fn test_channel_subscribed_under_another_url_during_the_fetch_is_skipped() {
-        let path = test_utils::temp_db_path();
-        let mut conn = db::open_migrated(&path).unwrap();
+        let file = TempPath::new();
+        let mut conn = db::open_migrated(file.path()).unwrap();
         let fetcher = MockFetcher::new(|url, etag, last_modified| {
-            insert_legacy_channel_feed(&mut db::open(&path)?)?;
+            insert_legacy_channel_feed(&mut db::open(file.path())?)?;
             serve(url, etag, last_modified)
         });
 
@@ -1333,20 +1330,17 @@ mod tests {
         assert_eq!(report.skipped.len(), 1);
         assert_eq!(test_support::row_count(&conn, "feeds"), 1);
         assert_eq!(test_support::row_count(&conn, "entries"), 0);
-
-        drop(conn);
-        test_utils::cleanup_temp_db(&path);
     }
 
     /// With nothing to store, an import does not compete for the write lock.
     #[test]
     fn test_import_without_new_feeds_does_not_need_the_write_lock() {
-        let path = test_utils::temp_db_path();
-        let mut conn = db::open_migrated(&path).unwrap();
-        subscribe_elsewhere(&path, RSS_URL, "News").unwrap();
+        let file = TempPath::new();
+        let mut conn = db::open_migrated(file.path()).unwrap();
+        subscribe_elsewhere(file.path(), RSS_URL, "News").unwrap();
         conn.busy_timeout(Duration::ZERO).unwrap();
-        let mut other = db::open(&path).unwrap();
-        let lock = other
+        let mut other = db::open(file.path()).unwrap();
+        let _lock = other
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .unwrap();
         let fetcher = MockFetcher::new(serve);
@@ -1360,11 +1354,6 @@ mod tests {
 
         assert_eq!(report.skipped.len(), 1);
         assert_eq!(report.failed.len(), 1);
-
-        drop(lock);
-        drop(other);
-        drop(conn);
-        test_utils::cleanup_temp_db(&path);
     }
 
     // -----------------------------------------------------------------------
@@ -1373,7 +1362,7 @@ mod tests {
 
     #[test]
     fn test_folders_are_reused_case_insensitively() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let tech = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let fetcher = MockFetcher::new(serve);
 
@@ -1403,7 +1392,7 @@ mod tests {
     /// The stored name is the one listings show, so it can be typed back.
     #[test]
     fn test_control_characters_in_folder_names_become_spaces() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let news = folders::create_folder(&mut conn, "My News", FolderKind::Feeds).unwrap();
         let fetcher = MockFetcher::new(serve);
 
@@ -1426,7 +1415,7 @@ mod tests {
 
     #[test]
     fn test_folder_override_wins_over_item_folders() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
         let options = ImportOptions {
             folder_override: Some(" Imported "),
@@ -1453,7 +1442,7 @@ mod tests {
 
     #[test]
     fn test_saved_folder_of_the_same_name_is_not_used() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let saved = folders::create_folder(&mut conn, "Reading", FolderKind::Saved).unwrap();
         let fetcher = MockFetcher::new(serve);
         let options = ImportOptions {
@@ -1475,7 +1464,7 @@ mod tests {
 
     #[test]
     fn test_blank_folder_name_fails_its_item() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
 
         let report = import(
@@ -1499,7 +1488,7 @@ mod tests {
 
     #[test]
     fn test_blank_folder_override_fails_every_item() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
         let options = ImportOptions {
             folder_override: Some(" "),
@@ -1526,7 +1515,7 @@ mod tests {
     /// default folder, skipped, repeated, invalid and unfetchable.
     #[test]
     fn test_dry_run_reports_the_real_import_and_writes_nothing() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let news = folders::create_folder(&mut conn, "News", FolderKind::Feeds).unwrap();
         feeds::add_feed(&mut conn, OTHER_URL, None, Some(news)).unwrap();
         let before = contents(&conn);
@@ -1563,7 +1552,7 @@ mod tests {
 
     #[test]
     fn test_database_error_rolls_back_the_whole_import() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         conn.execute_batch(
             "CREATE TRIGGER refuse_feed BEFORE INSERT ON feeds \
              WHEN NEW.url LIKE '%other.example.com%' \

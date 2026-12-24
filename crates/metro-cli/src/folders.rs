@@ -270,20 +270,11 @@ mod tests {
 
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use metro_core::{
-        db::{self, migrations},
-        store::feeds,
-    };
+    use metro_core::{store::feeds, test_utils};
     use serde_json::Value;
 
     use super::*;
     use crate::output::OutputFormat;
-
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
 
     fn kind(kind: KindArg) -> KindOption {
         KindOption { kind }
@@ -321,13 +312,13 @@ mod command_tests {
 
     #[test]
     fn test_list_empty_prints_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert_eq!(list(&mut conn, OutputFormat::Human, KindArg::Feeds), "");
     }
 
     #[test]
     fn test_add_then_list_sorted_and_filtered_by_kind() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert_eq!(
             add(&mut conn, "Tech", KindArg::Feeds).unwrap(),
             "Created feeds folder \"Tech\"\n"
@@ -347,7 +338,7 @@ mod command_tests {
 
     #[test]
     fn test_list_json_is_ndjson_folder_objects() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         add(&mut conn, "News", KindArg::Feeds).unwrap();
 
@@ -367,7 +358,7 @@ mod command_tests {
 
     #[test]
     fn test_add_json_returns_created_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let text = exec(
             &mut conn,
             OutputFormat::Json,
@@ -385,7 +376,7 @@ mod command_tests {
 
     #[test]
     fn test_add_duplicate_fails_case_insensitive() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         let err = add(&mut conn, "TECH", KindArg::Feeds).unwrap_err();
         assert_eq!(err.exit_code(), 1, "{err}");
@@ -395,14 +386,14 @@ mod command_tests {
 
     #[test]
     fn test_add_empty_name_is_usage_error() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let err = add(&mut conn, "  ", KindArg::Feeds).unwrap_err();
         assert_eq!(err.exit_code(), 2, "{err}");
     }
 
     #[test]
     fn test_rename_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         let text = exec(
             &mut conn,
@@ -423,7 +414,7 @@ mod command_tests {
 
     #[test]
     fn test_rename_missing_or_conflicting() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         add(&mut conn, "News", KindArg::Feeds).unwrap();
 
@@ -452,7 +443,7 @@ mod command_tests {
 
     #[test]
     fn test_remove_empty_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Empty", KindArg::Feeds).unwrap();
         let text = exec(
             &mut conn,
@@ -470,7 +461,7 @@ mod command_tests {
 
     #[test]
     fn test_remove_non_empty_folder_fails() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let folder_id = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         feeds::add_feed(
             &mut conn,
@@ -499,7 +490,7 @@ mod command_tests {
 
     #[test]
     fn test_remove_default_folder_fails() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::ensure_default(&mut conn).unwrap();
 
         let err = exec(
@@ -521,7 +512,7 @@ mod command_tests {
 
     #[test]
     fn test_rename_default_folder_fails() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::ensure_default(&mut conn).unwrap();
 
         let err = exec(
@@ -544,7 +535,7 @@ mod command_tests {
 
     #[test]
     fn test_saved_folder_named_unsorted_is_not_protected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Unsorted", KindArg::Saved).unwrap();
         exec(
             &mut conn,
@@ -560,7 +551,7 @@ mod command_tests {
 
     #[test]
     fn test_remove_missing_folder_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let err = exec(
             &mut conn,
             OutputFormat::Human,

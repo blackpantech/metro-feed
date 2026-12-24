@@ -122,25 +122,19 @@ pub fn open_in_memory() -> Result<Connection, MetroError> {
 
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
-    use std::env;
-
     use super::*;
-    use crate::test_utils;
+    use crate::test_utils::{TempDir, TempPath};
 
     #[test]
     fn test_wal_mode() {
-        let temp_path = env::temp_dir().join("metro_test_wal.db");
-        let _ = fs::remove_file(&temp_path); // Clean up if exists
-
-        let conn = open(&temp_path).unwrap();
+        let file = TempPath::new();
+        let conn = open(file.path()).unwrap();
 
         let result: String = conn
             .query_row("PRAGMA journal_mode", [], |row| row.get(0))
             .unwrap();
 
         assert_eq!(result, "wal");
-
-        let _ = fs::remove_file(&temp_path);
     }
 
     #[test]
@@ -166,7 +160,7 @@ mod tests {
 
     #[test]
     fn test_open_migrated_creates_parent_and_migrates() {
-        let dir = test_utils::temp_db_path().with_extension("dir");
+        let dir = TempDir::new();
         let path = dir.join("nested").join(DB_FILE_NAME);
 
         let conn = open_migrated(&path).unwrap();
@@ -176,17 +170,12 @@ mod tests {
         // Re-opening an already-migrated database is a no-op migration.
         let conn = open_migrated(&path).unwrap();
         assert_eq!(migrations::get_version(&conn).unwrap(), 1);
-        drop(conn);
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn test_foreign_keys_enabled() {
-        let temp_path = env::temp_dir().join("metro_test_fk.db");
-        let _ = fs::remove_file(&temp_path);
-
-        let conn = open(&temp_path).unwrap();
+        let file = TempPath::new();
+        let conn = open(file.path()).unwrap();
 
         // Create tables with FK
         conn.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)", [])
@@ -199,7 +188,5 @@ mod tests {
         // Try to insert orphan child (should fail)
         let result = conn.execute("INSERT INTO child (parent_id) VALUES (999)", []);
         assert!(result.is_err());
-
-        let _ = fs::remove_file(&temp_path);
     }
 }

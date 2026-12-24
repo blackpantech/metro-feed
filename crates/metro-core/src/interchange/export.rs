@@ -162,7 +162,7 @@ mod tests {
     use rusqlite::params;
 
     use super::*;
-    use crate::feed_sync::test_support;
+    use crate::test_utils;
 
     /// Subscribe to a feed without fetching it, in a folder created if needed.
     fn add_feed(conn: &mut Connection, url: &str, title: &str, folder: Option<&str>) {
@@ -199,7 +199,7 @@ mod tests {
 
     #[test]
     fn test_unsorted_feeds_are_top_level_and_others_in_their_folder() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         add_feed(
             &mut conn,
             "https://b.example.com/rss",
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn test_empty_database_gives_an_empty_body() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let (document, summary) = export(&mut conn);
 
@@ -260,8 +260,8 @@ mod tests {
             ("https://y.example.com/rss", "Beta", None),
             ("https://x.example.com/rss", "alpha", None),
         ];
-        let mut first = test_support::test_conn();
-        let mut second = test_support::test_conn();
+        let mut first = test_utils::test_conn();
+        let mut second = test_utils::test_conn();
         for (url, title, folder) in feeds {
             add_feed(&mut first, url, title, folder);
         }
@@ -282,7 +282,7 @@ mod tests {
     /// A folder the user created as `unsorted` becomes the default one.
     #[test]
     fn test_default_folder_is_recognized_in_any_case() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         add_feed(
             &mut conn,
             "https://example.com/rss",
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn test_channel_feeds_are_exported_under_their_canonical_url() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         add_feed(&mut conn, "https://example.com/rss", "Channel", None);
         // Such a URL can only come from an old version.
         conn.execute(
@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn test_channel_stored_under_two_urls_is_exported_twice() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         add_feed(
             &mut conn,
             "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
@@ -349,7 +349,7 @@ mod tests {
 
     #[test]
     fn test_unknown_site_url_is_left_out() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         add_feed(&mut conn, "https://example.com/rss", "Blog", None);
         conn.execute("UPDATE feeds SET site_url = ''", []).unwrap();
 
@@ -363,7 +363,7 @@ mod tests {
 
     #[test]
     fn test_document_is_dated_now() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let mut bytes = Vec::new();
 
         let before = Timestamp::now().as_second();
@@ -379,7 +379,7 @@ mod tests {
 
     #[test]
     fn test_write_failure_is_a_generic_error() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
         let mut space = [0; 10];
 
         let error = export_feeds_opml(&mut conn, &mut space.as_mut_slice()).unwrap_err();

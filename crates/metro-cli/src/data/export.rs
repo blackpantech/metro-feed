@@ -460,14 +460,14 @@ mod command_tests {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
     use metro_core::{
-        db::{self, migrations},
+        db,
         feed_sync::{self, FeedFetcher},
         http::client::{FetchResult, FetchStatus},
         interchange::{ImportFormat, ImportOptions},
         models::{FeedKind, FolderKind},
         parse::FeedMetadata,
         store::{feeds, folders},
-        test_utils,
+        test_utils::{self, TempDir},
     };
     use serde_json::{Value, json};
 
@@ -521,47 +521,9 @@ mod command_tests {
         }
     }
 
-    /// A temporary directory removed with its content on drop.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            // Any unique path will do, whatever its extension.
-            let path = test_utils::temp_db_path();
-            fs::create_dir(&path).unwrap();
-            Self(path)
-        }
-
-        fn join(&self, name: &str) -> PathBuf {
-            self.0.join(name)
-        }
-
-        /// The names of the files it holds, sorted.
-        fn names(&self) -> Vec<String> {
-            let mut names: Vec<String> = fs::read_dir(&self.0)
-                .unwrap()
-                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-                .collect();
-            names.sort();
-            names
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
-
     /// A database subscribed to [`FEEDS`], with an empty folder besides.
     fn sample_conn() -> Connection {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Empty", FolderKind::Feeds).unwrap();
         for (url, title, folder) in FEEDS {
             let folder = folder
@@ -685,7 +647,11 @@ mod command_tests {
     fn test_export_without_feeds_writes_an_empty_document() {
         let dir = TempDir::new();
         let file = dir.join("subs.opml");
-        let (out, result) = exec(&mut test_conn(), OutputFormat::Tabular, Some(&file));
+        let (out, result) = exec(
+            &mut test_utils::test_conn(),
+            OutputFormat::Tabular,
+            Some(&file),
+        );
         assert!(result.is_ok(), "{result:?}");
         assert!(out.ends_with(" with 0 feeds and 0 folders\n"), "{out}");
         let bytes = fs::read(&file).unwrap();
@@ -716,7 +682,7 @@ mod command_tests {
         let (_, result) = exec(&mut source, OutputFormat::Tabular, Some(&file));
         assert!(result.is_ok(), "{result:?}");
 
-        let mut target = test_conn();
+        let mut target = test_utils::test_conn();
         let bytes = fs::read(&file).unwrap();
         let format = interchange::detect_format(&bytes).unwrap();
         let parsed = interchange::parse_import(&bytes, format).unwrap();
@@ -942,7 +908,7 @@ mod command_tests {
     #[test]
     fn test_database_with_a_path_that_is_not_unicode_is_spared() {
         let dir = TempDir::new();
-        let database = dir.0.join(OsStr::from_bytes(b"n\xff")).join("metro.db");
+        let database = dir.join(OsStr::from_bytes(b"n\xff")).join("metro.db");
         let mut conn = db::open_migrated(&database).unwrap();
         folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         assert_eq!(conn.path(), None);
@@ -1010,7 +976,7 @@ mod command_tests {
         let file_link = dir.join("subs.opml");
         unix::fs::symlink(dir.join("metro.db-wal"), &file_link).unwrap();
         let directory_link = dir.join("data");
-        unix::fs::symlink(&dir.0, &directory_link).unwrap();
+        unix::fs::symlink(dir.path(), &directory_link).unwrap();
 
         for file in [file_link, directory_link.join("metro.db-journal")] {
             let (_, result) = exec(&mut conn, OutputFormat::Tabular, Some(&file));

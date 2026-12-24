@@ -19,7 +19,6 @@ use rusqlite::{Connection, params};
 
 use crate::{
     MetroError,
-    db::{self, migrations},
     feed_sync::FeedFetcher,
     http::{
         client::{FetchResult, FetchStatus},
@@ -139,13 +138,6 @@ where
         self.calls.lock().unwrap().push(youtube::page_url("", page));
         (self.respond)(page)
     }
-}
-
-/// Open a migrated in-memory database.
-pub(crate) fn test_conn() -> Connection {
-    let mut conn = db::open_in_memory().unwrap();
-    migrations::run_migrations(&mut conn).unwrap();
-    conn
 }
 
 /// Count rows in a table.

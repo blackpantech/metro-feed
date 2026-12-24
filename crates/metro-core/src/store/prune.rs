@@ -216,21 +216,11 @@ mod pure_tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::{
-        db::{self, migrations},
-        models::FeedId,
-        store::feeds,
-    };
+    use crate::{models::FeedId, store::feeds, test_utils};
 
     /// Synthetic "now": 2026-03-01T00:00:00Z.
     const NOW: i64 = 1_772_323_200;
     const DAY: i64 = 86_400;
-
-    fn test_conn() -> Connection {
-        let mut conn = db::open_in_memory().unwrap();
-        migrations::run_migrations(&mut conn).unwrap();
-        conn
-    }
 
     fn new_feed(conn: &mut Connection) -> FeedId {
         feeds::add_feed(conn, "https://example.com/feed.xml", None, None)
@@ -269,7 +259,7 @@ mod tests {
 
     #[test]
     fn test_old_entries_are_pruned_and_recent_preserved() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         insert_entry(&conn, feed, "old", Some(NOW - 45 * DAY), Some(NOW), true);
         insert_entry(&conn, feed, "recent", Some(NOW - 2 * DAY), Some(NOW), true);
@@ -282,7 +272,7 @@ mod tests {
 
     #[test]
     fn test_published_takes_precedence_over_first_seen() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         // Old publication date but seen just now: still pruned by `published`.
         insert_entry(
@@ -309,7 +299,7 @@ mod tests {
 
     #[test]
     fn test_first_seen_is_fallback_without_published() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         insert_entry(&conn, feed, "seen-old", None, Some(NOW - 40 * DAY), false);
         insert_entry(&conn, feed, "seen-new", None, Some(NOW - 10 * DAY), false);
@@ -320,7 +310,7 @@ mod tests {
 
     #[test]
     fn test_entries_without_any_date_are_kept() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         insert_entry(&conn, feed, "unset", None, Some(0), false);
         insert_entry(&conn, feed, "null", None, None, false);
@@ -331,7 +321,7 @@ mod tests {
 
     #[test]
     fn test_unread_old_entries_are_pruned() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         insert_entry(
             &conn,
@@ -349,7 +339,7 @@ mod tests {
 
     #[test]
     fn test_window_boundary_is_exclusive() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         let cutoff = NOW - 30 * DAY;
         insert_entry(&conn, feed, "at-cutoff", Some(cutoff), Some(NOW), false);
@@ -369,7 +359,7 @@ mod tests {
 
     #[test]
     fn test_prune_count_is_returned_and_is_zero_when_idle() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         for index in 0..5 {
             insert_entry(
@@ -388,7 +378,7 @@ mod tests {
 
     #[test]
     fn test_custom_window_is_respected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         insert_entry(&conn, feed, "8-days", Some(NOW - 8 * DAY), Some(NOW), false);
         insert_entry(&conn, feed, "3-days", Some(NOW - 3 * DAY), Some(NOW), false);
@@ -399,7 +389,7 @@ mod tests {
 
     #[test]
     fn test_prune_entries_uses_the_current_time() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         let now = Timestamp::now().as_second();
         insert_entry(&conn, feed, "old", Some(now - 31 * DAY), Some(now), false);
@@ -411,7 +401,7 @@ mod tests {
 
     #[test]
     fn test_zero_window_deletes_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feed = new_feed(&mut conn);
         insert_entry(&conn, feed, "old", Some(NOW - 60 * DAY), Some(NOW), false);
 

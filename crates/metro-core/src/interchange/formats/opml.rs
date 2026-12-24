@@ -1814,7 +1814,7 @@ mod fixture_tests {
 
     #[test]
     fn test_import_stores_feeds_in_their_folders() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let report = import(&mut conn, &load("import/subscriptions.opml"));
 
@@ -1836,7 +1836,7 @@ mod fixture_tests {
 
     #[test]
     fn test_import_creates_neither_nested_nor_empty_folders() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let report = import(&mut conn, &load("import/subscriptions-nested.opml"));
 
@@ -1854,7 +1854,7 @@ mod fixture_tests {
 
     #[test]
     fn test_import_reports_unusable_urls_and_imports_the_rest() {
-        let mut conn = test_support::test_conn();
+        let mut conn = test_utils::test_conn();
 
         let report = import(
             &mut conn,
@@ -1891,6 +1891,7 @@ mod round_trip_tests {
         interchange::{self, ExportSummary, ImportOptions},
         models::{FeedKind, FolderKind},
         store::{feeds, folders},
+        test_utils,
     };
 
     const CHANNEL_FEED: &str =
@@ -1954,7 +1955,7 @@ mod round_trip_tests {
             (CHANNEL_FEED, "A channel", Some("Vidéos & <co>")),
             ("https://tab.example.com/feed", "tech", Some("With\ttab")),
         ];
-        let mut original = test_support::test_conn();
+        let mut original = test_utils::test_conn();
         import(
             &mut original,
             ParsedImport {
@@ -1973,7 +1974,7 @@ mod round_trip_tests {
 
         let mut document = Vec::new();
         let summary = interchange::export_feeds_opml(&mut original, &mut document).unwrap();
-        let mut copy = test_support::test_conn();
+        let mut copy = test_utils::test_conn();
         import(&mut copy, parse_opml(&document).unwrap());
 
         assert_eq!(
