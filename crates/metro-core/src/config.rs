@@ -70,12 +70,17 @@ impl Config {
 
     /// Load configuration with precedence: defaults < TOML file < CLI flags.
     ///
-    /// If `bootstrap` is true and no config file exists, creates one with defaults.
-    /// Does NOT create config file if `skip_bootstrap` is true (e.g., for --version).
+    /// The file is the one of [`Config::config_path`]; a key it leaves out
+    /// keeps its default. `cli_verbose` and `cli_log` are the values of the
+    /// command-line flags, `None` for a flag that was not given.
+    ///
+    /// When there is no config file, `bootstrap` decides whether to create one
+    /// with the defaults, along with its directory. The flags are never saved
+    /// in it. With `bootstrap` set to `false` nothing is written.
     ///
     /// # Errors
     ///
-    /// Returns an error if the config file cannot be read, parsed, or written.
+    /// Returns an error if the config file cannot be read, parsed, or created.
     pub fn load(
         cli_verbose: Option<u8>,
         cli_log: Option<String>,
