@@ -15,12 +15,12 @@
 //!   transaction, through the write path every newly fetched feed takes
 //!   (`writer::insert_fetched_feed`), which ends like a refresh. Storing
 //!   validators without entries would make the next refresh receive a `304`
-//!   and never insert them.
-//!   Like a refresh, entries already outside the **default** pruning window
-//!   ([`DEFAULT_WINDOW_DAYS`]) are not inserted, so a feed with an old
-//!   archive does not start with entries the next prune would delete; an
-//!   undated entry is always inserted. [`FeedPreview::entry_count`] still
-//!   counts every entry of the fetched document.
+//!   and never insert them. Like a refresh, entries already outside the
+//!   **default** pruning window ([`DEFAULT_WINDOW_DAYS`]) are not inserted, so
+//!   a feed with an old archive does not start with entries the next prune
+//!   would delete; an undated entry is always inserted.
+//!   [`FeedPreview::entry_count`] still counts every entry of the fetched
+//!   document.
 //!
 //! # Flow
 //!
@@ -46,10 +46,11 @@
 //!    (not even the default `Unsorted` folder), or
 //!    [`SubscribeOutcome::Duplicate`] when the final URL is subscribed.
 //! 7. Otherwise, in one `IMMEDIATE` transaction, re-check for a duplicate
-//!    (a concurrent one, or one that only the final URL reveals), resolve the folder (creating the default `Unsorted` if
-//!    needed), insert the feed row, and apply the fetch result exactly as a
-//!    refresh would. A duplicate found here or a database error rolls all of
-//!    it back, the default folder included.
+//!    (a concurrent one, or one that only the final URL reveals), resolve the
+//!    folder (creating the default `Unsorted` if needed), insert the feed row,
+//!    and apply the fetch result exactly as a refresh would. A duplicate found
+//!    here or a database error rolls all of it back, the default folder
+//!    included.
 //!
 //! # Subscribing from user input
 //!
@@ -329,9 +330,8 @@ pub fn validate_subscribe_input(url: &str, title: Option<&str>) -> Result<(), Me
 /// or legacy name was given. Any other input is requested once through
 /// `discoverer`: a direct feed is stored from that response, a page's
 /// advertised feed is handed to [`subscribe_feed`] (and fetched with
-/// `fetcher`). See the
-/// [module documentation](self#subscribing-from-user-input) for the flow.
-/// `options` are those of [`subscribe_feed`].
+/// `fetcher`). See the [module documentation](self#subscribing-from-user-input)
+/// for the flow. `options` are those of [`subscribe_feed`].
 ///
 /// # Errors
 ///

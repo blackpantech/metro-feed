@@ -187,9 +187,8 @@ mod tests {
         assert_eq!(test_utils::row_count(&conn, "entries"), 0);
     }
 
-    /// `entries` dedup keys are unique per feed: a duplicate
-    /// guid within one feed is rejected, the same guid in another feed is
-    /// accepted.
+    /// `entries` dedup keys are unique per feed: a duplicate guid within one
+    /// feed is rejected, the same guid in another feed is accepted.
     #[test]
     fn test_migration_unique_guid_per_feed_constraint() {
         let mut conn = db::open_in_memory().unwrap();

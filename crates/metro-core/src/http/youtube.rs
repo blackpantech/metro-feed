@@ -1,12 +1,11 @@
 //! Resolution of `YouTube` handles and legacy names to channel ids.
 //!
 //! A channel feed URL needs the channel's `UC…` id, but users know channels
-//! by handle (`@name`) or by an older `/c/`, `/user/` or plain `/` name. The public
-//! channel page is the only place that links the two without an API key.
+//! by handle (`@name`) or by an older `/c/`, `/user/` or plain `/` name. The
+//! public channel page is the only place that links the two without an API key.
 //! [`HttpChannelResolver`] downloads that page with **one** request and hands
-//! the HTML to [`youtube::extract_channel_id`], which documents the markers
-//! it reads, their order, and the ids it never uses (`browseId`,
-//! `channelId`).
+//! the HTML to [`youtube::extract_channel_id`], which documents the markers it
+//! reads, their order, and the ids it never uses (`browseId`, `channelId`).
 //!
 //! # Consent cookie
 //!

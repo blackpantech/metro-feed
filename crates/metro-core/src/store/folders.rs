@@ -56,9 +56,9 @@
 //!
 //! A caller that creates a folder as one step of a larger write uses the
 //! transaction-scoped forms, `find_or_create_feed_folder_in`,
-//! `ensure_default_in` and `requested_or_default_in`. They run in the caller's transaction, so a write that
-//! is rolled back leaves no empty folder behind. The public functions are the
-//! same code in a transaction of their own.
+//! `ensure_default_in` and `requested_or_default_in`. They run in the caller's
+//! transaction, so a write that is rolled back leaves no empty folder behind.
+//! The public functions are the same code in a transaction of their own.
 //!
 //! # Usage notes for callers
 //!
@@ -375,11 +375,11 @@ pub(crate) fn requested_or_default_in(
 /// Create a folder, or return the existing folder's ID if it already exists.
 ///
 /// The name is trimmed before use, and must be neither empty nor longer than
-/// [`MAX_FOLDER_NAME_BYTES`]. Names are compared
-/// case-insensitively (ASCII only) within the given kind, so this function
-/// is idempotent: creating `"Tech"` twice yields the same folder, and a
-/// `Feeds` folder never collides with a `Saved` folder of the same name. The
-/// display casing of the first creation is preserved for later listings.
+/// [`MAX_FOLDER_NAME_BYTES`]. Names are compared case-insensitively (ASCII
+/// only) within the given kind, so this function is idempotent: creating
+/// `"Tech"` twice yields the same folder, and a `Feeds` folder never collides
+/// with a `Saved` folder of the same name. The display casing of the first
+/// creation is preserved for later listings.
 ///
 /// Use [`create_new_folder`] instead when an existing folder must be
 /// reported as an error (the `folders add` command).
@@ -471,10 +471,10 @@ pub fn list_folders(conn: &Connection, kind: FolderKind) -> Result<Vec<Folder>, 
 /// Rename a folder.
 ///
 /// The new name is trimmed before use, and must be neither empty nor longer
-/// than [`MAX_FOLDER_NAME_BYTES`]. Renaming to the
-/// folder's own name (including a differently-cased variant of it) succeeds
-/// as a no-op. Renaming fails when another folder of the same kind already
-/// uses the new name (compared case-insensitively, ASCII only).
+/// than [`MAX_FOLDER_NAME_BYTES`]. Renaming to the folder's own name (including
+/// a differently-cased variant of it) succeeds as a no-op. Renaming fails when
+/// another folder of the same kind already uses the new name (compared
+/// case-insensitively, ASCII only).
 ///
 /// The default folder ([`DEFAULT_FOLDER_NAME`]) cannot be renamed, not even
 /// to a differently-cased spelling of its own name. Renaming another folder

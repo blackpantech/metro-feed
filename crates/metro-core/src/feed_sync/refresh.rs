@@ -35,10 +35,11 @@
 //!   workers and [`refresh_feeds`] returns the error.
 //! - **Backoff**: a failure sets `next_retry` to the failure time plus
 //!   the exponential delay for the feed's new `consecutive_failures` value
-//!   ([`next_retry_at`](super::backoff::next_retry_at): 1m, 5m, 30m, 2h, 12h, 24h max). Feeds
-//!   whose `next_retry` lies in the future are not fetched (not even when
-//!   targeted explicitly) and are listed in [`RefreshReport::skipped`]; a
-//!   success resets the counter and clears the deadline.
+//!   ([`next_retry_at`](super::backoff::next_retry_at): 1m, 5m, 30m, 2h, 12h,
+//!   24h max). Feeds whose `next_retry` lies in the future are not fetched (not
+//!   even when targeted explicitly) and are listed in
+//!   [`RefreshReport::skipped`]; a success resets the counter and clears the
+//!   deadline.
 //! - **Entry dedup**: guid → url → content hash, see `dedup` and `writer`.
 //! - **Progress**: when [`RefreshOptions::progress`] is set, a
 //!   [`RefreshEvent::Started`] event is sent once, then one
@@ -47,20 +48,20 @@
 //! - **Pruning** (pruning spec): once every fetched feed has been persisted,
 //!   [`crate::store::prune`] deletes entries older than
 //!   [`RefreshOptions::prune_window_days`] (default [`DEFAULT_WINDOW_DAYS`],
-//!   30). It runs whenever the refresh completes,
-//!   including partial failure, all feeds failing, or nothing being due, and
-//!   it prunes **all** feeds, not only the refreshed ones. The count is
-//!   reported in [`RefreshReport::pruned`]. It does not run when the refresh
-//!   aborts with an error (invalid options, unknown target, database error).
-//!   The window is validated before anything is fetched.
-//! - **Out-of-window entries**: the window cutoff is computed
-//!   once per refresh ([`EntryWindow`], from the "now" captured when the
-//!   refresh starts) and shared by the writer and the prune. The writer skips
-//!   fetched entries whose effective date (`published`, else now) is before
-//!   it, so entries already outside the window are never inserted and
-//!   neither [`RefreshReport::new_entries`] nor [`RefreshReport::pruned`]
-//!   counts them; `pruned` only counts stored entries that aged out.
-//!   Undated entries are always inserted.
+//!   30). It runs whenever the refresh completes, including partial failure,
+//!   all feeds failing, or nothing being due, and it prunes **all** feeds, not
+//!   only the refreshed ones. The count is reported in
+//!   [`RefreshReport::pruned`]. It does not run when the refresh aborts with an
+//!   error (invalid options, unknown target, database error). The window is
+//!   validated before anything is fetched.
+//! - **Out-of-window entries**: the window cutoff is computed once per refresh
+//!   ([`EntryWindow`], from the "now" captured when the refresh starts) and
+//!   shared by the writer and the prune. The writer skips fetched entries whose
+//!   effective date (`published`, else now) is before it, so entries already
+//!   outside the window are never inserted and neither
+//!   [`RefreshReport::new_entries`] nor [`RefreshReport::pruned`] counts them;
+//!   `pruned` only counts stored entries that aged out. Undated entries are
+//!   always inserted.
 //!
 //! # Out of scope here
 //!

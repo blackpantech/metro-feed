@@ -11,8 +11,9 @@
 //!
 //! An entry's age is measured from its **`published`** date. When the feed
 //! omitted it (`published IS NULL`), the entry's **`first_seen`** date (set by
-//! the refresh writer to the insertion time) is used instead (an explicit `first_seen`
-//! column rather than `ROWID`, so the fallback does not depend on row-id order).
+//! the refresh writer to the insertion time) is used instead (an explicit
+//! `first_seen` column rather than `ROWID`, so the fallback does not depend on
+//! row-id order).
 //!
 //! `first_seen = 0` is the schema's "unset" marker (`DEFAULT 0`). An entry
 //! with neither a `published` date nor a set `first_seen` has **no known
@@ -40,11 +41,11 @@
 //!
 //! Both checks go through [`window_cutoff`], the single place where the
 //! cutoff is computed. The code that inserts entries gets it in an
-//! [`EntryWindow`], next to the insertion time. A refresh computes it once, from the "now" captured
-//! when the refresh starts, and uses that value for the insert-time skip of
-//! every feed and for its post-refresh prune ([`prune_before`]), so the two
-//! can never disagree within one refresh. A subscription uses
-//! [`DEFAULT_WINDOW_DAYS`].
+//! [`EntryWindow`], next to the insertion time. A refresh computes it once,
+//! from the "now" captured when the refresh starts, and uses that value for the
+//! insert-time skip of every feed and for its post-refresh prune
+//! ([`prune_before`]), so the two can never disagree within one refresh. A
+//! subscription uses [`DEFAULT_WINDOW_DAYS`].
 //!
 //! # What is (not) exempt
 //!

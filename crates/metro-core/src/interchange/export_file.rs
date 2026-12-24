@@ -4,9 +4,9 @@
 //! [`export_feeds_opml`](export::export_feeds_opml) to a path given by the user.
 //!
 //! The file is replaced as a whole or not at all. The document is written to
-//! `.metro-export-<pid>.tmp` in the same directory, then renamed over the target. If
-//! anything fails, the temporary file is removed and an existing target keeps
-//! its content. Consequences and choices:
+//! `.metro-export-<pid>.tmp` in the same directory, then renamed over the
+//! target. If anything fails, the temporary file is removed and an existing
+//! target keeps its content. Consequences and choices:
 //!
 //! - **Existing file**: replaced without asking, as with a shell redirection.
 //!   The new file gets its permission bits before any content is written. Its

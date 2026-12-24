@@ -22,8 +22,8 @@
 //! never blocks another `metro` process. The price is that another process
 //! can subscribe to one of the feeds in the meantime, so the write phase
 //! checks for duplicates again. That check also finds the `YouTube` channels
-//! that only the fetched document identifies (`?user=name` feeds). When no feed was fetched, there is nothing to
-//! write and the lock is not taken at all.
+//! that only the fetched document identifies (`?user=name` feeds). When no feed
+//! was fetched, there is nothing to write and the lock is not taken at all.
 //!
 //! # Dry run
 //!
@@ -263,9 +263,9 @@ struct FetchedFeed<'a> {
     folder: Option<Cow<'a, str>>,
 }
 
-/// Fetch the new feeds, [`DEFAULT_CONCURRENCY`] at a time. Returns one outcome per feed, in the
-/// same order, where `Err` holds the reason of a failed fetch. Entries that are
-/// too old to be stored are left out.
+/// Fetch the new feeds, [`DEFAULT_CONCURRENCY`] at a time. Returns one outcome
+/// per feed, in the same order, where `Err` holds the reason of a failed fetch.
+/// Entries that are too old to be stored are left out.
 ///
 /// # Errors
 ///

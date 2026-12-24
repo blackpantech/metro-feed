@@ -88,8 +88,6 @@ fn set_column(conn: &Connection, id: FeedId, column: &str, value: Option<i64>) {
     .unwrap();
 }
 
-/// A fetcher answering every feed with an RSS document containing one entry
-/// whose guid is unique per feed URL.
 /// Shorthand for the closure type a [`MockFetcher`] wraps (keeps
 /// `clippy::type_complexity` quiet on helper return types).
 trait FetchFn: Fn(&str, Option<&str>, Option<&str>) -> Result<FetchResult, MetroError> + Sync {}
@@ -99,6 +97,8 @@ impl<T> FetchFn for T where
 {
 }
 
+/// A fetcher answering every feed with an RSS document containing one entry
+/// whose guid is unique per feed URL.
 fn per_feed_entry_fetcher() -> MockFetcher<impl FetchFn> {
     MockFetcher::new(|url, _, _| {
         Ok(test_utils::modified(
