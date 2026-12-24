@@ -20,8 +20,9 @@ use super::{
     input::{self, LegacyKind},
 };
 
-/// Origin of every canonical `YouTube` URL.
-const ORIGIN: &str = "https://www.youtube.com";
+/// Origin of every canonical `YouTube` URL, and the site that serves the channel
+/// pages.
+pub(crate) const YOUTUBE_ORIGIN: &str = "https://www.youtube.com";
 
 /// A channel page known by name only; see [`page_url`].
 ///
@@ -42,7 +43,7 @@ pub enum ChannelPage<'a> {
 /// The one feed URL under which a channel is stored.
 #[must_use]
 pub fn canonical_feed_url(id: &ChannelId) -> String {
-    format!("{ORIGIN}/feeds/videos.xml?channel_id={id}")
+    format!("{YOUTUBE_ORIGIN}/feeds/videos.xml?channel_id={id}")
 }
 
 /// The channel a feed URL belongs to.
@@ -62,7 +63,7 @@ pub fn channel_id_from_feed_url(feed_url: &str) -> Option<ChannelId> {
 /// The public page of a channel, used as the site URL of its feed.
 #[must_use]
 pub fn channel_url(id: &ChannelId) -> String {
-    format!("{ORIGIN}/channel/{id}")
+    format!("{YOUTUBE_ORIGIN}/channel/{id}")
 }
 
 /// The page to read to resolve a handle or legacy name to a channel id.
@@ -161,11 +162,17 @@ mod tests {
             name: "foo",
         };
         assert_eq!(
-            page_url(ORIGIN, ChannelPage::Handle("foo")),
+            page_url(YOUTUBE_ORIGIN, ChannelPage::Handle("foo")),
             "https://www.youtube.com/@foo"
         );
-        assert_eq!(page_url(ORIGIN, custom), "https://www.youtube.com/c/foo");
-        assert_eq!(page_url(ORIGIN, user), "https://www.youtube.com/user/foo");
+        assert_eq!(
+            page_url(YOUTUBE_ORIGIN, custom),
+            "https://www.youtube.com/c/foo"
+        );
+        assert_eq!(
+            page_url(YOUTUBE_ORIGIN, user),
+            "https://www.youtube.com/user/foo"
+        );
         assert_eq!(
             page_url("http://127.0.0.1:8080/", ChannelPage::Handle("foo")),
             "http://127.0.0.1:8080/@foo"
@@ -182,8 +189,8 @@ mod tests {
             ("Foo.Bar-1_2", "Foo.Bar-1_2"),
         ] {
             assert_eq!(
-                page_url(ORIGIN, ChannelPage::Handle(name)),
-                format!("{ORIGIN}/@{encoded}")
+                page_url(YOUTUBE_ORIGIN, ChannelPage::Handle(name)),
+                format!("{YOUTUBE_ORIGIN}/@{encoded}")
             );
             for (kind, prefix) in [
                 (LegacyKind::Custom, "/c/"),
@@ -191,8 +198,8 @@ mod tests {
                 (LegacyKind::Root, "/"),
             ] {
                 assert_eq!(
-                    page_url(ORIGIN, ChannelPage::LegacyName { kind, name }),
-                    format!("{ORIGIN}{prefix}{encoded}")
+                    page_url(YOUTUBE_ORIGIN, ChannelPage::LegacyName { kind, name }),
+                    format!("{YOUTUBE_ORIGIN}{prefix}{encoded}")
                 );
             }
         }
@@ -202,11 +209,12 @@ mod tests {
     fn test_page_url_is_classified_back_to_the_same_name() {
         for name in ["foo", "café", "日本語", "a+b&c=d%"] {
             assert_eq!(
-                input::classify_input(&page_url(ORIGIN, ChannelPage::Handle(name))).unwrap(),
+                input::classify_input(&page_url(YOUTUBE_ORIGIN, ChannelPage::Handle(name)))
+                    .unwrap(),
                 YoutubeInput::Handle(name.to_string())
             );
             for kind in [LegacyKind::Custom, LegacyKind::User, LegacyKind::Root] {
-                let page = page_url(ORIGIN, ChannelPage::LegacyName { kind, name });
+                let page = page_url(YOUTUBE_ORIGIN, ChannelPage::LegacyName { kind, name });
                 assert_eq!(
                     input::classify_input(&page).unwrap(),
                     YoutubeInput::LegacyName {

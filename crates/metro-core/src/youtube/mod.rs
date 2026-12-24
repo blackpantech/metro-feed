@@ -29,6 +29,7 @@ mod input;
 mod page;
 
 pub use channel::ChannelId;
+pub(crate) use feed_url::YOUTUBE_ORIGIN;
 pub use feed_url::{
     ChannelPage, canonical_feed_url, channel_id_from_feed_url, channel_url, page_url,
 };

@@ -537,13 +537,11 @@ fn network_error(url: &str, error: &ureq::Error) -> MetroError {
 
 /// Read a response header as an owned, non-empty string.
 fn header_value<B>(response: &Response<B>, name: &str) -> Option<String> {
-    response
+    let value = response
         .headers()
         .get(name)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+        .and_then(|value| value.to_str().ok());
+    parse::non_blank(value).map(str::to_owned)
 }
 
 #[cfg(test)]

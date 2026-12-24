@@ -2,10 +2,10 @@
 //!
 //! Worker threads never touch SQLite: they hand each [`FetchResult`] (or
 //! error) to the thread that owns the [`Connection`], which calls the
-//! functions below one feed at a time (design: single-writer pattern, see
-//! the refresh pipeline row in the design's risk table). Each feed's update is
-//! one `IMMEDIATE` transaction, so a crash or a concurrent `metro` process
-//! never observes half-applied entries and validators.
+//! functions below one feed at a time, so workers never compete for the write
+//! lock. Each feed's update is one `IMMEDIATE` transaction, so a crash or a
+//! concurrent `metro` process never observes half-applied entries and
+//! validators.
 //!
 //! # Storing a newly fetched feed
 //!
@@ -91,7 +91,7 @@ use crate::{
     feed_sync::{backoff, dedup},
     http::client::{FetchResult, FetchStatus},
     models::{FeedId, FeedKind, FolderId},
-    parse::FetchedEntry,
+    parse::{self, FetchedEntry},
     store::{
         feeds::{self, NewFeed},
         prune,
@@ -163,23 +163,16 @@ pub(crate) fn new_feed_metadata(
     explicit_title: Option<&str>,
     result: &FetchResult,
 ) -> Result<FeedPreview, MetroError> {
-    let Some(metadata) = result.feed.as_ref().filter(|_| !result.is_not_modified()) else {
+    // A `304` carries no feed either.
+    let Some(metadata) = &result.feed else {
         return Err(MetroError::Network(format!(
             "failed to fetch {normalized_url}: server returned no feed content"
         )));
     };
 
     let placeholders = feeds::url_placeholders(&normalized_url)?;
-    let declared_title = metadata
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty());
-    let declared_site_url = metadata
-        .site_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|site_url| !site_url.is_empty());
+    let declared_title = parse::non_blank(metadata.title.as_deref());
+    let declared_site_url = parse::non_blank(metadata.site_url.as_deref());
 
     let title = explicit_title
         .or(declared_title)
@@ -305,17 +298,11 @@ pub(crate) fn apply_fetch_success(
     now: i64,
     cutoff: i64,
 ) -> Result<usize, MetroError> {
-    let title_candidate = title_candidate
-        .map(str::trim)
-        .filter(|title| !title.is_empty());
+    let title_candidate = parse::non_blank(title_candidate);
 
     let updated = match (result.status, result.feed.as_ref()) {
         (FetchStatus::Modified, Some(metadata)) => {
-            let site_url = metadata
-                .site_url
-                .as_deref()
-                .map(str::trim)
-                .filter(|site_url| !site_url.is_empty());
+            let site_url = parse::non_blank(metadata.site_url.as_deref());
             tx.execute(
                 "UPDATE feeds SET \
                      kind = ?1, \

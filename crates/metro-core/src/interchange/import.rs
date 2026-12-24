@@ -67,6 +67,7 @@ use crate::{
         ParsedImport, SkippedItem,
     },
     models::FeedId,
+    parse,
     store::{
         feeds, folders,
         prune::{self, DEFAULT_WINDOW_DAYS},
@@ -219,11 +220,7 @@ fn validate_item<'a>(
     };
     Ok(NewFeed {
         url: feeds::normalize_feed_url(&item.url)?,
-        title: item
-            .title
-            .as_deref()
-            .map(str::trim)
-            .filter(|title| !title.is_empty()),
+        title: parse::non_blank(item.title.as_deref()),
         folder,
     })
 }

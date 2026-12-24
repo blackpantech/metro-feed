@@ -31,7 +31,7 @@
 
 use std::borrow::Cow;
 
-use crate::parse::FetchedEntry;
+use crate::parse::{self, FetchedEntry};
 
 /// Prefix marking keys produced by the content-hash tier.
 const HASH_KEY_PREFIX: &str = "hash:";
@@ -47,10 +47,10 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// Borrows from the entry for the guid and URL tiers so the common case does
 /// not allocate. See the module documentation for the tier order.
 pub(crate) fn dedup_key(entry: &FetchedEntry) -> Cow<'_, str> {
-    if let Some(guid) = non_blank(Some(entry.guid.as_str())) {
+    if let Some(guid) = parse::non_blank(Some(entry.guid.as_str())) {
         return Cow::Borrowed(guid);
     }
-    if let Some(url) = non_blank(entry.url.as_deref()) {
+    if let Some(url) = parse::non_blank(entry.url.as_deref()) {
         return Cow::Borrowed(url);
     }
     Cow::Owned(format!("{HASH_KEY_PREFIX}{:016x}", content_hash(entry)))
@@ -62,12 +62,7 @@ pub(crate) fn dedup_key(entry: &FetchedEntry) -> Cow<'_, str> {
 /// `entries.url` column is `NOT NULL`, and the writer treats the empty string
 /// as "no URL" (it never deduplicates on it).
 pub(crate) fn entry_url(entry: &FetchedEntry) -> &str {
-    non_blank(entry.url.as_deref()).unwrap_or_default()
-}
-
-/// Trim a value and map blank strings to `None`.
-fn non_blank(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|value| !value.is_empty())
+    parse::non_blank(entry.url.as_deref()).unwrap_or_default()
 }
 
 /// Hash the content fields of an entry with FNV-1a.

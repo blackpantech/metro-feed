@@ -93,8 +93,8 @@ pub const DEFAULT_FOLDER_KIND: FolderKind = FolderKind::Feeds;
 ///
 /// This is the single definition of "the default folder", shared by
 /// [`ensure_default`] (through [`DEFAULT_FOLDER_NAME`] and
-/// [`DEFAULT_FOLDER_KIND`]), the deletion/rename guards and the export. The name is
-/// compared ASCII case-insensitively, exactly like SQLite's `lower()` used
+/// [`DEFAULT_FOLDER_KIND`]), the deletion/rename guards and the export. The
+/// name is compared ASCII case-insensitively, exactly like SQLite's `lower()` used
 /// by the creation lookup, so whatever casing the stored row has (for
 /// example a user-created `unsorted` that [`ensure_default`] later reused),
 /// it is recognized.
@@ -139,8 +139,8 @@ fn folder_from_columns(row_id: i64, name: String, kind_text: &str) -> Result<Fol
 /// Look up a folder by kind and name, with the stored casing in the result.
 ///
 /// The one definition of "the same folder name", shared by [`find_folder`]
-/// and every creation: names are compared ASCII case-insensitively within a kind. `name`
-/// must already be validated with [`validated_name`].
+/// and every creation: names are compared ASCII case-insensitively within a
+/// kind. `name` must already be validated with [`validated_name`].
 ///
 /// # Errors
 ///

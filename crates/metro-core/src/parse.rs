@@ -127,8 +127,8 @@ fn feed_kind(feed_type: &FeedType) -> FeedKind {
 fn fetched_entry(entry: ParsedEntry) -> FetchedEntry {
     let url = alternate_link(&entry.links)
         .or_else(|| entry.links.first())
-        .map(|link| link.href.trim().to_owned())
-        .filter(|href| !href.is_empty());
+        .and_then(|link| non_blank(Some(&link.href)))
+        .map(str::to_owned);
 
     let author = entry
         .authors
@@ -157,7 +157,10 @@ fn fetched_entry(entry: ParsedEntry) -> FetchedEntry {
         author,
         published,
         summary,
-        content: entry.content.and_then(|content| non_blank(content.body)),
+        content: entry
+            .content
+            .and_then(|content| content.body)
+            .and_then(|body| non_blank(Some(&body)).map(str::to_owned)),
     }
 }
 
@@ -178,9 +181,7 @@ fn alternate_link(links: &[Link]) -> Option<&Link> {
 
 /// Return trimmed text content, or `None` when absent or blank.
 fn text_content(text: Option<&Text>) -> Option<String> {
-    text.map(|text| text.content.trim())
-        .filter(|content| !content.is_empty())
-        .map(str::to_owned)
+    non_blank(text.map(|text| text.content.as_str())).map(str::to_owned)
 }
 
 /// Clean an author name.
@@ -194,11 +195,12 @@ fn author_name(raw: &str) -> &str {
         .map_or(name, str::trim)
 }
 
-/// Trim an owned optional string, mapping blank values to `None`.
-fn non_blank(value: Option<String>) -> Option<String> {
-    value
-        .map(|value| value.trim().to_owned())
-        .filter(|value| !value.is_empty())
+/// Trim an optional text, mapping blank ones to `None`.
+///
+/// The one rule for texts that come from outside (documents, headers, files):
+/// one that is blank says nothing, so it is the same as a missing one.
+pub(crate) fn non_blank(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|value| !value.is_empty())
 }
 
 /// Sample feed documents shared by the parser and HTTP client tests.

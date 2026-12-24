@@ -54,11 +54,8 @@ use crate::{
         client::{FetchConfig, Fetcher, HttpResponse},
         discovery,
     },
-    youtube::{self, ChannelId, ChannelPage},
+    youtube::{self, ChannelId, ChannelPage, YOUTUBE_ORIGIN},
 };
-
-/// Site that serves the channel pages.
-const BASE_URL: &str = "https://www.youtube.com";
 
 /// Host of the cookie consent form.
 const CONSENT_HOST: &str = "consent.youtube.com";
@@ -100,7 +97,7 @@ pub struct HttpChannelResolver {
 impl Default for HttpChannelResolver {
     /// A resolver for the live site, using [`discovery::discovery_config`].
     fn default() -> Self {
-        Self::new(discovery::discovery_config(), BASE_URL)
+        Self::new(discovery::discovery_config(), YOUTUBE_ORIGIN)
     }
 }
 
