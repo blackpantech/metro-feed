@@ -218,7 +218,7 @@ mod command_tests {
         http::client::FetchResult,
         interchange::{ImportFormat, ImportOptions},
         models::{FeedKind, FolderKind},
-        store::{feeds, folders},
+        store::folders,
         test_utils::{self, TempDir},
     };
     use serde_json::{Value, json};
@@ -284,20 +284,6 @@ mod command_tests {
             .unwrap();
         }
         conn
-    }
-
-    /// (URL, title, kind, folder) of every subscription, sorted by URL.
-    fn subscriptions(conn: &Connection) -> Vec<(String, String, FeedKind, String)> {
-        let mut subscriptions: Vec<_> = feeds::list_feeds(conn, None)
-            .unwrap()
-            .iter()
-            .map(|feed| {
-                let info = feeds::get_feed_info(conn, feed.id()).unwrap();
-                (info.url, info.title, info.kind, info.folder_name)
-            })
-            .collect();
-        subscriptions.sort_by(|a, b| a.0.cmp(&b.0));
-        subscriptions
     }
 
     /// Run `export` and return (stdout, result).
@@ -434,8 +420,8 @@ mod command_tests {
         .unwrap();
 
         assert_eq!(report.added.len(), FEEDS.len());
-        let imported = subscriptions(&target);
-        assert_eq!(imported, subscriptions(&source));
+        let imported = test_utils::subscriptions(&target);
+        assert_eq!(imported, test_utils::subscriptions(&source));
         let kinds: Vec<FeedKind> = imported.iter().map(|feed| feed.2).collect();
         assert_eq!(
             kinds,

@@ -574,20 +574,8 @@ mod command_tests {
         })
     }
 
-    /// (folder, title, URL) of every subscription, sorted by folder and title.
-    fn subscriptions(conn: &Connection) -> Vec<(String, String, String)> {
-        feeds::list_feeds(conn, None)
-            .unwrap()
-            .iter()
-            .map(|feed| {
-                let info = feeds::get_feed_info(conn, feed.id()).unwrap();
-                (info.folder_name, info.title, info.url)
-            })
-            .collect()
-    }
-
     fn assert_nothing_written(conn: &Connection) {
-        assert_eq!(subscriptions(conn), []);
+        assert_eq!(test_utils::subscriptions(conn), []);
         assert_eq!(folders::list_folders(conn, FolderKind::Feeds).unwrap(), []);
     }
 
@@ -606,13 +594,18 @@ mod command_tests {
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(out, "5 added, 0 skipped, 0 failed; 10 new entries\n");
         assert_eq!(fetcher.calls().len(), 5);
-        let subscriptions = subscriptions(&conn);
+        let subscriptions = test_utils::subscriptions(&conn);
         for (folder, title, url) in [
             ("Unsorted", "Example News", OPML_FEEDS[0]),
             ("Tech", "Compilers Weekly", OPML_FEEDS[2]),
             ("Tech", "Remote title", OPML_FEEDS[4]),
         ] {
-            let expected = (folder.to_string(), title.to_string(), url.to_string());
+            let expected = (
+                url.to_string(),
+                title.to_string(),
+                FeedKind::Rss,
+                folder.to_string(),
+            );
             assert!(subscriptions.contains(&expected), "{subscriptions:?}");
         }
         for feed in feeds::list_feeds(&conn, None).unwrap() {
@@ -674,7 +667,7 @@ mod command_tests {
         );
         assert_eq!(result.unwrap_err().exit_code(), 5);
         assert_eq!(dry, real);
-        assert_eq!(subscriptions(&conn).len(), 4);
+        assert_eq!(test_utils::subscriptions(&conn).len(), 4);
     }
 
     /// The reason holds text from the server, whose control characters must
@@ -700,7 +693,7 @@ mod command_tests {
                 OPML_FEEDS[1]
             )
         );
-        assert_eq!(subscriptions(&conn).len(), 4);
+        assert_eq!(test_utils::subscriptions(&conn).len(), 4);
     }
 
     #[test]
@@ -730,7 +723,7 @@ mod command_tests {
             "{out}"
         );
         assert_eq!(lines[2], "3 added, 0 skipped, 2 failed; 6 new entries");
-        assert_eq!(subscriptions(&conn).len(), 3);
+        assert_eq!(test_utils::subscriptions(&conn).len(), 3);
     }
 
     #[test]
@@ -922,7 +915,7 @@ mod command_tests {
 
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(test_utils::feed_folders(&conn), ["Reading"]);
-        assert_eq!(subscriptions(&conn).len(), 5);
+        assert_eq!(test_utils::subscriptions(&conn).len(), 5);
     }
 
     /// No request is made and nothing is printed for errors about the command

@@ -4,7 +4,7 @@ use rusqlite::{Connection, params};
 
 use crate::{
     db::{self, migrations},
-    models::{FeedId, FolderKind},
+    models::{FeedId, FeedKind, FolderKind},
     store::{feeds, folders},
     youtube::samples::{CHANNEL_FEED, LEGACY_CHANNEL_FEED},
 };
@@ -63,6 +63,25 @@ pub fn entry_count(conn: &Connection, feed_id: FeedId) -> i64 {
         |row| row.get(0),
     )
     .unwrap()
+}
+
+/// (URL, title, kind, folder) of every subscription, sorted by URL.
+///
+/// # Panics
+///
+/// If the database cannot be read, which fails the test.
+#[must_use]
+pub fn subscriptions(conn: &Connection) -> Vec<(String, String, FeedKind, String)> {
+    let mut subscriptions: Vec<_> = feeds::list_feeds(conn, None)
+        .unwrap()
+        .into_iter()
+        .map(|feed| {
+            let info = feeds::get_feed_info(conn, feed.id).unwrap();
+            (info.url, info.title, info.kind, info.folder_name)
+        })
+        .collect();
+    subscriptions.sort_by(|a, b| a.0.cmp(&b.0));
+    subscriptions
 }
 
 /// Names of the feed folders, sorted.

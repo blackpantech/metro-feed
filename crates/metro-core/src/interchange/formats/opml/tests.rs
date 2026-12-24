@@ -7,7 +7,7 @@ use crate::{
     http::client::FetchResult,
     interchange::{self, ExportSummary, ImportItem, ImportOptions, ParsedImport, formats::opml},
     models::{FeedKind, FolderKind},
-    store::{feeds, folders},
+    store::folders,
     test_utils::{self, MockFetcher},
     youtube::samples::CHANNEL_FEED,
 };
@@ -35,18 +35,6 @@ fn import(conn: &mut Connection, parsed: ParsedImport) {
     let report = interchange::import_feeds(conn, &fetcher, parsed, &options).unwrap();
     assert_eq!(report.failed, []);
     assert_eq!(report.skipped, []);
-}
-
-/// URL, title, kind and folder of every feed.
-fn subscriptions(conn: &Connection) -> Vec<(String, String, FeedKind, String)> {
-    feeds::list_feeds(conn, None)
-        .unwrap()
-        .into_iter()
-        .map(|feed| {
-            let info = feeds::get_feed_info(conn, feed.id).unwrap();
-            (info.url, info.title, info.kind, info.folder_name)
-        })
-        .collect()
 }
 
 #[test]
@@ -99,7 +87,7 @@ fn test_export_imports_into_the_same_subscriptions() {
             folders: 3
         }
     );
-    let expected = subscriptions(&original);
+    let expected = test_utils::subscriptions(&original);
     assert_eq!(expected.len(), 5);
     let kinds: Vec<FeedKind> = expected.iter().map(|(_, _, kind, _)| *kind).collect();
     for kind in [
@@ -110,5 +98,5 @@ fn test_export_imports_into_the_same_subscriptions() {
     ] {
         assert!(kinds.contains(&kind), "{kind:?}");
     }
-    assert_eq!(subscriptions(&copy), expected);
+    assert_eq!(test_utils::subscriptions(&copy), expected);
 }

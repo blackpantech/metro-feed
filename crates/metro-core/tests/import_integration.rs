@@ -67,7 +67,7 @@ use metro_core::{
     },
     http::client::{FetchResult, FetchStatus},
     interchange::{self, AddedFeed, ExportSummary, ImportFormat, ImportOptions, ImportReport},
-    models::{Entry, Feed, FeedId, FeedKind, FolderId, FolderKind},
+    models::{Entry, Feed, FeedId, FeedKind, FolderKind},
     parse,
     store::{
         entries::{self, EntryFilter, EntryLimit, ReadFilter},
@@ -441,24 +441,15 @@ impl Library {
 
     /// Every subscription, sorted by URL.
     fn subscriptions(&self) -> Vec<Subscription> {
-        let folders: HashMap<FolderId, String> =
-            folders::list_folders(&self.conn, FolderKind::Feeds)
-                .unwrap()
-                .into_iter()
-                .map(|folder| (folder.id(), folder.name().to_owned()))
-                .collect();
-        let mut subscriptions: Vec<Subscription> = feeds::list_feeds(&self.conn, None)
-            .unwrap()
+        test_utils::subscriptions(&self.conn)
             .into_iter()
-            .map(|feed| Subscription {
-                url: feed.url().to_owned(),
-                title: feed.title().to_owned(),
-                kind: feed.kind(),
-                folder: folders[&feed.folder_id()].clone(),
+            .map(|(url, title, kind, folder)| Subscription {
+                url,
+                title,
+                kind,
+                folder,
             })
-            .collect();
-        subscriptions.sort_unstable_by(|a, b| a.url.cmp(&b.url));
-        subscriptions
+            .collect()
     }
 }
 
