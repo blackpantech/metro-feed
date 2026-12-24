@@ -159,9 +159,9 @@ fn folder_from_columns(row_id: i64, name: String, kind_text: &str) -> Result<Fol
 
 /// Look up a folder by kind and name, with the stored casing in the result.
 ///
-/// The one definition of "the same folder name", shared by [`find_folder`]
-/// and every creation: names are compared ASCII case-insensitively within a
-/// kind. `name` must already be trimmed.
+/// The one definition of "the same folder name", shared by [`find_folder`],
+/// [`rename_folder`] and every creation: names are compared ASCII
+/// case-insensitively within a kind. `name` must already be trimmed.
 ///
 /// # Errors
 ///
@@ -494,15 +494,9 @@ pub fn rename_folder(
         )));
     }
 
-    let conflicting_id: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM folders WHERE kind = ?1 AND lower(name) = lower(?2) AND id != ?3",
-            params![folder.kind().as_str(), new_name, id.inner()],
-            |row| row.get(0),
-        )
-        .optional()?;
-
-    if conflicting_id.is_some() {
+    // The folder itself may already have the name, in another casing.
+    let same_name = folder_by_name(&tx, new_name, folder.kind())?;
+    if same_name.is_some_and(|other| other.id() != id) {
         return Err(MetroError::Generic(format!(
             "cannot rename folder {id} to {new_name:?}: a folder of the same kind already uses that name"
         )));
