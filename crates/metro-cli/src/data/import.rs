@@ -189,13 +189,13 @@ fn import<F: FeedFetcher>(
     };
     let parsed = interchange::parse_import(&bytes, format)?;
 
-    let options = ImportOptions {
-        folder_override,
-        dry_run: args.dry_run,
-        concurrency: None,
-    };
     let report = progress::run_with_line("Fetching feeds", progress, import_step, |events| {
-        interchange::import_feeds(conn, fetcher, parsed, &options, events)
+        let options = ImportOptions {
+            folder_override,
+            dry_run: args.dry_run,
+            progress: events,
+        };
+        interchange::import_feeds(conn, fetcher, parsed, &options)
     })?;
 
     render_report(output, &report, args.dry_run)?;

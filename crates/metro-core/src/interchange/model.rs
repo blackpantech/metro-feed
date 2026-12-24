@@ -9,7 +9,7 @@
 //! which a writer turns into a document, and the caller gets an
 //! [`ExportSummary`], serializable too.
 
-use std::str::FromStr;
+use std::{str::FromStr, sync::mpsc::Sender};
 
 use jiff::Timestamp;
 use serde::Serialize;
@@ -91,7 +91,7 @@ pub struct ParsedImport {
     pub failures: Vec<ItemFailure>,
 }
 
-/// Tuning knobs for [`import_feeds`](crate::interchange::import_feeds).
+/// Options of [`import_feeds`](crate::interchange::import_feeds).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ImportOptions<'a> {
     /// Name of the feed folder receiving every item, whatever folder the file
@@ -99,10 +99,9 @@ pub struct ImportOptions<'a> {
     pub folder_override: Option<&'a str>,
     /// Fetch the feeds and compute the report, but write nothing.
     pub dry_run: bool,
-    /// Number of feeds fetched at the same time; `None` means
-    /// [`DEFAULT_CONCURRENCY`](crate::feed_sync::DEFAULT_CONCURRENCY).
-    /// `Some(0)` is a usage error.
-    pub concurrency: Option<usize>,
+    /// Optional channel receiving one [`ImportProgress`] per fetched feed.
+    /// Progress is advisory: a dropped receiver never fails the import.
+    pub progress: Option<&'a Sender<ImportProgress>>,
 }
 
 /// Progress of the fetch phase, sent each time a feed has been fetched

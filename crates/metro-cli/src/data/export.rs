@@ -686,13 +686,9 @@ mod command_tests {
         let bytes = fs::read(&file).unwrap();
         let format = interchange::detect_format(&bytes).unwrap();
         let parsed = interchange::parse_import(&bytes, format).unwrap();
-        let options = ImportOptions {
-            folder_override: None,
-            dry_run: false,
-            concurrency: None,
-        };
+        let options = ImportOptions::default();
         let report =
-            interchange::import_feeds(&mut target, &MockFetcher, parsed, &options, None).unwrap();
+            interchange::import_feeds(&mut target, &MockFetcher, parsed, &options).unwrap();
 
         assert_eq!(report.added.len(), FEEDS.len());
         let imported = subscriptions(&target);

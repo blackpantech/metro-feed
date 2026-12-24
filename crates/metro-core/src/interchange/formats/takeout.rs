@@ -786,7 +786,6 @@ mod fixture_tests {
             &fetcher,
             parse_takeout(bytes).unwrap(),
             &ImportOptions::default(),
-            None,
         )
         .unwrap()
     }

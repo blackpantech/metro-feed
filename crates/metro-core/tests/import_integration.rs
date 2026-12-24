@@ -386,8 +386,7 @@ impl Library {
         let started = Instant::now();
         let format = interchange::detect_format(file).unwrap();
         let parsed = interchange::parse_import(file, format).unwrap();
-        let report =
-            interchange::import_feeds(&mut self.conn, server, parsed, &options, None).unwrap();
+        let report = interchange::import_feeds(&mut self.conn, server, parsed, &options).unwrap();
         println!(
             "{format:?} import: {} added, {} skipped, {} failed in {:?}",
             report.added.len(),

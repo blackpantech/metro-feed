@@ -749,7 +749,6 @@ mod fixture_tests {
             &fetcher,
             parse_newpipe(bytes).unwrap(),
             &ImportOptions::default(),
-            None,
         )
         .unwrap();
         let mut requested: Vec<_> = fetcher.calls().into_iter().map(|call| call.url).collect();

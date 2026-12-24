@@ -1727,7 +1727,6 @@ mod fixture_tests {
             &fetcher,
             parse_opml(bytes).unwrap(),
             &ImportOptions::default(),
-            None,
         )
         .unwrap()
     }
@@ -1917,7 +1916,7 @@ mod round_trip_tests {
     fn import(conn: &mut Connection, parsed: ParsedImport) {
         let fetcher = MockFetcher::new(|url, _, _| Ok(serve(url)));
         let options = ImportOptions::default();
-        let report = interchange::import_feeds(conn, &fetcher, parsed, &options, None).unwrap();
+        let report = interchange::import_feeds(conn, &fetcher, parsed, &options).unwrap();
         assert_eq!(report.failed, []);
         assert_eq!(report.skipped, []);
     }

@@ -77,27 +77,21 @@ use crate::{
 /// Import the subscriptions of a parsed file.
 ///
 /// See the module documentation for the phases and the rules. `conn` must be a
-/// migrated connection; only the calling thread uses it. When `progress` is
-/// given, one event is sent per fetched feed; a dropped receiver is ignored.
+/// migrated connection; only the calling thread uses it.
 ///
 /// Items that cannot be imported do not stop the others: they are listed in
 /// [`ImportReport::failed`], after the failures already found by the parser.
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if `options.concurrency` is `Some(0)`.
-/// - [`MetroError::Generic`] if a database operation fails or a worker thread
-///   cannot be spawned.
-///
-/// On any error, nothing is written.
+/// [`MetroError::Generic`] if a database operation fails or a worker thread
+/// cannot be spawned. Nothing is written then.
 pub fn import_feeds<F: FeedFetcher>(
     conn: &mut Connection,
     fetcher: &F,
     parsed: ParsedImport,
     options: &ImportOptions<'_>,
-    progress: Option<&Sender<ImportProgress>>,
 ) -> Result<ImportReport, MetroError> {
-    let workers = resolve_concurrency(options.concurrency)?;
     let ParsedImport { items, failures } = parsed;
 
     let Plan {
@@ -109,20 +103,10 @@ pub fn import_feeds<F: FeedFetcher>(
         let snapshot = conn.transaction()?;
         plan_items(&snapshot, &items, options.folder_override)?
     };
-    let downloads = fetch_new_feeds(fetcher, new_feeds, workers, progress)?;
+    let downloads = fetch_new_feeds(fetcher, new_feeds, options.progress)?;
     let outcomes = store_feeds(conn, downloads, options.dry_run)?;
 
     Ok(build_report(items, failures, decisions, outcomes))
-}
-
-/// Validate the requested number of concurrent fetches.
-fn resolve_concurrency(requested: Option<usize>) -> Result<usize, MetroError> {
-    match requested {
-        Some(0) => Err(MetroError::Usage(
-            "import concurrency must be at least 1".to_string(),
-        )),
-        requested => Ok(requested.unwrap_or(DEFAULT_CONCURRENCY)),
-    }
 }
 
 /// Result of the plan phase.
@@ -269,7 +253,7 @@ struct FetchedFeed<'a> {
     folder: Option<Cow<'a, str>>,
 }
 
-/// Fetch the new feeds concurrently. Returns one outcome per feed, in the
+/// Fetch the new feeds, [`DEFAULT_CONCURRENCY`] at a time. Returns one outcome per feed, in the
 /// same order, where `Err` holds the reason of a failed fetch. Entries that are
 /// too old to be stored are left out.
 ///
@@ -279,7 +263,6 @@ struct FetchedFeed<'a> {
 fn fetch_new_feeds<'a, F: FeedFetcher>(
     fetcher: &F,
     new_feeds: Vec<NewFeed<'a>>,
-    workers: usize,
     progress: Option<&Sender<ImportProgress>>,
 ) -> Result<Vec<Result<FetchedFeed<'a>, String>>, MetroError> {
     let requests: Vec<FetchRequest<'_>> = new_feeds
@@ -295,21 +278,26 @@ fn fetch_new_feeds<'a, F: FeedFetcher>(
     let now = feed_sync::now_unix();
     let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
 
-    feed_sync::fetch_concurrently(fetcher, &requests, workers, |index, mut result| {
-        if let Ok(fetched) = &mut result {
-            feed_sync::discard_entries_outside_window(fetched, now, cutoff);
-        }
-        results.push((index, result));
-        if let Some(sender) = progress {
-            // Progress is advisory; a caller that stopped listening must not
-            // abort the import.
-            let _ = sender.send(ImportProgress {
-                completed: results.len(),
-                total,
-            });
-        }
-        Ok(())
-    })?;
+    feed_sync::fetch_concurrently(
+        fetcher,
+        &requests,
+        DEFAULT_CONCURRENCY,
+        |index, mut result| {
+            if let Ok(fetched) = &mut result {
+                feed_sync::discard_entries_outside_window(fetched, now, cutoff);
+            }
+            results.push((index, result));
+            if let Some(sender) = progress {
+                // Progress is advisory; a caller that stopped listening must not
+                // abort the import.
+                let _ = sender.send(ImportProgress {
+                    completed: results.len(),
+                    total,
+                });
+            }
+            Ok(())
+        },
+    )?;
 
     // Results arrive in completion order, exactly one per request.
     results.sort_unstable_by_key(|(index, _)| *index);
@@ -523,7 +511,7 @@ mod tests {
     const DRY_RUN: ImportOptions<'static> = ImportOptions {
         folder_override: None,
         dry_run: true,
-        concurrency: None,
+        progress: None,
     };
 
     fn item(url: &str) -> ImportItem {
@@ -590,7 +578,7 @@ mod tests {
             items,
             failures: Vec::new(),
         };
-        import_feeds(conn, fetcher, parsed, options, None).unwrap()
+        import_feeds(conn, fetcher, parsed, options).unwrap()
     }
 
     /// Everything an import can write: folders, feeds and entries, as text.
@@ -756,7 +744,7 @@ mod tests {
             folder: None,
         }];
 
-        let fetched = fetch_new_feeds(&fetcher, new_feeds, 1, None).unwrap();
+        let fetched = fetch_new_feeds(&fetcher, new_feeds, None).unwrap();
 
         let feed = fetched[0]
             .as_ref()
@@ -788,50 +776,20 @@ mod tests {
 
     #[test]
     fn test_fetches_run_concurrently_within_the_limit() {
-        let items = || -> Vec<ImportItem> {
-            (0..20)
-                .map(|index| item(&format!("https://feed{index}.example.com/rss")))
-                .collect()
-        };
-        for (concurrency, limit) in [(None, DEFAULT_CONCURRENCY), (Some(3), 3), (Some(1), 1)] {
-            let mut conn = test_utils::test_conn();
-            let fetcher = MockFetcher::new(serve).with_delay(Duration::from_millis(5));
-            let options = ImportOptions {
-                concurrency,
-                ..ImportOptions::default()
-            };
-
-            let report = import(&mut conn, &fetcher, items(), &options);
-
-            // Completion order varies; the report and the IDs follow the file.
-            let urls: Vec<&str> = report.added.iter().map(|feed| feed.url.as_str()).collect();
-            let expected = items();
-            let expected: Vec<&str> = expected.iter().map(|item| item.url.as_str()).collect();
-            assert_eq!(urls, expected);
-            assert!(report.added.is_sorted_by_key(|feed| feed.id.inner()));
-            assert_eq!(fetcher.calls().len(), 20);
-            assert!(fetcher.max_in_flight() <= limit, "{concurrency:?}");
-            assert_eq!(fetcher.max_in_flight() > 1, limit > 1, "{concurrency:?}");
-        }
-    }
-
-    #[test]
-    fn test_zero_concurrency_is_a_usage_error() {
+        let items: Vec<ImportItem> = (0..20)
+            .map(|index| item(&format!("https://feed{index:02}.example.com/rss")))
+            .collect();
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(serve);
-        let parsed = ParsedImport {
-            items: vec![item(RSS_URL)],
-            failures: Vec::new(),
-        };
-        let options = ImportOptions {
-            concurrency: Some(0),
-            ..ImportOptions::default()
-        };
+        let fetcher = MockFetcher::new(serve).with_delay(Duration::from_millis(5));
 
-        let error = import_feeds(&mut conn, &fetcher, parsed, &options, None).unwrap_err();
+        let report = import(&mut conn, &fetcher, items, &ImportOptions::default());
 
-        assert!(matches!(error, MetroError::Usage(_)));
-        assert_eq!(fetcher.calls(), []);
+        // Completion order varies; the report and the IDs follow the file.
+        assert_eq!(report.added.len(), 20);
+        assert!(report.added.is_sorted_by_key(|feed| feed.url.as_str()));
+        assert!(report.added.is_sorted_by_key(|feed| feed.id.inner()));
+        assert_eq!(fetcher.calls().len(), 20);
+        assert!((2..=DEFAULT_CONCURRENCY).contains(&fetcher.max_in_flight()));
     }
 
     /// Only the feeds that are fetched count, whether or not they succeed.
@@ -855,8 +813,10 @@ mod tests {
             &mut conn,
             &fetcher,
             parsed,
-            &ImportOptions::default(),
-            Some(&sender),
+            &ImportOptions {
+                progress: Some(&sender),
+                ..ImportOptions::default()
+            },
         )
         .unwrap();
         drop(sender);
@@ -886,8 +846,10 @@ mod tests {
             &mut conn,
             &fetcher,
             parsed,
-            &ImportOptions::default(),
-            Some(&sender),
+            &ImportOptions {
+                progress: Some(&sender),
+                ..ImportOptions::default()
+            },
         )
         .unwrap();
 
@@ -1018,8 +980,7 @@ mod tests {
             failures: vec![rejected()],
         };
 
-        let report =
-            import_feeds(&mut conn, &fetcher, parsed, &ImportOptions::default(), None).unwrap();
+        let report = import_feeds(&mut conn, &fetcher, parsed, &ImportOptions::default()).unwrap();
 
         assert_eq!(report.added.len(), 1);
         assert_eq!(report.failed.len(), 2);
@@ -1563,7 +1524,7 @@ mod tests {
         };
 
         let error =
-            import_feeds(&mut conn, &fetcher, parsed, &ImportOptions::default(), None).unwrap_err();
+            import_feeds(&mut conn, &fetcher, parsed, &ImportOptions::default()).unwrap_err();
 
         assert!(matches!(error, MetroError::Generic(message) if message.contains("refused")));
         assert_eq!(fetcher.calls().len(), 3);
