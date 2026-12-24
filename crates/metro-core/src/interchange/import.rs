@@ -178,7 +178,7 @@ fn plan_items<'a>(
         let feed = match validate_item(item, folder_override) {
             Ok(feed) => feed,
             Err(error) => {
-                decisions.push(Decision::Fail(error.to_string()));
+                decisions.push(Decision::Fail(invalid_item_reason(error)));
                 continue;
             }
         };
@@ -225,6 +225,17 @@ fn validate_item<'a>(
             .filter(|title| !title.is_empty()),
         folder,
     })
+}
+
+/// Why an item is invalid, in words for the report.
+///
+/// The error class is left out: what is wrong is in the file, not in the way
+/// the command was used.
+fn invalid_item_reason(error: MetroError) -> String {
+    match error {
+        MetroError::Usage(problem) => problem,
+        error => error.to_string(),
+    }
 }
 
 /// The name of the folder that a file calls `name`, trimmed and with its
@@ -949,12 +960,11 @@ mod tests {
                 Some("")
             ]
         );
-        assert!(
-            report
-                .failed
-                .iter()
-                .all(|failure| !failure.reason.is_empty())
-        );
+        for failure in &report.failed {
+            assert!(!failure.reason.is_empty(), "{failure:?}");
+            // The user made no mistake in the command.
+            assert!(!failure.reason.contains("Usage error"), "{failure:?}");
+        }
         assert_eq!(report.exit_status().unwrap_err().exit_code(), 5);
     }
 
