@@ -87,8 +87,18 @@ pub const MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
 /// Default maximum number of redirects followed before failing.
 pub const MAX_REDIRECTS: u32 = 5;
 
-/// Polite User-Agent sent with every feed request.
-pub const USER_AGENT: &str = "metro-feed/0.1 (terminal; local-first)";
+/// Polite User-Agent sent with every feed request, such as
+/// `metro-feed/0.2 (terminal; local-first)`.
+///
+/// It names the major and minor version of the package, so a release cannot
+/// forget to update it.
+pub const USER_AGENT: &str = concat!(
+    "metro-feed/",
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR"),
+    " (terminal; local-first)"
+);
 
 /// HTTP status code for `304 Not Modified`.
 const STATUS_NOT_MODIFIED: u16 = 304;
@@ -651,7 +661,16 @@ mod tests {
         assert_eq!(config.max_redirects, 5);
         assert_eq!(config.max_body_bytes, 10 * 1024 * 1024);
         assert_eq!(config.total_timeout, None);
-        assert_eq!(USER_AGENT, "metro-feed/0.1 (terminal; local-first)");
+        let (version, comment) = USER_AGENT
+            .strip_prefix("metro-feed/")
+            .and_then(|rest| rest.split_once(' '))
+            .unwrap();
+        assert!(
+            env!("CARGO_PKG_VERSION").starts_with(&format!("{version}.")),
+            "{USER_AGENT}"
+        );
+        assert_eq!(version.split('.').count(), 2, "{USER_AGENT}");
+        assert_eq!(comment, "(terminal; local-first)");
     }
 
     #[test]
@@ -669,7 +688,7 @@ mod tests {
 
         let request = requests.recv().unwrap();
         assert!(request.starts_with("get /feed.xml http/1.1"));
-        assert!(request.contains("user-agent: metro-feed/0.1 (terminal; local-first)"));
+        assert!(request.contains(&format!("user-agent: {USER_AGENT}\r\n")));
         assert!(!request.contains("if-none-match"));
         assert!(!request.contains("if-modified-since"));
 
@@ -934,7 +953,7 @@ mod tests {
         assert!(request.starts_with("get /page http/1.1"));
         assert!(request.contains("cookie: a=1\r\n"));
         assert!(request.contains("x-b: 2\r\n"));
-        assert!(request.contains("user-agent: metro-feed/0.1 (terminal; local-first)"));
+        assert!(request.contains(&format!("user-agent: {USER_AGENT}\r\n")));
         assert_eq!(
             response,
             HttpResponse {

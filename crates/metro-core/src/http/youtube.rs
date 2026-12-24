@@ -173,7 +173,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::youtube::LegacyKind;
+    use crate::{http::client::USER_AGENT, youtube::LegacyKind};
 
     const ID: &str = "UCmetroFixtureChannel001";
 
@@ -278,7 +278,7 @@ mod tests {
         assert!(head.starts_with("get /@foo http/1.1\r\n"), "{head}");
         assert!(head.contains("\r\ncookie: socs=cai\r\n"), "{head}");
         assert!(
-            head.contains("\r\nuser-agent: metro-feed/0.1 (terminal; local-first)\r\n"),
+            head.contains(&format!("\r\nuser-agent: {USER_AGENT}\r\n")),
             "{head}"
         );
         // The value is case-sensitive.

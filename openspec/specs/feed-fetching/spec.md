@@ -95,11 +95,11 @@ Each parsed entry SHALL carry: guid, url (the alternate link, else the first lin
 - **THEN** its url is kept as that `/shorts/` link
 
 ### Requirement: User-Agent header
-The system SHALL send a polite User-Agent header: `metro-feed/0.1 (terminal; local-first)`.
+The system SHALL send a polite User-Agent header: `metro-feed/<major>.<minor> (terminal; local-first)`, with the version of the running Metro.
 
 #### Scenario: User-Agent is set
 - **WHEN** a feed is fetched
-- **THEN** the request includes the `User-Agent: metro-feed/0.1 (terminal; local-first)` header
+- **THEN** Metro 0.2.0 includes the `User-Agent: metro-feed/0.2 (terminal; local-first)` header in the request
 
 ### Requirement: Error state on failure
 Fetching SHALL have no database access. When a feed's fetch fails, the refresh pipeline SHALL record on the feed the error message (`error_state`) and the failure time (`last_error_at`, Unix seconds), and SHALL clear both on the next successful fetch (200 or 304). A failure SHALL NOT change `last_fetch`.
