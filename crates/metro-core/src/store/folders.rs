@@ -81,7 +81,7 @@ use crate::{
 ///
 /// The default folder is of kind [`DEFAULT_FOLDER_KIND`] and is created
 /// idempotently by [`ensure_default`]. It is protected: [`delete_folder`] and
-/// [`rename_folder`] refuse it (see [`is_default_folder`]).
+/// [`rename_folder`] refuse it (see `is_default_folder`).
 pub const DEFAULT_FOLDER_NAME: &str = "Unsorted";
 
 /// Kind of the default folder named [`DEFAULT_FOLDER_NAME`]. It is created

@@ -169,7 +169,7 @@ pub enum SubscribeOutcome {
 
 /// Fetch a feed and subscribe to it in one transaction.
 ///
-/// See the [module documentation](self) for the exact flow.
+/// See the documentation of the `subscribe` module for the exact flow.
 ///
 /// # Errors
 ///
@@ -330,8 +330,8 @@ pub fn validate_subscribe_input(url: &str, title: Option<&str>) -> Result<(), Me
 /// or legacy name was given. Any other input is requested once through
 /// `discoverer`: a direct feed is stored from that response, a page's
 /// advertised feed is handed to [`subscribe_feed`] (and fetched with
-/// `fetcher`). See the [module documentation](self#subscribing-from-user-input)
-/// for the flow. `options` are those of [`subscribe_feed`].
+/// `fetcher`). See "Subscribing from user input" in the documentation of the
+/// `subscribe` module for the flow. `options` are those of [`subscribe_feed`].
 ///
 /// # Errors
 ///

@@ -286,8 +286,8 @@ impl RefreshReport {
 
 /// Refresh feeds in parallel and persist the results.
 ///
-/// See the [module documentation](self) for the pipeline. `conn` must be a
-/// migrated connection; it is used only by the calling thread.
+/// See the documentation of the `refresh` module for the pipeline. `conn` must
+/// be a migrated connection; it is used only by the calling thread.
 ///
 /// # Errors
 ///

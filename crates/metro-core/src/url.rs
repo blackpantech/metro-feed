@@ -12,7 +12,7 @@
 //!    case-sensitive and preserved),
 //! 2. fragments (`#...`) are dropped,
 //! 3. tracking query parameters are dropped (any `utm_*` key plus the
-//!    well-known click IDs listed in [`TRACKING_PARAM_KEYS`]),
+//!    well-known click IDs listed in `TRACKING_PARAM_KEYS`),
 //! 4. remaining query parameters keep their original order and encoding,
 //! 5. trailing slashes are stripped from the path (`https://example.com/`
 //!    becomes `https://example.com`).
@@ -25,8 +25,8 @@
 //!
 //! # URLs to request
 //!
-//! [`parse_http_url`] is the check every HTTP request goes through, with the
-//! WHATWG parser of the `url` crate; [`is_http`] is its scheme rule alone, for
+//! `parse_http_url` is the check every HTTP request goes through, with the
+//! WHATWG parser of the `url` crate; `is_http` is its scheme rule alone, for
 //! a URL that is already parsed.
 
 use ::url::Url;

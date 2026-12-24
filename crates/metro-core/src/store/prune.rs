@@ -32,19 +32,19 @@
 //! The same cutoff also gates **insertion**: the refresh writer and
 //! [`crate::feed_sync::subscribe_feed`] skip a fetched entry whose effective
 //! date (`published`, else the insertion time, i.e. "now") is outside the
-//! window ([`is_outside_window`]), so an entry that a prune would delete
+//! window (`is_outside_window`), so an entry that a prune would delete
 //! straight away is never stored. Feeds that keep old items in their
 //! documents therefore no longer inflate `new_entries` and `pruned` on every
 //! refresh: [`crate::feed_sync::RefreshReport::pruned`] only counts entries
 //! that were stored while inside the window and have since aged out. An
 //! undated entry counts as "now" and is always inserted.
 //!
-//! Both checks go through [`window_cutoff`], the single place where the
+//! Both checks go through `window_cutoff`, the single place where the
 //! cutoff is computed. The code that inserts entries gets it in an
-//! [`EntryWindow`], next to the insertion time. A refresh computes it once,
+//! `EntryWindow`, next to the insertion time. A refresh computes it once,
 //! from the "now" captured when the refresh starts, and uses that value for the
 //! insert-time skip of every feed and for its post-refresh prune
-//! ([`prune_before`]), so the two can never disagree within one refresh. A
+//! (`prune_before`), so the two can never disagree within one refresh. A
 //! subscription uses [`DEFAULT_WINDOW_DAYS`].
 //!
 //! # What is (not) exempt

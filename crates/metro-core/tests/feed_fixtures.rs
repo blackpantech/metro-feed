@@ -3,8 +3,8 @@
 //! gives the expected metadata and entries.
 //!
 //! Each fixture is loaded through [`metro_core::test_utils::load_fixture`] and
-//! parsed with the public [`metro_core::http::client::parse_feed`], exactly as the
-//! fetcher does after a `200` response. No network is involved.
+//! parsed with the public [`parse::parse_feed`], exactly as the fetcher does
+//! after a `200` response. No network is involved.
 //!
 //! This target declares `required-features = ["test-utils"]` in
 //! `crates/metro-core/Cargo.toml`, so it only builds with
