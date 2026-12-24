@@ -264,6 +264,15 @@ mod tests {
     }
 
     #[test]
+    fn test_any_success_status_is_accepted() {
+        for status in ["203 Non-Authoritative Information", "299 Custom"] {
+            let (base, _requests) = test_server::serve(move |_| Reply::new(status, PAGE));
+
+            assert_eq!(resolve(&base, HANDLE).unwrap().as_str(), ID, "{status}");
+        }
+    }
+
+    #[test]
     fn test_unknown_name_is_not_found() {
         let (base, _requests) =
             test_server::serve(|_| Reply::new("404 Not Found", "404 Not Found"));
