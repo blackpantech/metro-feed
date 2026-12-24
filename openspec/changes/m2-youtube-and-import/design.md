@@ -114,7 +114,7 @@ The spike was a throwaway probe built on the production `Fetcher` settings (`USE
 - Put marker extraction in `http/youtube.rs`: that mixes parsing with transport, and the extraction tests would need a server.
 
 ### D2: The channel id is derived from the canonical feed URL, not stored
-**Chosen**: no new column. `FeedInfo.channel_id: Option<String>` is computed with `youtube::channel_id_from_feed_url(&url)` when the info is loaded. "Same channel" means "same stored canonical URL".
+**Chosen**: no new column. `FeedInfo.channel_id: Option<String>` is computed with `youtube::channel_id_from_feed_url(&url)` when the info is loaded. "Same channel" means "same channel id read from the feed URL": new rows always hold the canonical URL, and rows written by v0.1.0 under another variant are matched by id at lookup (D3).
 **Why**: released databases are already at `user_version = 1`, so editing v001 in place would never reach them; deriving keeps one source of truth. Product spec §5 ("store the resolved `channel_id`") is satisfied in observable behaviour. Its wording is flagged in the proposal.
 **Alternatives**: a `channel_id` column, which needs a v002 migration before the M5 freeze point, for no behavioural gain.
 
@@ -126,6 +126,8 @@ The spike was a throwaway probe built on the production `Fetcher` settings (`USE
 - the import engine.
 
 `url_placeholders` returns kind `Youtube` and `youtube::channel_url` for a canonical channel feed URL.
+
+Databases written by v0.1.0 can hold a channel feed under a non-canonical URL, so `find_feed_by_url`, shared by every duplicate check, prefers the exact URL and otherwise falls back to the lowest-id row whose URL has the same channel id. The stored URL is not rewritten.
 **Why**: the store owns the duplicate key, and one entry point removes the risk of one path forgetting the YouTube step. `url::normalize_url` stays generic for M3.
 **Alternatives**: canonicalize inside `url::normalize_url` (leaks the feed rule into saved items), or at each call site (easy to miss one).
 
@@ -464,7 +466,7 @@ metro export [-o file]
 
 ## Migration Plan
 
-- No schema or data migration. YouTube rows stored as `atom` get `youtube` on their next 200 (D4).
+- No schema or data migration. YouTube rows stored as `atom` get `youtube` on their next 200 (D4), and rows stored under a non-canonical channel feed URL are matched by channel id at lookup (D3).
 - Delivery follows `tasks.md`: one small commit per section, each green on fmt, clippy and tests.
 - **Rollback**: every commit is additive or backward compatible. Reverting the writer change (D4) makes YouTube rows `atom` again on refresh, with no data loss. Reverting import/export removes commands only.
 - **Release**: a version bump and merge to `main` follow the usual `release.yml` path; nothing M2-specific.

@@ -784,6 +784,68 @@ fn test_kind_updates_on_every_200() {
     assert_eq!(feed_state(&conn, id).kind, "json");
 }
 
+/// A fetcher answering with an Atom document, as `YouTube` does.
+fn atom_fetcher() -> MockFetcher<impl FetchFn> {
+    MockFetcher::new(|_, _, _| {
+        Ok(test_support::modified(
+            FeedKind::Atom,
+            None,
+            None,
+            Vec::new(),
+        ))
+    })
+}
+
+/// A channel feed stays `youtube` although its document is Atom, and one
+/// stored as `atom` is corrected.
+#[test]
+fn test_youtube_channel_feed_kind_is_kept_or_corrected() {
+    for stored_kind in ["youtube", "atom"] {
+        let mut conn = test_support::test_conn();
+        let id = feeds::add_feed(
+            &mut conn,
+            "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
+            None,
+            None,
+        )
+        .unwrap()
+        .id;
+        conn.execute(
+            "UPDATE feeds SET kind = ?1 WHERE id = ?2",
+            params![stored_kind, id.inner()],
+        )
+        .unwrap();
+
+        refresh_all(&mut conn, &atom_fetcher());
+
+        let state = feed_state(&conn, id);
+        assert_eq!(state.kind, "youtube", "stored as {stored_kind}");
+        assert_eq!(
+            state.site_url,
+            "https://www.youtube.com/channel/UCmetroFixtureChannel001"
+        );
+        assert!(state.last_fetch.is_some());
+    }
+}
+
+/// A playlist feed has no channel, so its document decides as for any feed.
+#[test]
+fn test_youtube_playlist_feed_kind_follows_the_feed() {
+    let mut conn = test_support::test_conn();
+    let id = feeds::add_feed(
+        &mut conn,
+        "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01",
+        None,
+        None,
+    )
+    .unwrap()
+    .id;
+
+    refresh_all(&mut conn, &atom_fetcher());
+
+    assert_eq!(feed_state(&conn, id).kind, "atom");
+}
+
 #[test]
 fn test_missing_site_url_keeps_stored_value() {
     let mut conn = test_support::test_conn();

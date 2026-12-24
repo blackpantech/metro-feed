@@ -62,8 +62,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils store::feeds:: feed_sync::`.
 - **Done when**: variant duplicates are detected in `add_feed`, `subscribe_feed` and `subscribe_url`, and the existing dedup tests still pass.
 
-- [ ] 6.1 Add `normalize_feed_url` (generic `url::normalize_url`, then YouTube canonicalization) in `store/feeds.rs` and use it in `add_feed`; make `url_placeholders` return kind `youtube` and the channel page as site URL for a canonical channel feed; update the module docs — verify store tests: variant duplicate, YouTube provisional metadata through `add_feed`, playlist feed not canonicalized, non-YouTube placeholders unchanged
-- [ ] 6.2 Use `normalize_feed_url` in `subscribe_feed` and in `subscribe_url`'s duplicate short-circuit (and so for the `Discovery::Link` result) — verify subscribe tests: a YouTube variant of a subscribed feed is a duplicate with no request, and a new YouTube variant is stored under the canonical URL (its kind is section 7's job)
+- [x] 6.1 Add `normalize_feed_url` (generic `url::normalize_url`, then YouTube canonicalization) in `store/feeds.rs` and use it in `add_feed`; make `url_placeholders` return kind `youtube` and the channel page as site URL for a canonical channel feed; update the module docs — verify store tests: variant duplicate, YouTube provisional metadata through `add_feed`, playlist feed not canonicalized, non-YouTube placeholders unchanged
+- [x] 6.2 Use `normalize_feed_url` in `subscribe_feed` and in `subscribe_url`'s duplicate short-circuit (and so for the `Discovery::Link` result) — verify subscribe tests: a YouTube variant of a subscribed feed is a duplicate with no request, and a new YouTube variant is stored under the canonical URL (its kind is section 7's job)
 
 ## 7. `feat: keeping the youtube kind on refresh`
 
@@ -73,8 +73,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils feed_sync::`; `cargo test -p metro-core --features test-utils --test refresh_integration`.
 - **Done when**: the YouTube scenarios pass and "Kind and site URL follow the feed" still passes.
 
-- [ ] 7.1 Pass the feed's stored URL to `apply_fetch_success` from the refresh pool and `subscribe_feed`, and set kind to `youtube` when it is a canonical channel feed URL; update the writer's module-doc table — verify `feed_sync::tests` with `MockFetcher`: a YouTube row stays `youtube`, a YouTube row stored as `atom` becomes `youtube`, a playlist feed keeps its parsed kind, rss → atom unchanged for other feeds
-- [ ] 7.2 Apply the same rule in `subscribe.rs::preview`, so subscribing to a canonical channel feed stores kind `youtube` and the channel page as site URL, and a dry run reports kind `youtube` — verify subscribe tests: stored kind and site URL, dry-run preview kind, and an entry with a `/shorts/` link stored with that link
+- [x] 7.1 Pass the feed's stored URL to `apply_fetch_success` from the refresh pool and `subscribe_feed`, and set kind to `youtube` when it is a canonical channel feed URL; update the writer's module-doc table — verify `feed_sync::tests` with `MockFetcher`: a YouTube row stays `youtube`, a YouTube row stored as `atom` becomes `youtube`, a playlist feed keeps its parsed kind, rss → atom unchanged for other feeds
+- [x] 7.2 Apply the same rule in `subscribe.rs::preview`, so subscribing to a canonical channel feed stores kind `youtube` and the channel page as site URL, and a dry run reports kind `youtube` — verify subscribe tests: stored kind and site URL, dry-run preview kind, and an entry with a `/shorts/` link stored with that link
 
 ## 8. `feat: adding the channel id to feed info`
 
@@ -84,7 +84,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils store::feeds::`.
 - **Done when**: the YouTube and non-YouTube cases pass and the field serializes.
 
-- [ ] 8.1 Add `channel_id: Option<String>` to `FeedInfo`, computed in `get_feed_info` (and wherever `FeedInfo` is built, such as `remove_feeds`) from the URL — verify store tests for a YouTube feed (`Some(id)`) and a regular feed (`None`), and the JSON serialization
+- [x] 8.1 Add `channel_id: Option<String>` to `FeedInfo`, computed in `get_feed_info` (and wherever `FeedInfo` is built, such as `remove_feeds`) from the URL — verify store tests for a YouTube feed (`Some(id)`) and a regular feed (`None`), and the JSON serialization
 
 ## 9. `feat: showing the channel id in feeds info`
 

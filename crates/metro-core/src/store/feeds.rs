@@ -6,11 +6,26 @@
 //!
 //! # Semantics
 //!
-//! - **Duplicate detection by normalized URL**: [`add_feed`] normalizes the
-//!   URL with [`url::normalize_url`] before storing or comparing it. A second
+//! - **Duplicate detection by normalized URL**: every feed URL goes through
+//!   `normalize_feed_url` before it is stored or compared. It applies the
+//!   generic [`url::normalize_url`], then replaces any variant of a `YouTube`
+//!   channel feed URL (scheme, host, extra parameters) with the channel's one
+//!   canonical URL. The `YouTube` step lives here because it only makes sense
+//!   for feeds, while [`url::normalize_url`] applies to any URL. A second
 //!   subscription with a URL that normalizes to the same value is reported as
 //!   a duplicate by returning the existing feed's ID ([`AddFeedOutcome`])
 //!   instead of creating a second row.
+//! - **Channels stored under another URL**: Metro 0.1.0 only applied the
+//!   generic normalization, so its databases can hold a channel feed under a
+//!   non-canonical URL. `find_feed_by_url`, the one lookup behind every
+//!   duplicate check, therefore falls back to comparing channel ids when no
+//!   URL matches exactly. Such a row keeps its URL: it still works, and
+//!   nothing needs to be migrated.
+//! - **`YouTube` channel feeds**: a feed is a channel feed when its URL says
+//!   so. Its kind is then [`FeedKind::Youtube`], whatever format the server
+//!   answers with, and [`FeedInfo::channel_id`] is read back from the URL.
+//!   The id is not stored on its own: the URL already holds it, and a second
+//!   copy could disagree.
 //! - **Folder assignment**: feeds always live in a folder of kind
 //!   [`FolderKind::Feeds`]. When no folder is supplied, [`add_feed`] assigns
 //!   the idempotent default `Unsorted` folder via
@@ -33,8 +48,10 @@
 //!   network. Until the feed is first fetched (the parsed document is
 //!   authoritative for kind and site URL), it stores:
 //!   - `title`: the supplied title, or the URL's lowercased host,
-//!   - `site_url`: the URL's origin (`scheme://host[:port]`),
-//!   - `kind`: [`FeedKind::Rss`] as a placeholder,
+//!   - `site_url`: the URL's origin (`scheme://host[:port]`), or the channel
+//!     page for a `YouTube` channel feed,
+//!   - `kind`: [`FeedKind::Rss`] as a placeholder, or [`FeedKind::Youtube`]
+//!     for a `YouTube` channel feed (already final),
 //!   - `last_fetch`: `NULL` (never fetched successfully).
 //!
 //!   The first successful refresh then replaces the placeholders: `kind` and
@@ -76,6 +93,7 @@ use crate::{
     models::{Feed, FeedId, FeedKind, FolderId, FolderKind},
     store::folders,
     url::{self, UrlOrigin},
+    youtube::{self, ChannelId},
 };
 
 /// Result of [`add_feed`].
@@ -129,6 +147,9 @@ pub struct FeedInfo {
     pub last_error_at: Option<u64>,
     /// Number of entries currently stored for the feed.
     pub entry_count: u64,
+    /// `YouTube` channel id (`UC…`) read from the feed URL, or `None` when the
+    /// feed is not a `YouTube` channel feed.
+    pub channel_id: Option<String>,
 }
 
 /// Parse a stored feed-kind string, reporting corruption with context.
@@ -230,6 +251,36 @@ pub(crate) fn ensure_feed_folder(conn: &Connection, folder_id: FolderId) -> Resu
     Ok(())
 }
 
+/// Normalize a feed URL into the form it is stored and compared under.
+///
+/// Applies [`url::normalize_url`], then replaces any variant of a `YouTube`
+/// channel feed URL with [`youtube::canonical_feed_url`]. `YouTube` playlist
+/// feeds have no channel and only get the generic normalization.
+///
+/// Every feed URL that is stored or looked up must go through this function,
+/// or two variants of one channel's feed would become two subscriptions.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Usage`] if `raw` is not an absolute `http(s)` URL.
+pub(crate) fn normalize_feed_url(raw: &str) -> Result<String, MetroError> {
+    let normalized = url::normalize_url(raw)?;
+    Ok(youtube::channel_id_from_feed_url(&normalized)
+        .map_or(normalized, |id| youtube::canonical_feed_url(&id)))
+}
+
+/// The kind to store for a feed whose document has the format `parsed_kind`.
+///
+/// The document decides, except for `YouTube` channel feeds: they are served
+/// as Atom, and only their URL tells them apart.
+pub(crate) fn feed_kind(feed_url: &str, parsed_kind: FeedKind) -> FeedKind {
+    if youtube::channel_id_from_feed_url(feed_url).is_some() {
+        FeedKind::Youtube
+    } else {
+        parsed_kind
+    }
+}
+
 /// Placeholder metadata derived from a feed URL alone.
 ///
 /// Used whenever a feed row must be written before (or without) the feed
@@ -239,21 +290,28 @@ pub(crate) fn ensure_feed_folder(conn: &Connection, folder_id: FolderId) -> Resu
 pub(crate) struct UrlPlaceholders {
     /// The URL's lowercased host, used as a fallback title.
     pub(crate) title: String,
-    /// The URL's origin (`scheme://host[:port]`), used as a fallback site URL.
+    /// Fallback site URL: the channel page for a `YouTube` channel feed, else
+    /// the URL's origin (`scheme://host[:port]`).
     pub(crate) site_url: String,
+    /// Kind of a feed that was never fetched: [`FeedKind::Youtube`] for a
+    /// `YouTube` channel feed, else [`FeedKind::Rss`].
+    pub(crate) kind: FeedKind,
 }
 
-/// Derive placeholder title and site URL from a normalized feed URL.
+/// Derive placeholder title, site URL and kind from a normalized feed URL.
 ///
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if `normalized_url` is not an absolute
-/// `http(s)` URL (it always is when produced by [`url::normalize_url`]).
+/// `http(s)` URL (it always is when produced by [`normalize_feed_url`]).
 pub(crate) fn url_placeholders(normalized_url: &str) -> Result<UrlPlaceholders, MetroError> {
     let UrlOrigin { host, origin } = url::url_origin(normalized_url)?;
+    let site_url = youtube::channel_id_from_feed_url(normalized_url)
+        .map_or(origin, |id| youtube::channel_url(&id));
     Ok(UrlPlaceholders {
         title: host,
-        site_url: origin,
+        site_url,
+        kind: feed_kind(normalized_url, FeedKind::Rss),
     })
 }
 
@@ -274,12 +332,18 @@ pub(crate) fn validate_explicit_title(title: Option<&str>) -> Result<Option<&str
     }
 }
 
-/// Look up a subscription by its already-normalized URL.
+/// Look up a subscription by its URL, already normalized with
+/// [`normalize_feed_url`].
+///
+/// This is the only definition of "already subscribed": every duplicate
+/// check must go through it. A row with exactly this URL wins. Otherwise, for
+/// a `YouTube` channel feed, a row holding the same channel under another URL
+/// matches too (see the [module documentation](self)).
 ///
 /// # Errors
 ///
-/// Returns [`MetroError::Generic`] if the query fails or the stored row id
-/// is out of range.
+/// Returns [`MetroError::Generic`] if a query fails or the stored row id is
+/// out of range.
 pub(crate) fn find_feed_by_url(
     conn: &Connection,
     normalized_url: &str,
@@ -291,13 +355,47 @@ pub(crate) fn find_feed_by_url(
             |row| row.get(0),
         )
         .optional()?;
-    row_id.map(rows::feed_id_from_row_id).transpose()
+    if let Some(row_id) = row_id {
+        return rows::feed_id_from_row_id(row_id).map(Some);
+    }
+
+    match youtube::channel_id_from_feed_url(normalized_url) {
+        Some(channel_id) => find_feed_by_channel(conn, &channel_id),
+        None => Ok(None),
+    }
+}
+
+/// Look up the oldest subscription to a `YouTube` channel, whatever variant of
+/// its feed URL is stored.
+///
+/// SQL only preselects the rows whose URL contains the id (which never needs
+/// escaping in a URL). The URL rules then confirm each one, since the id may
+/// also appear in the URL of an unrelated feed.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Generic`] if the query fails or the stored row id is
+/// out of range.
+fn find_feed_by_channel(
+    conn: &Connection,
+    channel_id: &ChannelId,
+) -> Result<Option<FeedId>, MetroError> {
+    let mut statement =
+        conn.prepare("SELECT id, url FROM feeds WHERE instr(url, ?1) > 0 ORDER BY id")?;
+    let mut candidates = statement.query(params![channel_id.as_str()])?;
+    while let Some(row) = candidates.next()? {
+        let stored_url: String = row.get(1)?;
+        if youtube::channel_id_from_feed_url(&stored_url).as_ref() == Some(channel_id) {
+            return rows::feed_id_from_row_id(row.get(0)?).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 /// Column values for a new feed row, see [`insert_feed`].
 #[derive(Debug)]
 pub(crate) struct NewFeed<'a> {
-    /// URL already normalized with [`url::normalize_url`].
+    /// URL already normalized with [`normalize_feed_url`].
     pub(crate) url: &'a str,
     /// Final display title.
     pub(crate) title: &'a str,
@@ -343,8 +441,8 @@ pub(crate) fn insert_feed(tx: &Transaction<'_>, feed: &NewFeed<'_>) -> Result<Fe
 /// Add a feed subscription, or report the existing one when the URL is a
 /// duplicate.
 ///
-/// The URL is normalized with [`url::normalize_url`] before it is compared and
-/// stored. A duplicate returns the existing feed's ID with
+/// The URL is normalized before it is compared and stored (see the
+/// [module documentation](self)). A duplicate returns the existing feed's ID with
 /// [`AddFeedOutcome::created`] set to `false`; it never modifies the existing
 /// subscription.
 ///
@@ -368,7 +466,7 @@ pub fn add_feed(
     title: Option<&str>,
     folder_id: Option<FolderId>,
 ) -> Result<AddFeedOutcome, MetroError> {
-    let normalized = url::normalize_url(url)?;
+    let normalized = normalize_feed_url(url)?;
     let placeholders = url_placeholders(&normalized)?;
     let explicit_title = validate_explicit_title(title)?;
     let title = explicit_title.unwrap_or(placeholders.title.as_str());
@@ -395,7 +493,7 @@ pub fn add_feed(
             url: &normalized,
             title,
             site_url: &placeholders.site_url,
-            kind: FeedKind::Rss,
+            kind: placeholders.kind,
             folder_id: target_folder,
         },
     )?;
@@ -680,6 +778,9 @@ pub fn get_feed_info(conn: &Connection, id: FeedId) -> Result<FeedInfo, MetroErr
         return Err(MetroError::NotFound(format!("feed {id} not found")));
     };
 
+    let channel_id =
+        youtube::channel_id_from_feed_url(&url).map(|channel_id| channel_id.to_string());
+
     Ok(FeedInfo {
         id: rows::feed_id_from_row_id(feed_row_id)?,
         url,
@@ -696,19 +797,45 @@ pub fn get_feed_info(conn: &Connection, id: FeedId) -> Result<FeedInfo, MetroErr
                 "negative entry count {entry_count} stored in database"
             ))
         })?,
+        channel_id,
     })
 }
 
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
     use crate::db::{self, migrations};
+
+    const CHANNEL_ID: &str = "UCmetroFixtureChannel001";
+    const CHANNEL_FEED: &str =
+        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+    const CHANNEL_FEED_VARIANT: &str =
+        "http://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001&foo=1";
+    /// The channel's feed under a URL that Metro 0.1.0 stored as is.
+    const LEGACY_CHANNEL_FEED: &str =
+        "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+    const PLAYLIST_FEED: &str = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01";
 
     /// Open a migrated in-memory database for feed tests.
     fn test_conn() -> Connection {
         let mut conn = db::open_in_memory().unwrap();
         migrations::run_migrations(&mut conn).unwrap();
         conn
+    }
+
+    /// Insert a feed row using direct SQL, so its URL is stored exactly as
+    /// given, like a row written before channel feeds were canonicalized.
+    fn insert_feed_row(conn: &mut Connection, url: &str) -> FeedId {
+        let folder_id = folders::ensure_default(conn).unwrap();
+        conn.execute(
+            "INSERT INTO feeds (url, title, site_url, kind, folder_id) \
+             VALUES (?1, 'Stored feed', 'https://example.com', 'atom', ?2)",
+            params![url, folder_id.inner()],
+        )
+        .unwrap();
+        rows::feed_id_from_row_id(conn.last_insert_rowid()).unwrap()
     }
 
     /// Insert an entry row for a feed using direct SQL.
@@ -819,6 +946,144 @@ mod tests {
             list_feeds(&conn, None).unwrap()[0].url(),
             "https://example.com/feed.xml"
         );
+    }
+
+    #[test]
+    fn test_normalize_feed_url() {
+        for (raw, expected) in [
+            // Every variant of a channel feed has one form.
+            (CHANNEL_FEED, CHANNEL_FEED),
+            (CHANNEL_FEED_VARIANT, CHANNEL_FEED),
+            (
+                "https://M.YouTube.com/feeds/videos.xml/?utm_source=x\
+                 &channel_id=UCmetroFixtureChannel001#top",
+                CHANNEL_FEED,
+            ),
+            // Anything else only gets the generic normalization.
+            (PLAYLIST_FEED, PLAYLIST_FEED),
+            (
+                "http://YouTube.com/feeds/videos.xml?playlist_id=PLfixture01&foo=1",
+                "http://youtube.com/feeds/videos.xml?playlist_id=PLfixture01&foo=1",
+            ),
+            (
+                "https://www.youtube.com/feeds/videos.xml?channel_id=nope",
+                "https://www.youtube.com/feeds/videos.xml?channel_id=nope",
+            ),
+            (
+                "https://Example.com/feed/?channel_id=UCmetroFixtureChannel001#top",
+                "https://example.com/feed?channel_id=UCmetroFixtureChannel001",
+            ),
+        ] {
+            assert_eq!(normalize_feed_url(raw).unwrap(), expected, "{raw}");
+        }
+        assert!(matches!(
+            normalize_feed_url("ftp://www.youtube.com/feeds/videos.xml"),
+            Err(MetroError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn test_add_feed_youtube_variants_are_duplicates() {
+        let mut conn = test_conn();
+
+        let first = add_feed(&mut conn, CHANNEL_FEED, None, None).unwrap();
+        let second = add_feed(&mut conn, CHANNEL_FEED_VARIANT, None, None).unwrap();
+
+        assert_eq!(second.id, first.id);
+        assert!(!second.created);
+        assert_eq!(row_count(&conn, "feeds"), 1);
+    }
+
+    /// A channel stored under a non-canonical URL is still found, whichever
+    /// variant is added, and its row is left alone.
+    #[test]
+    fn test_add_feed_finds_channel_stored_under_another_url() {
+        for stored_url in [LEGACY_CHANNEL_FEED, CHANNEL_FEED_VARIANT] {
+            let mut conn = test_conn();
+            let id = insert_feed_row(&mut conn, stored_url);
+
+            for url in [stored_url, CHANNEL_FEED, CHANNEL_FEED_VARIANT] {
+                let outcome = add_feed(&mut conn, url, None, None).unwrap();
+                assert_eq!(
+                    outcome,
+                    AddFeedOutcome { id, created: false },
+                    "{url} when stored as {stored_url}"
+                );
+            }
+
+            let feeds = list_feeds(&conn, None).unwrap();
+            assert_eq!(feeds.len(), 1);
+            assert_eq!(feeds[0].url(), stored_url);
+        }
+    }
+
+    /// With several rows for one channel, the canonical URL wins, then the
+    /// oldest row.
+    #[test]
+    fn test_find_feed_by_url_prefers_exact_match_then_lowest_id() {
+        let mut conn = test_conn();
+        let oldest = insert_feed_row(&mut conn, LEGACY_CHANNEL_FEED);
+        insert_feed_row(&mut conn, CHANNEL_FEED_VARIANT);
+        assert_eq!(find_feed_by_url(&conn, CHANNEL_FEED).unwrap(), Some(oldest));
+
+        let canonical = insert_feed_row(&mut conn, CHANNEL_FEED);
+        assert_eq!(
+            find_feed_by_url(&conn, CHANNEL_FEED).unwrap(),
+            Some(canonical)
+        );
+    }
+
+    /// Holding the channel id somewhere in the URL is not enough: the stored
+    /// row must be the feed of that very channel.
+    #[test]
+    fn test_find_feed_by_url_ignores_other_feeds_naming_the_channel() {
+        let mut conn = test_conn();
+        for url in [
+            "https://example.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
+            "https://www.youtube.com/feeds/videos.xml?playlist_id=UCmetroFixtureChannel001",
+            "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel002\
+             &foo=UCmetroFixtureChannel001",
+            // Channel ids are case-sensitive.
+            "https://youtube.com/feeds/videos.xml?channel_id=UCMETROFIXTURECHANNEL001",
+        ] {
+            insert_feed_row(&mut conn, url);
+        }
+
+        assert_eq!(find_feed_by_url(&conn, CHANNEL_FEED).unwrap(), None);
+        assert!(
+            add_feed(&mut conn, CHANNEL_FEED, None, None)
+                .unwrap()
+                .created
+        );
+    }
+
+    #[test]
+    fn test_add_feed_youtube_provisional_metadata() {
+        let mut conn = test_conn();
+
+        add_feed(&mut conn, CHANNEL_FEED_VARIANT, None, None).unwrap();
+
+        let feeds = list_feeds(&conn, None).unwrap();
+        assert_eq!(feeds[0].url(), CHANNEL_FEED);
+        assert_eq!(feeds[0].kind(), FeedKind::Youtube);
+        assert_eq!(feeds[0].title(), "www.youtube.com");
+        assert_eq!(
+            feeds[0].site_url(),
+            "https://www.youtube.com/channel/UCmetroFixtureChannel001"
+        );
+        assert_eq!(feeds[0].last_fetch(), None);
+    }
+
+    #[test]
+    fn test_add_feed_playlist_feed_is_a_regular_feed() {
+        let mut conn = test_conn();
+
+        add_feed(&mut conn, PLAYLIST_FEED, None, None).unwrap();
+
+        let feeds = list_feeds(&conn, None).unwrap();
+        assert_eq!(feeds[0].url(), PLAYLIST_FEED);
+        assert_eq!(feeds[0].kind(), FeedKind::Rss);
+        assert_eq!(feeds[0].site_url(), "https://www.youtube.com");
     }
 
     #[test]
@@ -1151,6 +1416,33 @@ mod tests {
         assert_eq!(info.error_state, None);
         assert_eq!(info.last_error_at, None);
         assert_eq!(info.entry_count, 0);
+    }
+
+    #[test]
+    fn test_get_feed_info_channel_id() {
+        let mut conn = test_conn();
+        let channel = add_feed(&mut conn, CHANNEL_FEED, None, None).unwrap().id;
+        let playlist = add_feed(&mut conn, PLAYLIST_FEED, None, None).unwrap().id;
+        let regular = add_feed(&mut conn, "https://example.com/feed.xml", None, None)
+            .unwrap()
+            .id;
+
+        let info = get_feed_info(&conn, channel).unwrap();
+        assert_eq!(info.channel_id.as_deref(), Some(CHANNEL_ID));
+        let json: Value = serde_json::to_value(&info).unwrap();
+        assert_eq!(json["channel_id"], CHANNEL_ID);
+
+        for id in [playlist, regular] {
+            let info = get_feed_info(&conn, id).unwrap();
+            assert_eq!(info.channel_id, None);
+            // The key is always present.
+            let json = serde_json::to_value(&info).unwrap();
+            assert_eq!(json.get("channel_id"), Some(&Value::Null));
+        }
+
+        // Batch operations return the same view.
+        let removed = remove_feeds(&mut conn, &[channel]).unwrap();
+        assert_eq!(removed[0].channel_id.as_deref(), Some(CHANNEL_ID));
     }
 
     #[test]

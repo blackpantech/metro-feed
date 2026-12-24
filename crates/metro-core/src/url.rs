@@ -219,11 +219,15 @@ fn normalized_query(query: &str) -> String {
         .join("&")
 }
 
-/// Normalize a feed URL for storage and duplicate detection.
+/// Apply the generic URL normalization.
 ///
-/// The normalization rules are documented at the module level. The returned
-/// string is what [`crate::store::feeds::add_feed`] stores, so comparing stored URLs to
-/// [`normalize_url`] output is sufficient for deduplication.
+/// The normalization rules are documented at the module level. They hold for
+/// any URL and know nothing about particular sites.
+///
+/// Do not compare this output to stored feed URLs: feeds are stored and
+/// compared after the store's feed-specific step (`normalize_feed_url` in
+/// [`crate::store::feeds`]), which starts from this function and then gives
+/// `YouTube` channel feeds one canonical URL.
 ///
 /// # Errors
 ///

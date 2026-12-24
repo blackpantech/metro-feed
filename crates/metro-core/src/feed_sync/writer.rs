@@ -11,7 +11,7 @@
 //!
 //! | Column | `200` (modified) | `304` (not modified) |
 //! |---|---|---|
-//! | `kind` | parsed kind (the document is authoritative) | unchanged |
+//! | `kind` | `youtube` when the feed's URL is a `YouTube` channel feed, else the parsed kind (the document is authoritative) | unchanged |
 //! | `site_url` | parsed alternate link, kept when the feed declares none | unchanged |
 //! | `title` | parsed title **only while `last_fetch IS NULL`** and non-blank, so user titles are never overwritten | unchanged |
 //! | `etag`, `last_modified` | the response's validators (may become `NULL`) | the validators reported by the fetcher (cached ones preserved) |
@@ -19,6 +19,11 @@
 //! | `error_state`, `last_error_at` | cleared | cleared |
 //! | `consecutive_failures`, `next_retry` | reset to `0` / `NULL` | reset to `0` / `NULL` |
 //! | entries | inserted with dedup, out-of-window ones skipped | none |
+//!
+//! `YouTube` serves channel feeds as plain Atom, so the document alone would
+//! turn a `youtube` feed into an `atom` one. The URL decides instead
+//! ([`feeds::feed_kind`]), which also corrects a channel feed stored with
+//! another kind on its next `200`.
 //!
 //! # What a failed fetch records
 //!
@@ -68,7 +73,7 @@ use crate::{
     feed_sync::{backoff, dedup},
     http::client::{FetchResult, FetchStatus},
     models::FeedId,
-    store::prune,
+    store::{feeds, prune},
 };
 
 /// Insert one entry unless its key or (non-empty) URL is already stored for
@@ -91,6 +96,8 @@ pub(crate) fn now_unix() -> i64 {
 
 /// Persist a successful refresh fetch in its own `IMMEDIATE` transaction.
 ///
+/// `feed_url` is the feed's stored URL, see [`apply_fetch_success`].
+///
 /// The parsed feed title (if any) is offered as the title candidate, so it
 /// is applied only on the feed's first successful fetch: titles are user-editable and the schema has
 /// no "custom title" flag, so a title is set once and never overwritten. Entries
@@ -107,14 +114,22 @@ pub(crate) fn now_unix() -> i64 {
 pub(crate) fn store_refresh_success(
     conn: &mut Connection,
     feed_id: FeedId,
+    feed_url: &str,
     result: &FetchResult,
     cutoff: i64,
 ) -> Result<usize, MetroError> {
     let title_candidate = result.feed.as_ref().and_then(|feed| feed.title.as_deref());
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let new_entries =
-        apply_fetch_success(&tx, feed_id, result, title_candidate, now_unix(), cutoff)?;
+    let new_entries = apply_fetch_success(
+        &tx,
+        feed_id,
+        feed_url,
+        result,
+        title_candidate,
+        now_unix(),
+        cutoff,
+    )?;
     tx.commit()?;
     Ok(new_entries)
 }
@@ -124,6 +139,10 @@ pub(crate) fn store_refresh_success(
 /// Shared by the refresh writer and `subscribe_feed`, so both store
 /// metadata, validators, `last_fetch`, and entries identically. See the
 /// module documentation for the exact column updates.
+///
+/// `feed_url` is the feed's stored (normalized) URL. It decides whether the
+/// feed is a `YouTube` channel feed; both callers already hold it, which
+/// saves reading it back for every feed.
 ///
 /// `title_candidate` is written to `title` only while `last_fetch IS NULL`
 /// and only when it is not blank. `subscribe_feed` passes `None` because it
@@ -143,6 +162,7 @@ pub(crate) fn store_refresh_success(
 pub(crate) fn apply_fetch_success(
     tx: &Transaction<'_>,
     feed_id: FeedId,
+    feed_url: &str,
     result: &FetchResult,
     title_candidate: Option<&str>,
     now: i64,
@@ -174,7 +194,7 @@ pub(crate) fn apply_fetch_success(
                      next_retry = NULL \
                  WHERE id = ?7",
                 params![
-                    metadata.kind.as_str(),
+                    feeds::feed_kind(feed_url, metadata.kind).as_str(),
                     site_url,
                     title_candidate,
                     result.etag.as_deref(),

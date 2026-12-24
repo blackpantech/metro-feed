@@ -22,10 +22,14 @@
 //!
 //! # Flow
 //!
-//! 1. Normalize the URL and validate an explicit title (blank is a usage
-//!    error).
+//! 1. Normalize the URL (any variant of a `YouTube` channel feed becomes the
+//!    channel's canonical URL) and validate an explicit title (blank is a
+//!    usage error).
 //! 2. If the normalized URL is already subscribed, return
-//!    [`SubscribeOutcome::Duplicate`] **without fetching**.
+//!    [`SubscribeOutcome::Duplicate`] **without fetching**. A `YouTube`
+//!    channel is also recognized when an older database holds it under a
+//!    non-canonical URL. Every duplicate check of this module, including the
+//!    one of step 7, is the store's `find_feed_by_url`.
 //! 3. If a folder was given, check it exists and is a feed folder (read-only)
 //!    so a bad `--folder` fails before any network access.
 //! 4. Fetch unconditionally. A fetch error is returned as is
@@ -33,7 +37,9 @@
 //!    error → exit 1) and nothing is written.
 //! 5. Compute the final metadata ([`FeedPreview`]): title = explicit title,
 //!    else the feed's declared title, else the URL host; site URL = the
-//!    feed's alternate link, else the URL origin; kind = the parsed kind.
+//!    feed's alternate link, else the channel page for a `YouTube` channel
+//!    feed, else the URL origin; kind = `youtube` for a `YouTube` channel
+//!    feed, else the parsed kind (the same rule as a refresh).
 //! 6. With `dry_run`, return [`SubscribeOutcome::DryRun`] without writing
 //!    (not even the default `Unsorted` folder).
 //! 7. Otherwise resolve the folder (default `Unsorted`), then in one
@@ -81,7 +87,6 @@ use crate::{
         folders,
         prune::{self, DEFAULT_WINDOW_DAYS},
     },
-    url,
 };
 
 /// Metadata [`subscribe_feed`] stores (or, in dry-run mode, would store).
@@ -94,9 +99,11 @@ pub struct FeedPreview {
     pub url: String,
     /// Final display title.
     pub title: String,
-    /// Site URL declared by the feed, or the URL origin.
+    /// Site URL declared by the feed, else the `YouTube` channel page or the
+    /// URL origin.
     pub site_url: String,
-    /// Feed format inferred from the parsed document.
+    /// Feed format inferred from the parsed document, or
+    /// [`FeedKind::Youtube`] for a `YouTube` channel feed.
     pub kind: FeedKind,
     /// Number of entries in the fetched document (before deduplication).
     pub entry_count: usize,
@@ -153,7 +160,7 @@ pub fn subscribe_feed<F: FeedFetcher>(
     folder_id: Option<FolderId>,
     dry_run: bool,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let normalized = url::normalize_url(url)?;
+    let normalized = feeds::normalize_feed_url(url)?;
     let explicit_title = feeds::validate_explicit_title(title)?;
 
     if let Some(id) = feeds::find_feed_by_url(conn, &normalized)? {
@@ -229,7 +236,7 @@ fn store_subscription(
     // Entries outside the default window are skipped, as a refresh would.
     let now = writer::now_unix();
     let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
-    let new_entries = writer::apply_fetch_success(&tx, id, result, None, now, cutoff)?;
+    let new_entries = writer::apply_fetch_success(&tx, id, &feed.url, result, None, now, cutoff)?;
     tx.commit()?;
 
     Ok(SubscribeOutcome::Subscribed {
@@ -270,7 +277,7 @@ pub fn subscribe_url<D: FeedDiscoverer, F: FeedFetcher>(
     folder_id: Option<FolderId>,
     dry_run: bool,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let normalized = url::normalize_url(url)?;
+    let normalized = feeds::normalize_feed_url(url)?;
     let explicit_title = feeds::validate_explicit_title(title)?;
     // Same order of checks as `subscribe_feed`: a duplicate wins over folder
     // validation.
@@ -331,13 +338,14 @@ fn preview(
     let title = explicit_title
         .or(declared_title)
         .map_or(placeholders.title, str::to_owned);
+    let kind = feeds::feed_kind(&normalized_url, metadata.kind);
     let site_url = declared_site_url.map_or(placeholders.site_url, str::to_owned);
 
     Ok(FeedPreview {
         url: normalized_url,
         title,
         site_url,
-        kind: metadata.kind,
+        kind,
         entry_count: result.entries.len(),
     })
 }
@@ -355,6 +363,47 @@ mod tests {
     };
 
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";
+    const CHANNEL_FEED: &str =
+        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+    const CHANNEL_FEED_VARIANT: &str =
+        "http://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001&foo=1";
+    /// The channel's feed under a URL that Metro 0.1.0 stored as is.
+    const LEGACY_CHANNEL_FEED: &str =
+        "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+    const CHANNEL_PAGE: &str = "https://www.youtube.com/channel/UCmetroFixtureChannel001";
+    const SHORT_URL: &str = "https://www.youtube.com/shorts/mfShort0001";
+
+    /// The Atom document of a channel feed, holding one Short.
+    fn channel_result(site_url: Option<&str>) -> FetchResult {
+        test_support::modified(
+            FeedKind::Atom,
+            Some("Metro Fixture Channel"),
+            site_url,
+            vec![test_support::entry("yt:video:mfShort0001", Some(SHORT_URL))],
+        )
+    }
+
+    /// Store the channel's feed under [`LEGACY_CHANNEL_FEED`], bypassing the
+    /// normalization, as a database written by Metro 0.1.0 holds it.
+    fn insert_legacy_channel_feed(conn: &mut Connection) -> FeedId {
+        let id = feeds::add_feed(conn, CHANNEL_FEED, None, None).unwrap().id;
+        conn.execute(
+            "UPDATE feeds SET url = ?1, kind = 'atom' WHERE id = ?2",
+            params![LEGACY_CHANNEL_FEED, id.inner()],
+        )
+        .unwrap();
+        id
+    }
+
+    /// The stored `(url, kind, site_url)` of a feed.
+    fn stored_feed(conn: &Connection, id: FeedId) -> (String, String, String) {
+        conn.query_row(
+            "SELECT url, kind, site_url FROM feeds WHERE id = ?1",
+            params![id.inner()],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap()
+    }
 
     #[test]
     fn test_subscribe_stores_real_metadata_and_entries() {
@@ -605,6 +654,140 @@ mod tests {
         assert_eq!(second, SubscribeOutcome::Duplicate { id });
         assert_eq!(fetcher.calls().len(), 1, "duplicate must not be fetched");
         assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+    }
+
+    /// A channel feed is served as Atom but stored as `youtube`, under its
+    /// canonical URL, with the channel page as site URL even when the
+    /// document declares none.
+    #[test]
+    fn test_subscribe_youtube_variant_stores_canonical_feed() {
+        for declared_site_url in [Some(CHANNEL_PAGE), None] {
+            let mut conn = test_support::test_conn();
+            let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(declared_site_url)));
+
+            let outcome =
+                subscribe_feed(&mut conn, &fetcher, CHANNEL_FEED_VARIANT, None, None, false)
+                    .unwrap();
+
+            let SubscribeOutcome::Subscribed { id, feed, .. } = outcome else {
+                panic!("expected Subscribed, got {outcome:?}");
+            };
+            assert_eq!(feed.kind, FeedKind::Youtube);
+            assert_eq!(feed.title, "Metro Fixture Channel");
+            assert_eq!(
+                stored_feed(&conn, id),
+                (
+                    CHANNEL_FEED.to_string(),
+                    "youtube".to_string(),
+                    CHANNEL_PAGE.to_string()
+                )
+            );
+            let calls = fetcher.calls();
+            assert_eq!(calls.len(), 1);
+            assert_eq!(calls[0].url, CHANNEL_FEED);
+
+            // The link of a Short is stored as published.
+            let entry_url: String = conn
+                .query_row("SELECT url FROM entries", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(entry_url, SHORT_URL);
+        }
+    }
+
+    #[test]
+    fn test_subscribe_youtube_variant_of_subscribed_feed_is_duplicate() {
+        let mut conn = test_support::test_conn();
+        let id = feeds::add_feed(&mut conn, CHANNEL_FEED, None, None)
+            .unwrap()
+            .id;
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        let outcome =
+            subscribe_feed(&mut conn, &fetcher, CHANNEL_FEED_VARIANT, None, None, false).unwrap();
+
+        assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
+        assert_eq!(fetcher.calls(), []);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+    }
+
+    /// A channel stored under a non-canonical URL is a duplicate for every
+    /// variant, without any request, and keeps its stored URL.
+    #[test]
+    fn test_subscribe_channel_stored_under_another_url_is_duplicate() {
+        let mut conn = test_support::test_conn();
+        let id = insert_legacy_channel_feed(&mut conn);
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        for url in [LEGACY_CHANNEL_FEED, CHANNEL_FEED, CHANNEL_FEED_VARIANT] {
+            let outcome = subscribe_feed(&mut conn, &fetcher, url, None, None, false).unwrap();
+            assert_eq!(outcome, SubscribeOutcome::Duplicate { id }, "{url}");
+        }
+
+        assert_eq!(fetcher.calls(), []);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(stored_feed(&conn, id).0, LEGACY_CHANNEL_FEED);
+    }
+
+    /// The re-check inside the write transaction uses the same rule: a
+    /// channel that appeared under another URL during the fetch is a
+    /// duplicate.
+    #[test]
+    fn test_store_subscription_rechecks_channel_stored_under_another_url() {
+        let mut conn = test_support::test_conn();
+        let id = insert_legacy_channel_feed(&mut conn);
+
+        let outcome = store_subscription(
+            &mut conn,
+            CHANNEL_FEED.to_string(),
+            None,
+            None,
+            false,
+            &channel_result(None),
+        )
+        .unwrap();
+
+        assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_support::row_count(&conn, "entries"), 0);
+    }
+
+    #[test]
+    fn test_subscribe_youtube_dry_run_reports_youtube_kind() {
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        let outcome =
+            subscribe_feed(&mut conn, &fetcher, CHANNEL_FEED_VARIANT, None, None, true).unwrap();
+
+        let SubscribeOutcome::DryRun { feed } = outcome else {
+            panic!("expected DryRun, got {outcome:?}");
+        };
+        assert_eq!(feed.url, CHANNEL_FEED);
+        assert_eq!(feed.kind, FeedKind::Youtube);
+        assert_eq!(feed.site_url, CHANNEL_PAGE);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+    }
+
+    /// A playlist feed has no channel: it is a regular feed.
+    #[test]
+    fn test_subscribe_youtube_playlist_keeps_parsed_kind() {
+        let mut conn = test_support::test_conn();
+        let playlist = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01";
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        let outcome = subscribe_feed(&mut conn, &fetcher, playlist, None, None, false).unwrap();
+
+        let SubscribeOutcome::Subscribed { id, .. } = outcome else {
+            panic!("expected Subscribed, got {outcome:?}");
+        };
+        assert_eq!(
+            stored_feed(&conn, id),
+            (
+                playlist.to_string(),
+                "atom".to_string(),
+                "https://www.youtube.com".to_string()
+            )
+        );
     }
 
     #[test]
@@ -871,6 +1054,105 @@ mod tests {
         assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
         assert_eq!(discoverer.calls().len(), 1);
         assert_eq!(fetcher.calls().len(), 1, "duplicate must not be fetched");
+    }
+
+    /// Both ways to reach a channel feed, typed or advertised by a page,
+    /// recognize a variant of an already-subscribed one.
+    #[test]
+    fn test_subscribe_url_youtube_variant_is_duplicate() {
+        let mut conn = test_support::test_conn();
+        let id = feeds::add_feed(&mut conn, CHANNEL_FEED, None, None)
+            .unwrap()
+            .id;
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+        let discoverer =
+            MockDiscoverer::new(|_| Ok(Discovery::Link(CHANNEL_FEED_VARIANT.to_string())));
+
+        let typed = subscribe_url(
+            &mut conn,
+            &discoverer,
+            &fetcher,
+            CHANNEL_FEED_VARIANT,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(typed, SubscribeOutcome::Duplicate { id });
+        assert_eq!(discoverer.calls(), Vec::<String>::new());
+
+        let advertised = subscribe_url(
+            &mut conn,
+            &discoverer,
+            &fetcher,
+            "https://blog.example.com",
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(advertised, SubscribeOutcome::Duplicate { id });
+        assert_eq!(discoverer.calls(), vec!["https://blog.example.com"]);
+
+        assert_eq!(fetcher.calls(), []);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+    }
+
+    /// Same for a channel stored under a non-canonical URL.
+    #[test]
+    fn test_subscribe_url_channel_stored_under_another_url_is_duplicate() {
+        let mut conn = test_support::test_conn();
+        let id = insert_legacy_channel_feed(&mut conn);
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+        let discoverer = MockDiscoverer::new(|_| Ok(Discovery::Link(CHANNEL_FEED.to_string())));
+
+        for url in [
+            LEGACY_CHANNEL_FEED,
+            CHANNEL_FEED,
+            "https://blog.example.com",
+        ] {
+            let outcome =
+                subscribe_url(&mut conn, &discoverer, &fetcher, url, None, None, false).unwrap();
+            assert_eq!(outcome, SubscribeOutcome::Duplicate { id }, "{url}");
+        }
+
+        // Only the page had to be requested, to find its feed.
+        assert_eq!(discoverer.calls(), vec!["https://blog.example.com"]);
+        assert_eq!(fetcher.calls(), []);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+    }
+
+    /// A new channel feed typed as a variant is requested and stored under
+    /// its canonical URL.
+    #[test]
+    fn test_subscribe_url_youtube_variant_stores_canonical_feed() {
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+        let discoverer = MockDiscoverer::new(|_| Ok(Discovery::Feed(channel_result(None))));
+
+        let outcome = subscribe_url(
+            &mut conn,
+            &discoverer,
+            &fetcher,
+            CHANNEL_FEED_VARIANT,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+
+        let SubscribeOutcome::Subscribed { id, .. } = outcome else {
+            panic!("expected Subscribed, got {outcome:?}");
+        };
+        assert_eq!(discoverer.calls(), vec![CHANNEL_FEED]);
+        assert_eq!(
+            stored_feed(&conn, id),
+            (
+                CHANNEL_FEED.to_string(),
+                "youtube".to_string(),
+                CHANNEL_PAGE.to_string()
+            )
+        );
     }
 
     #[test]

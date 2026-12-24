@@ -667,7 +667,7 @@ fn write_results(
                 message.index
             ))
         })?;
-        let outcome = persist(conn, job.id, message.fetched, cutoff)?;
+        let outcome = persist(conn, job, message.fetched, cutoff)?;
 
         emit(
             progress,
@@ -687,29 +687,31 @@ fn write_results(
     Ok(results)
 }
 
-/// Persist one fetch outcome and classify it.
+/// Persist the fetch outcome of `job` and classify it.
 ///
 /// Fetch errors and "feed removed meanwhile" become [`FeedOutcome::Failed`];
 /// only database errors propagate. Entries dated before `cutoff` are not
 /// inserted.
 fn persist(
     conn: &mut Connection,
-    feed_id: FeedId,
+    job: &FeedJob,
     fetched: Result<FetchResult, MetroError>,
     cutoff: i64,
 ) -> Result<FeedOutcome, MetroError> {
     match fetched {
-        Ok(result) => match writer::store_refresh_success(conn, feed_id, &result, cutoff) {
-            Ok(new_entries) if result.is_not_modified() => {
-                debug_assert_eq!(new_entries, 0, "a 304 carries no entries");
-                Ok(FeedOutcome::NotModified)
+        Ok(result) => {
+            match writer::store_refresh_success(conn, job.id, &job.url, &result, cutoff) {
+                Ok(new_entries) if result.is_not_modified() => {
+                    debug_assert_eq!(new_entries, 0, "a 304 carries no entries");
+                    Ok(FeedOutcome::NotModified)
+                }
+                Ok(new_entries) => Ok(FeedOutcome::Updated { new_entries }),
+                Err(error @ MetroError::NotFound(_)) => Ok(FeedOutcome::Failed { error }),
+                Err(error) => Err(error),
             }
-            Ok(new_entries) => Ok(FeedOutcome::Updated { new_entries }),
-            Err(error @ MetroError::NotFound(_)) => Ok(FeedOutcome::Failed { error }),
-            Err(error) => Err(error),
-        },
+        }
         Err(error) => {
-            writer::store_refresh_failure(conn, feed_id, &error.to_string())?;
+            writer::store_refresh_failure(conn, job.id, &error.to_string())?;
             Ok(FeedOutcome::Failed { error })
         }
     }
