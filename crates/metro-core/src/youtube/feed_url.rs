@@ -21,7 +21,7 @@ use ::url::{Url, form_urlencoded};
 
 use super::{
     channel::ChannelId,
-    input::{self, LegacyKind, YoutubeInput},
+    input::{self, LegacyKind},
 };
 use crate::url;
 
@@ -86,10 +86,7 @@ pub fn channel_id_from_fetched_feed(feed_url: &str, site_url: &str) -> Option<Ch
     if is_playlist || channel_id_from_feed_url(feed_url).is_some() {
         return None;
     }
-    match input::classify_input(site_url) {
-        Ok(YoutubeInput::ChannelId(id)) => Some(id),
-        _ => None,
-    }
+    input::channel_id_from_input(site_url)
 }
 
 /// The public page of a channel, used as the site URL of its feed.
@@ -128,6 +125,7 @@ fn encode_segment(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::youtube::YoutubeInput;
 
     const ID: &str = "UCmetroFixtureChannel001";
     const CANONICAL: &str =

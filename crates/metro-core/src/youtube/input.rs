@@ -127,6 +127,17 @@ pub enum YoutubeInput {
     NotYoutube,
 }
 
+/// The channel `raw` designates by its id, read as [`classify_input`] does.
+///
+/// Returns `None` for everything else, including malformed input, as well as
+/// handles and legacy names, whose id is not known.
+pub(super) fn channel_id_from_input(raw: &str) -> Option<ChannelId> {
+    match classify_input(raw) {
+        Ok(YoutubeInput::ChannelId(id)) => Some(id),
+        _ => None,
+    }
+}
+
 /// Classify user input without network access.
 ///
 /// The accepted forms are documented at the module level.

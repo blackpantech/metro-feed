@@ -35,11 +35,7 @@
 
 use scraper::{Html, node::Element};
 
-use super::{
-    channel::ChannelId,
-    feed_url,
-    input::{self, YoutubeInput},
-};
+use super::{channel::ChannelId, feed_url, input};
 use crate::html;
 
 /// Media type of the link to the channel feed.
@@ -70,10 +66,7 @@ fn canonical_link_id(element: &Element) -> Option<ChannelId> {
         return None;
     }
     // A canonical link to a handle page is valid too, but holds no id.
-    match input::classify_input(element.attr("href")?) {
-        Ok(YoutubeInput::ChannelId(id)) => Some(id),
-        _ => None,
-    }
+    input::channel_id_from_input(element.attr("href")?)
 }
 
 /// The id in an `itemprop="identifier"` meta.
