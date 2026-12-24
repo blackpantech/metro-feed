@@ -31,8 +31,18 @@
 //!   `metro: <error>` and mapped with `MetroError::exit_code`. Messages can
 //!   quote imported files, servers and paths, so they are sanitized like
 //!   results.
+//!
+//! # Arguments that are not Unicode
+//!
+//! File names can be any bytes on Unix, so [`run`] takes `OsString`s. Path
+//! arguments (`--db`, the file of `import`, `-o` of `export`) must therefore
+//! stay `PathBuf`s. Windows also has file names that are not Unicode, but
+//! `SQLite` needs a Unicode path there, so such a `--db` is an error (exit code
+//! 1). Every other argument is text, for which `clap` reports a usage error.
+//! Results and messages show a path with U+FFFD in place of what is not Unicode.
 
 use std::{
+    ffi::OsString,
     io::{self, IsTerminal, Write},
     path::PathBuf,
 };
@@ -105,9 +115,10 @@ pub enum Commands {
 /// Run the CLI with the full argv (including the program name) and return
 /// the process exit code.
 ///
-/// Writes results to stdout and errors to stderr.
+/// Writes results to stdout and errors to stderr. No argument makes it panic,
+/// valid Unicode or not.
 #[must_use]
-pub fn run(args: &[String]) -> i32 {
+pub fn run(args: &[OsString]) -> i32 {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(err) => {
@@ -340,8 +351,9 @@ mod tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod end_to_end_tests {
     #[cfg(unix)]
-    use std::os::unix;
+    use std::os::unix::{self, ffi::OsStrExt};
     use std::{
+        ffi::OsStr,
         fs,
         io::{BufRead, BufReader},
         net::TcpListener,
@@ -373,26 +385,34 @@ mod end_to_end_tests {
         }
     }
 
+    /// A temporary path whose file name is not Unicode. Only for Linux: the
+    /// file systems of macOS may refuse such names.
+    #[cfg(target_os = "linux")]
+    fn path_that_is_not_unicode() -> PathBuf {
+        let mut path = test_utils::temp_db_path().into_os_string();
+        path.push(OsStr::from_bytes(b"\xff"));
+        PathBuf::from(path)
+    }
+
     struct Run {
         code: i32,
         out: String,
         err: String,
     }
 
-    fn metro(db: &TempDb, args: &[&str]) -> Run {
+    fn metro<S: AsRef<OsStr>>(db: &TempDb, args: &[S]) -> Run {
         metro_with_progress(db, args, None)
     }
 
     /// [`metro`] with a progress sink, as when stderr is a terminal.
-    fn metro_with_progress(
+    fn metro_with_progress<S: AsRef<OsStr>>(
         db: &TempDb,
-        args: &[&str],
+        args: &[S],
         progress: Option<&mut (dyn Write + Send)>,
     ) -> Run {
-        let db_arg = db.0.to_string_lossy();
-        let command_line = ["metro", "--db", db_arg.as_ref()]
+        let command_line = [OsStr::new("metro"), OsStr::new("--db"), db.0.as_os_str()]
             .into_iter()
-            .chain(args.iter().copied());
+            .chain(args.iter().map(AsRef::as_ref));
         let cli = Cli::try_parse_from(command_line).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = execute(&cli, &mut out, &mut err, false, progress);
@@ -872,7 +892,7 @@ mod end_to_end_tests {
         let args = [
             "metro", "--db", &db_path, "import", "subs", "--format", "pocket",
         ];
-        assert_eq!(run(&args.map(str::to_string)), 2);
+        assert_eq!(run(&args.map(OsString::from)), 2);
     }
 
     /// Paths and parse errors can hold control characters, which must not
@@ -1024,14 +1044,142 @@ mod end_to_end_tests {
             &["export", "all"][..],
             &["export", "--format", "json"][..],
         ] {
-            let args: Vec<String> = ["metro", "--db", &db_path]
+            let args: Vec<OsString> = ["metro", "--db", &db_path]
                 .iter()
                 .chain(args)
-                .map(ToString::to_string)
+                .map(OsString::from)
                 .collect();
             assert_eq!(run(&args), 2, "{args:?}");
         }
         assert!(!db.0.exists());
+    }
+
+    /// Names, URLs, ids, formats and unknown flags are text: `clap` refuses
+    /// them before any database is created.
+    #[cfg(unix)]
+    #[test]
+    fn test_text_arguments_that_are_not_unicode_exit_2_end_to_end() {
+        let db = TempDb(test_utils::temp_db_path());
+        let text = OsStr::from_bytes(b"caf\xe9");
+        for args in [
+            &["folders", "add"][..],
+            &["feeds", "add"][..],
+            &["feeds", "info"][..],
+            &["feeds", "rename", "f1"][..],
+            &["refresh", "--folder"][..],
+            &["view"][..],
+            &["import", "subs", "--format"][..],
+            &["import", "subs", "--folder"][..],
+            &["export"][..],
+            &["export", "--format"][..],
+            &["--log"][..],
+            &[][..],
+        ] {
+            let args: Vec<OsString> = [OsStr::new("metro"), OsStr::new("--db"), db.0.as_os_str()]
+                .into_iter()
+                .chain(args.iter().map(OsStr::new))
+                .chain([text])
+                .map(OsStr::to_os_string)
+                .collect();
+            assert_eq!(run(&args), 2, "{args:?}");
+        }
+        for flag in [&b"-\xe9"[..], b"--\xe9", b"--json=\xe9"] {
+            let args = [OsStr::new("metro"), OsStr::from_bytes(flag)].map(OsStr::to_os_string);
+            assert_eq!(run(&args), 2, "{args:?}");
+        }
+        assert!(!db.0.exists());
+    }
+
+    /// The database, the export and the import, all under names that are not
+    /// Unicode. The feed is already subscribed, so nothing is fetched.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_paths_that_are_not_unicode_work_end_to_end() {
+        let db = TempDb(path_that_is_not_unicode());
+        // Not a database, but removed the same way.
+        let file = TempDb(path_that_is_not_unicode());
+        let url = "https://news.example.com/rss.xml";
+        add_feeds_offline(&db, &[url.to_string()]);
+        assert!(db.0.exists());
+        let shown = file.0.display().to_string();
+        assert!(shown.contains('\u{fffd}'), "{shown}");
+
+        let export = [OsStr::new("export"), OsStr::new("-o"), file.0.as_os_str()];
+        let run = metro(&db, &export);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(
+            run.out,
+            format!("Wrote {shown} with 1 feed and 0 folders\n")
+        );
+        assert!(fs::read_to_string(&file.0).unwrap().contains(url));
+
+        let run = metro(&db, &[OsStr::new("import"), file.0.as_os_str()]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(
+            run.out,
+            format!("skipped\t{url}\tf1\tUnsorted\n0 added, 1 skipped, 0 failed; 0 new entries\n")
+        );
+    }
+
+    /// JSON can only hold Unicode. The path is altered rather than refused, as
+    /// the file is already written when the result is printed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_export_json_with_a_path_that_is_not_unicode_end_to_end() {
+        let db = TempDb(test_utils::temp_db_path());
+        let file = TempDb(path_that_is_not_unicode());
+        let args = [
+            OsStr::new("--json"),
+            OsStr::new("export"),
+            OsStr::new("-o"),
+            file.0.as_os_str(),
+        ];
+        // The second run replaces the file of the first.
+        for _ in 0..2 {
+            let run = metro(&db, &args);
+            assert_eq!(run.code, 0, "{}", run.err);
+            assert_eq!(run.err, "");
+            let written: Value = serde_json::from_str(run.out.trim_end()).unwrap();
+            assert_eq!(written["path"], file.0.display().to_string());
+            assert!(file.0.exists());
+        }
+    }
+
+    /// Errors name the path, and an export never replaces a database that it
+    /// cannot tell from its target.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_errors_on_paths_that_are_not_unicode_end_to_end() {
+        let db = TempDb(path_that_is_not_unicode());
+        assert_eq!(metro(&db, &["folders", "add", "Tech"]).code, 0);
+
+        let run = metro(
+            &db,
+            &[OsStr::new("export"), OsStr::new("-o"), db.0.as_os_str()],
+        );
+        assert_eq!(run.code, 1, "{}", run.err);
+        assert_eq!(run.out, "");
+        let message = format!(
+            "cannot write {}: it may be the database Metro is using",
+            db.0.display()
+        );
+        assert!(run.err.contains(&message), "{}", run.err);
+        assert_eq!(metro(&db, &["folders", "list"]).out, "Tech\n");
+
+        let missing = path_that_is_not_unicode();
+        let run = metro(&db, &[OsStr::new("import"), missing.as_os_str()]);
+        assert_eq!(run.code, 3, "{}", run.err);
+        let message = format!("cannot read {}", missing.display());
+        assert!(run.err.contains(&message), "{}", run.err);
+
+        // A directory cannot be opened as a database.
+        fs::create_dir(&missing).unwrap();
+        let directory = TempDb(missing);
+        let run = metro(&directory, &["folders", "list"]);
+        fs::remove_dir(&directory.0).unwrap();
+        assert_eq!(run.code, 1, "{}", run.err);
+        let shown = directory.0.display().to_string();
+        assert!(run.err.contains(&shown), "{}", run.err);
     }
 
     /// Both commands as the user runs them; the import fetches the feeds from a

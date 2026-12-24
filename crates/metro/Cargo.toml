@@ -24,5 +24,11 @@ metro-core = { workspace = true, optional = true }
 [features]
 test-utils = ["metro-core/test-utils"]
 
+# Runs the real binary, with the temporary paths of `test-utils`. Cargo skips
+# the target when the feature is off.
+[[test]]
+name = "arguments"
+required-features = ["test-utils"]
+
 [lints]
 workspace = true

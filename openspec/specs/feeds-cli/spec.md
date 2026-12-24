@@ -7,18 +7,22 @@ Exposes folder and feed management operations through CLI commands with structur
 ## Requirements
 
 ### Requirement: Global data and output flags
-The system SHALL accept the global flags `--json` (machine-readable output) and `--db <path>` (database file to use instead of the default `metro.db` in the platform data directory) on every command. The database SHALL be opened (and migrated) only by commands that need it, so `--help`, `--version`, and usage errors never create files.
+The system SHALL accept the global flags `--json` (machine-readable output) and `--db <path>` (database file to use instead of the default `metro.db` in the platform data directory) on every command. The database SHALL be opened (and migrated) only by commands that need it, so `--help`, `--version`, and usage errors never create files. On Unix, `--db` SHALL accept a path that is not valid Unicode.
 
 #### Scenario: Database override
 - **WHEN** `metro --db /tmp/test.db folders list` is run
 - **THEN** the command reads `/tmp/test.db` instead of the default database
+
+#### Scenario: Database path that is not Unicode
+- **WHEN** `metro --db <path> folders list` is run on Linux with a path whose bytes are not valid UTF-8
+- **THEN** the command reads the database at that path
 
 #### Scenario: Help creates no database
 - **WHEN** `metro feeds --help` is run
 - **THEN** no database file is created
 
 ### Requirement: Errors and exit codes
-Command failures SHALL be printed to stderr as `metro: <error>` and the process SHALL exit with the code of the error kind: 1 generic, 2 usage, 3 not found, 4 network, 5 partial success. Argument parsing errors (unknown flags, malformed IDs such as a bare `12` instead of `f12` or a folder ID `fo3` where a feed ID is expected, conflicting flags) SHALL exit with code 2.
+Command failures SHALL be printed to stderr as `metro: <error>` and the process SHALL exit with the code of the error kind: 1 generic, 2 usage, 3 not found, 4 network, 5 partial success. Argument parsing errors (unknown flags, malformed IDs such as a bare `12` instead of `f12` or a folder ID `fo3` where a feed ID is expected, conflicting flags, text that is not valid Unicode) SHALL exit with code 2.
 
 #### Scenario: Malformed feed ID is a usage error
 - **WHEN** `metro feeds info 12` is run
@@ -27,6 +31,10 @@ Command failures SHALL be printed to stderr as `metro: <error>` and the process 
 #### Scenario: Folder ID is not a feed ID
 - **WHEN** `metro feeds info fo3` is run
 - **THEN** the command exits with code 2 and hints at the `f<number>` form
+
+#### Scenario: Text argument that is not Unicode is a usage error
+- **WHEN** `metro folders add <name>` is run on Unix with a name whose bytes are not valid UTF-8
+- **THEN** the command exits with code 2 and creates nothing
 
 ### Requirement: `folders list` command
 The system SHALL expose `metro folders list [--kind feeds|saved]` to list folders of one namespace sorted by name (case-insensitive). The `--kind` flag defaults to `feeds`. Text output SHALL show one folder name per line.

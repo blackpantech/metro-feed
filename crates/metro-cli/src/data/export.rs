@@ -19,7 +19,9 @@
 //!   folders`. With `--json`, it is the object
 //!   `{"feeds":12,"folders":3,"path":"subs.opml"}`. The folders are those of
 //!   the document: feeds of `Unsorted` are written outside of any folder, and
-//!   empty folders are left out, so neither is counted.
+//!   empty folders are left out, so neither is counted. In both forms, what is
+//!   not Unicode in the path is shown as U+FFFD: failing would be wrong once
+//!   the file is written.
 //!
 //! # Writing the file
 //!
