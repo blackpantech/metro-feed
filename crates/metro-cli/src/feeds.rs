@@ -69,9 +69,11 @@
 //! - `info`: `label  value` lines (tab-separated when piped), or one
 //!   `FeedInfo` object. Timestamps (`Last fetch`, `Last error`) are RFC 3339
 //!   UTC, or `never` when unset; `Error` is the last failure's message, or
-//!   `none`. In JSON they stay Unix seconds (`last_fetch`, `last_error_at`,
-//!   `null` when unset), like every timestamp of the `Feed` / `FeedInfo`
-//!   objects.
+//!   `none`. `Channel` is the `YouTube` channel id (`UC…`) and only appears
+//!   for `YouTube` channel feeds; the JSON `channel_id` is always present,
+//!   `null` for other feeds. In JSON, timestamps stay Unix seconds
+//!   (`last_fetch`, `last_error_at`, `null` when unset), like every timestamp
+//!   of the `Feed` / `FeedInfo` objects.
 //!
 //! In JSON, IDs are prefixed strings (`"id":"f12"`, `"folder_id":"fo3"`), the
 //! same form as in text output, so a copied `id` is a valid `<f-id>` argument.
@@ -429,13 +431,18 @@ fn timestamp_or_never(seconds: Option<u64>) -> Cow<'static, str> {
 /// `feeds info`: labelled metadata of one feed.
 fn info(conn: &Connection, output: &mut Output<'_>, id: FeedId) -> Result<(), MetroError> {
     let feed = feeds::get_feed_info(conn, id)?;
-    let fields = [
+    let mut fields = vec![
         ("ID", Cow::Owned(feed.id.to_string())),
         ("Title", Cow::Borrowed(feed.title.as_str())),
         ("URL", Cow::Borrowed(feed.url.as_str())),
         ("Site", Cow::Borrowed(feed.site_url.as_str())),
         ("Kind", Cow::Borrowed(feed.kind.as_str())),
         ("Folder", Cow::Borrowed(feed.folder_name.as_str())),
+    ];
+    if let Some(channel_id) = feed.channel_id.as_deref() {
+        fields.push(("Channel", Cow::Borrowed(channel_id)));
+    }
+    fields.extend([
         ("Last fetch", timestamp_or_never(feed.last_fetch)),
         (
             "Error",
@@ -443,7 +450,7 @@ fn info(conn: &Connection, output: &mut Output<'_>, id: FeedId) -> Result<(), Me
         ),
         ("Last error", timestamp_or_never(feed.last_error_at)),
         ("Entries", Cow::Owned(feed.entry_count.to_string())),
-    ];
+    ]);
     output.details(&feed, &fields)
 }
 
@@ -1115,6 +1122,8 @@ mod command_tests {
         assert_eq!(info.last_error_at, Some(1_767_315_600));
         let raw: Value = serde_json::from_str(json.trim_end()).unwrap();
         assert_eq!(raw["last_error_at"], 1_767_315_600);
+        // Not a YouTube channel feed: the key is there, without a value.
+        assert_eq!(raw.get("channel_id"), Some(&Value::Null));
 
         let missing = exec(
             &mut conn,
@@ -1122,6 +1131,31 @@ mod command_tests {
             FeedsCommand::Info { id: FeedId(999) },
         );
         assert_eq!(missing.unwrap_err().exit_code(), 3);
+    }
+
+    #[test]
+    fn test_info_youtube_feed_shows_channel_id() {
+        let mut conn = test_conn();
+        let url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+        let id = feeds::add_feed(&mut conn, url, Some("Channel feed"), None)
+            .unwrap()
+            .id;
+
+        let text = exec(&mut conn, OutputFormat::Tabular, FeedsCommand::Info { id }).unwrap();
+        assert_eq!(
+            text,
+            format!(
+                "ID\t{id}\nTitle\tChannel feed\nURL\t{url}\n\
+                 Site\thttps://www.youtube.com/channel/UCmetroFixtureChannel001\n\
+                 Kind\tyoutube\nFolder\tUnsorted\nChannel\tUCmetroFixtureChannel001\n\
+                 Last fetch\tnever\nError\tnone\nLast error\tnever\nEntries\t0\n"
+            )
+        );
+
+        let json = exec(&mut conn, OutputFormat::Json, FeedsCommand::Info { id }).unwrap();
+        let raw: Value = serde_json::from_str(json.trim_end()).unwrap();
+        assert_eq!(raw["channel_id"], "UCmetroFixtureChannel001");
+        assert_eq!(raw["kind"], "youtube");
     }
 
     #[test]

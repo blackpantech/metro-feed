@@ -94,7 +94,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-cli --features test-utils feeds::`.
 - **Done when**: text output shows a "Channel" field only for YouTube feeds and JSON always has `channel_id`.
 
-- [ ] 9.1 Add the "Channel" labelled field for YouTube feeds to the `info` text output, and check `channel_id` is the `UC…` id or `null` in `--json` — verify CLI tests for both feed types and both output modes
+- [x] 9.1 Add the "Channel" labelled field for YouTube feeds to the `info` text output, and check `channel_id` is the `UC…` id or `null` in `--json` — verify CLI tests for both feed types and both output modes
 
 ## 10. `feat: adding status-preserving requests with headers to the fetcher`
 
