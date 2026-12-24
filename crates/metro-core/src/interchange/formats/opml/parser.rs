@@ -16,7 +16,7 @@
 //!   absent or blank. A folder with neither attribute has no name, and its
 //!   feeds are returned without a folder. Blank names are returned as they are:
 //!   what they mean is the engine's business. The length of a folder name is
-//!   limited, see [`MAX_FOLDER_NAME_BYTES`].
+//!   limited, see [`folders::MAX_FOLDER_NAME_BYTES`].
 //! - An attribute given twice in two spellings (`xmlUrl` and `xmlurl`) is an
 //!   error, as XML makes it for a single spelling: one of the two values would
 //!   be lost.
@@ -90,7 +90,7 @@ use crate::{
         formats::text,
         model::{ImportItem, ItemFailure, ParsedImport},
     },
-    store::folders::MAX_FOLDER_NAME_BYTES,
+    store::folders,
 };
 
 /// Whether the text is XML whose root element is `<opml>`.
@@ -123,8 +123,8 @@ pub(in crate::interchange) fn is_opml(content: &str) -> bool {
 /// not UTF-8, not well-formed XML or not an OPML document, or if it breaks a
 /// limit of the accepted dialect: an attribute the import uses given in two
 /// spellings, a feed in a folder whose name is longer than
-/// [`MAX_FOLDER_NAME_BYTES`], or an outline inside the XML declaration or the
-/// DOCTYPE.
+/// [`folders::MAX_FOLDER_NAME_BYTES`], or an outline inside the XML declaration
+/// or the DOCTYPE.
 pub fn parse_opml(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
     let content = text::decode_utf8(bytes)
         .map_err(|position| invalid(position, text::encoding_problem(bytes)))?;
@@ -412,7 +412,7 @@ impl OutlineCollector {
     /// # Errors
     ///
     /// Returns [`MetroError::Generic`], at the position of the folder, if the
-    /// name is longer than [`MAX_FOLDER_NAME_BYTES`].
+    /// name is longer than [`folders::MAX_FOLDER_NAME_BYTES`].
     fn folder_name(&self) -> Result<Option<String>, MetroError> {
         let Some(OpenFolder {
             name: Some(name),
@@ -424,16 +424,9 @@ impl OutlineCollector {
         };
         // An error rather than a shorter name, since two long names could become
         // the same folder. The name of a folder without feeds is never copied,
-        // so it is not checked: some outlines without feeds are long notes.
-        if name.len() > MAX_FOLDER_NAME_BYTES {
-            return Err(invalid(
-                position,
-                format!(
-                    "the folder name has {} bytes, more than the {MAX_FOLDER_NAME_BYTES} allowed",
-                    name.len()
-                ),
-            ));
-        }
+        // so it is not checked: some outlines without feeds are long notes. The
+        // spaces around the name count, as they are copied too.
+        folders::check_name_length(name).map_err(|problem| invalid(position, problem))?;
         Ok(Some(name.clone()))
     }
 
@@ -586,6 +579,7 @@ impl OutlineAttributes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::folders::MAX_FOLDER_NAME_BYTES;
 
     /// Wrap outlines in a complete document.
     fn document(outlines: &str) -> String {

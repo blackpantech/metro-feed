@@ -231,13 +231,27 @@ enum OnExisting {
 ///   [`MAX_FOLDER_NAME_BYTES`].
 pub fn validated_name(name: &str) -> Result<&str, MetroError> {
     let name = trimmed_name(name)?;
+    check_name_length(name).map_err(MetroError::Usage)?;
+    Ok(name)
+}
+
+/// Check that a folder name is not longer than [`MAX_FOLDER_NAME_BYTES`].
+///
+/// The one definition of the limit, shared by [`validated_name`] and the OPML
+/// parser. The caller picks the class of the error, and trims the name first
+/// if the spaces around it do not count.
+///
+/// # Errors
+///
+/// Returns a description of the problem if the name is too long.
+pub(crate) fn check_name_length(name: &str) -> Result<(), String> {
     if name.len() > MAX_FOLDER_NAME_BYTES {
-        return Err(MetroError::Usage(format!(
+        return Err(format!(
             "the folder name has {} bytes, more than the {MAX_FOLDER_NAME_BYTES} allowed",
             name.len()
-        )));
+        ));
     }
-    Ok(name)
+    Ok(())
 }
 
 /// Trim the name of a folder to look up. Its length does not matter, see the
