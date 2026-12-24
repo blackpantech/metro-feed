@@ -650,6 +650,40 @@ mod tests {
     }
 
     #[test]
+    fn test_blank_validators_are_ignored() {
+        for blank in ["", "  "] {
+            let (base, _requests) = test_server::serve_times(1, move |_| {
+                Reply::new("200 OK", RSS_FEED)
+                    .header("ETag", blank)
+                    .header("Last-Modified", blank)
+            });
+
+            let result = test_fetcher().fetch(&base, None, None).unwrap();
+
+            assert_eq!(result.etag, None, "{blank:?}");
+            assert_eq!(result.last_modified, None, "{blank:?}");
+        }
+    }
+
+    /// A blank validator repeated on a `304` does not replace the cached one.
+    #[test]
+    fn test_not_modified_with_blank_validators_keeps_the_cached_ones() {
+        let (base, _requests) = test_server::serve_times(1, |_| {
+            Reply::new("304 Not Modified", "")
+                .header("ETag", "")
+                .header("Last-Modified", "")
+        });
+        let date = "Mon, 06 Jul 2026 10:00:00 GMT";
+
+        let result = test_fetcher()
+            .fetch(&base, Some("\"v1\""), Some(date))
+            .unwrap();
+
+        assert_eq!(result.etag.as_deref(), Some("\"v1\""));
+        assert_eq!(result.last_modified.as_deref(), Some(date));
+    }
+
+    #[test]
     fn test_http_error_status_is_network_error() {
         let (base, _requests) =
             test_server::serve_times(1, |_| Reply::new("500 Internal Server Error", "boom"));
