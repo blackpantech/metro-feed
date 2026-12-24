@@ -34,10 +34,7 @@ use crate::{
         model::{ExportFeed, ExportFolder, ExportSummary, ExportTree},
     },
     models::{Feed, FolderId, FolderKind},
-    store::{
-        feeds,
-        folders::{self, DEFAULT_FOLDER_KIND, DEFAULT_FOLDER_NAME},
-    },
+    store::{feeds, folders},
     youtube,
 };
 
@@ -95,10 +92,9 @@ fn read_tree(conn: &Connection, created: Timestamp) -> Result<ExportTree, MetroE
             .push(export_feed(feed));
     }
 
-    let default_folder = find_default_folder(conn)?;
     let mut folders = Vec::new();
     for folder in folders::list_folders(conn, FolderKind::Feeds)? {
-        if Some(folder.id()) == default_folder {
+        if folders::is_default_folder(&folder) {
             continue;
         }
         if let Some(mut feeds) = feeds_by_folder.remove(&folder.id()) {
@@ -120,19 +116,6 @@ fn read_tree(conn: &Connection, created: Timestamp) -> Result<ExportTree, MetroE
         unsorted,
         folders,
     })
-}
-
-/// The ID of the default feed folder, or `None` if it was never created.
-///
-/// # Errors
-///
-/// Returns [`MetroError::Generic`] if the database query fails.
-fn find_default_folder(conn: &Connection) -> Result<Option<FolderId>, MetroError> {
-    match folders::find_folder(conn, DEFAULT_FOLDER_NAME, DEFAULT_FOLDER_KIND) {
-        Ok(folder) => Ok(Some(folder.id())),
-        Err(MetroError::NotFound(_)) => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 /// Keep what is exported of a feed.

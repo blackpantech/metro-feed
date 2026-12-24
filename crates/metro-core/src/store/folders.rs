@@ -93,12 +93,12 @@ pub const DEFAULT_FOLDER_KIND: FolderKind = FolderKind::Feeds;
 ///
 /// This is the single definition of "the default folder", shared by
 /// [`ensure_default`] (through [`DEFAULT_FOLDER_NAME`] and
-/// [`DEFAULT_FOLDER_KIND`]) and the deletion/rename guards. The name is
+/// [`DEFAULT_FOLDER_KIND`]), the deletion/rename guards and the export. The name is
 /// compared ASCII case-insensitively, exactly like SQLite's `lower()` used
 /// by the creation lookup, so whatever casing the stored row has (for
 /// example a user-created `unsorted` that [`ensure_default`] later reused),
 /// it is recognized.
-fn is_default_folder(folder: &Folder) -> bool {
+pub(crate) fn is_default_folder(folder: &Folder) -> bool {
     folder.kind() == DEFAULT_FOLDER_KIND && folder.name().eq_ignore_ascii_case(DEFAULT_FOLDER_NAME)
 }
 
@@ -134,6 +134,38 @@ fn folder_from_columns(row_id: i64, name: String, kind_text: &str) -> Result<Fol
     })?;
     let id = rows::folder_id_from_row_id(row_id)?;
     Ok(Folder::new(id, name, kind))
+}
+
+/// Look up a folder by kind and name, with the stored casing in the result.
+///
+/// The one definition of "the same folder name", shared by [`find_folder`]
+/// and every creation: names are compared ASCII case-insensitively within a kind. `name`
+/// must already be validated with [`validated_name`].
+///
+/// # Errors
+///
+/// [`MetroError::Generic`] if the database query fails or the stored row is
+/// invalid.
+fn folder_by_name(
+    conn: &Connection,
+    name: &str,
+    kind: FolderKind,
+) -> Result<Option<Folder>, MetroError> {
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT id, name FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
+            params![kind.as_str(), name],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    row.map(|(row_id, stored_name)| {
+        Ok(Folder::new(
+            rows::folder_id_from_row_id(row_id)?,
+            stored_name,
+            kind,
+        ))
+    })
+    .transpose()
 }
 
 /// Insert a new folder row inside an open transaction and return its ID.
@@ -201,21 +233,9 @@ fn create_folder_in(
     kind: FolderKind,
     on_existing: OnExisting,
 ) -> Result<Folder, MetroError> {
-    let existing: Option<(i64, String)> = tx
-        .query_row(
-            "SELECT id, name FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
-            params![kind.as_str(), name],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-
-    match (existing, on_existing) {
+    match (folder_by_name(tx, name, kind)?, on_existing) {
         (None, _) => Ok(Folder::new(insert_folder(tx, name, kind)?, name, kind)),
-        (Some((row_id, stored_name)), OnExisting::Reuse) => Ok(Folder::new(
-            rows::folder_id_from_row_id(row_id)?,
-            stored_name,
-            kind,
-        )),
+        (Some(folder), OnExisting::Reuse) => Ok(folder),
         (Some(_), OnExisting::Reject) => Err(MetroError::Generic(format!(
             "a {kind} folder named {name:?} already exists"
         ))),
@@ -339,18 +359,8 @@ pub fn create_new_folder(
 ///   is invalid.
 pub fn find_folder(conn: &Connection, name: &str, kind: FolderKind) -> Result<Folder, MetroError> {
     let name = validated_name(name)?;
-
-    let row: Option<(i64, String, String)> = conn
-        .query_row(
-            "SELECT id, name, kind FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
-            params![kind.as_str(), name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-
-    let (row_id, stored_name, kind_text) =
-        row.ok_or_else(|| MetroError::NotFound(format!("no {kind} folder named {name:?}")))?;
-    folder_from_columns(row_id, stored_name, &kind_text)
+    folder_by_name(conn, name, kind)?
+        .ok_or_else(|| MetroError::NotFound(format!("no {kind} folder named {name:?}")))
 }
 
 /// List all folders of the given kind, sorted by name.
