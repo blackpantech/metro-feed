@@ -265,8 +265,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-cli --features test-utils`.
 - **Done when**: every `export` scenario passes, including on the Windows CI runner.
 
-- [ ] 25.1 Add `Commands::Export` with the `feeds` scope and `--format opml` only (others are usage errors), stdout output unchanged by `--json`, and `-o` written through a sibling temp file then renamed, with a status line or JSON object; document the `--json` behaviour — verify clap tests and help listing
-- [ ] 25.2 Add `end_to_end_tests`: export to stdout (valid OPML, exit 0), `-o out.opml` (same document, status line), `-o missing/out.opml` (exit 1, nothing created), an unwritable target (exit 1, an existing file left intact), `export saved` and `--format json` (exit 2); and a handler test exporting then importing into a second temp DB with `MockFetcher` (same feeds and folders) — verify `cargo test -p metro-cli --features test-utils`
+- [x] 25.1 Add `Commands::Export` with the `feeds` scope and `--format opml` only (others are usage errors), stdout output unchanged by `--json`, and `-o` written through a sibling temp file then renamed, with a status line or JSON object; document the `--json` behaviour — verify clap tests and help listing
+- [x] 25.2 Add `end_to_end_tests`: export to stdout (valid OPML, exit 0), `-o out.opml` (same document, status line), `-o missing/out.opml` (exit 1, nothing created), an unwritable target (exit 1, an existing file left intact), `export saved` and `--format json` (exit 2); and a handler test exporting then importing into a second temp DB with `MockFetcher` (same feeds and folders) — verify `cargo test -p metro-cli --features test-utils`
 
 ## 26. `test: adding the M2 migration tests`
 

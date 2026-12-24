@@ -307,8 +307,11 @@ Characters XML 1.0 forbids are removed before escaping. `export.rs` builds the t
   - maps `report.exit_status()`.
 - **Export**:
   - the `scope` positional accepts only `feeds`, and `--format` only `opml`; anything else is a clap value error, exit 2;
-  - without `-o`, it streams to stdout, and `--json` doesn't change the document;
-  - with `-o`, it writes a sibling temp file (`.<name>.tmp-<pid>`) in the target directory, flushes, then `fs::rename` over the target (which replaces it on every platform), removes the temp file on error, and prints a status line or JSON object.
+  - the document is built in memory first, so a database error leaves every file untouched;
+  - without `-o`, it goes to stdout unchanged, and `--json` doesn't change the document;
+  - with `-o`, it writes a sibling temp file (`.<name>.tmp-<pid>`) in the target directory, flushes, then `fs::rename` over the target (which replaces it on every platform), removes the temp file on error, and prints a status line or JSON object;
+  - the temp file is created exclusively and synced before the rename. Permission bits of a replaced file are kept, its owner and group are not. Symlinks are followed, and a broken one is an error;
+  - the database in use is never a valid target: replacing it would destroy all the user's data. When an existing target can't be compared with it, the export is refused.
 
 **Why**:
 - Spec §7 groups the commands under "Data", and `CLAUDE.md` asks for a folder per command family.

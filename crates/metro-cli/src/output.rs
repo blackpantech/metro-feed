@@ -17,6 +17,8 @@
 //! serializable record shown to people as detail rows plus a summary line,
 //! for `refresh` and `import`), so every command family gets the same contract
 //! for free. [`Output::note`] adds a remark for people after any of them.
+//! [`Output::document`] is the exception: a file printed on stdout (`export`)
+//! has a format of its own, so it is written as it is.
 //!
 //! The text helpers [`format_timestamp`] and [`plural`] are shared by the
 //! command modules so dates and counts read the same everywhere.
@@ -288,6 +290,19 @@ impl<'w> Output<'w> {
         }
     }
 
+    /// Write a complete document (`export`), byte for byte in every format.
+    ///
+    /// It is not sanitized: it may be redirected to a file, so any change could
+    /// damage it. The OPML writer removes the characters XML forbids, ESC
+    /// included; the other control characters are part of the data and are kept.
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Generic`] if writing fails.
+    pub fn document(&mut self, document: &[u8]) -> Result<(), MetroError> {
+        self.writer.write_all(document).map_err(|e| write_error(&e))
+    }
+
     /// Write one compact JSON object followed by a newline.
     fn json_line<T: Serialize>(&mut self, record: &T) -> Result<(), MetroError> {
         serde_json::to_writer(&mut *self.writer, record)
@@ -392,7 +407,24 @@ mod tests {
         let mut writer = IgnoreBrokenPipe::new(ClosedPipe);
         let mut output = Output::new(&mut writer, OutputFormat::Tabular);
         assert!(output.list(&ROWS, columns).is_ok());
+        assert!(output.document(b"<opml/>\n").is_ok());
         assert!(writer.flush().is_ok());
+    }
+
+    #[test]
+    fn test_document_is_written_unchanged() {
+        let document = "a\tb\r\n\n  \u{1b}é";
+        for format in [
+            OutputFormat::Human,
+            OutputFormat::Tabular,
+            OutputFormat::Json,
+        ] {
+            let mut buf = Vec::new();
+            Output::new(&mut buf, format)
+                .document(document.as_bytes())
+                .unwrap();
+            assert_eq!(buf, document.as_bytes(), "{format:?}");
+        }
     }
 
     #[test]

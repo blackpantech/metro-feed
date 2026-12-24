@@ -82,6 +82,18 @@ The system SHALL expose `metro export [feeds] [--format opml] [-o <file>]` to ex
 - **WHEN** `metro export -o missing/out.opml` is run and `missing/` does not exist
 - **THEN** the command exits with code 1 and no file is created
 
+#### Scenario: Existing file
+- **WHEN** `metro export -o out.opml` is run and `out.opml` is an existing writable file
+- **THEN** it is replaced without confirmation
+
+#### Scenario: Target that cannot be replaced
+- **WHEN** the `-o` target is a directory, a read-only file or not a regular file
+- **THEN** the command exits with code 1, the target is left intact and no other file is left behind
+
+#### Scenario: Target is the database in use
+- **WHEN** the `-o` target is the database Metro is using, directly or through a symbolic link, or an existing file that cannot be told apart from it
+- **THEN** the command exits with code 1 and the database is left intact
+
 #### Scenario: Scope not available yet
 - **WHEN** `metro export saved` or `metro export --format json` is run
 - **THEN** the command exits with code 2
