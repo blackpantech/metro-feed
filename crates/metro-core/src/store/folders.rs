@@ -55,8 +55,8 @@
 //! writers wait for each other instead of failing fast.
 //!
 //! A caller that creates a folder as one step of a larger write uses the
-//! transaction-scoped forms, `find_or_create_feed_folder_in` and
-//! `ensure_default_in`. They run in the caller's transaction, so a write that
+//! transaction-scoped forms, `find_or_create_feed_folder_in`,
+//! `ensure_default_in` and `requested_or_default_in`. They run in the caller's transaction, so a write that
 //! is rolled back leaves no empty folder behind. The public functions are the
 //! same code in a transaction of their own.
 //!
@@ -326,6 +326,26 @@ pub(crate) fn find_or_create_feed_folder_in(
 /// Returns [`MetroError::Generic`] if the database lookup or insert fails.
 pub(crate) fn ensure_default_in(tx: &Transaction<'_>) -> Result<Folder, MetroError> {
     find_or_create_feed_folder_in(tx, DEFAULT_FOLDER_NAME)
+}
+
+/// The folder of a new feed: `requested`, or the default folder, created inside
+/// the caller's write transaction if needed.
+///
+/// Call it once the feed is known to be new, so that neither a duplicate nor a
+/// failed insert leaves an empty folder. `requested` is not checked here:
+/// inserting the feed does it.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Generic`] if the database lookup or insert fails.
+pub(crate) fn requested_or_default_in(
+    tx: &Transaction<'_>,
+    requested: Option<FolderId>,
+) -> Result<FolderId, MetroError> {
+    match requested {
+        Some(id) => Ok(id),
+        None => Ok(ensure_default_in(tx)?.id()),
+    }
 }
 
 /// Create a folder, or return the existing folder's ID if it already exists.

@@ -285,13 +285,10 @@ fn store_subscription(
 
     // Created in this transaction and only once the feed is known to be new,
     // so neither a duplicate nor a failed insert leaves an empty folder.
-    let target_folder = match folder_id {
-        Some(folder_id) => folder_id,
-        None => folders::ensure_default_in(&tx)?.id(),
-    };
+    let folder_id = folders::requested_or_default_in(&tx, folder_id)?;
     let window = EntryWindow::new(DEFAULT_WINDOW_DAYS, writer::now_unix())?;
     let InsertedFeed { id, new_entries } =
-        writer::insert_fetched_feed(&tx, &feed, target_folder, result, window)?;
+        writer::insert_fetched_feed(&tx, &feed, folder_id, result, window)?;
     tx.commit()?;
 
     Ok(SubscribeOutcome::Subscribed {

@@ -482,10 +482,7 @@ pub fn add_feed(
 
     // Created in this transaction and only once the feed is known to be new,
     // so neither a duplicate nor a failed insert leaves an empty folder.
-    let target_folder = match folder_id {
-        Some(folder_id) => folder_id,
-        None => folders::ensure_default_in(&tx)?.id(),
-    };
+    let folder_id = folders::requested_or_default_in(&tx, folder_id)?;
     let id = insert_feed(
         &tx,
         &NewFeed {
@@ -493,7 +490,7 @@ pub fn add_feed(
             title,
             site_url: &placeholders.site_url,
             kind: placeholders.kind,
-            folder_id: target_folder,
+            folder_id,
         },
     )?;
     tx.commit()?;
