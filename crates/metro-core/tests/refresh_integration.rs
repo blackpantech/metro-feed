@@ -284,8 +284,10 @@ fn handle_connection(mut stream: TcpStream, stats: &ServerStats, now: i64) {
     thread::sleep(RESPONSE_DELAY);
 
     let response = build_response(&request, stats, now);
-    let _ = stream.write_all(response.as_bytes());
+    // Before the response is sent: once a client has it, its next request can
+    // arrive before this thread runs again, and would be counted on top.
     stats.in_flight.fetch_sub(1, Ordering::SeqCst);
+    let _ = stream.write_all(response.as_bytes());
 }
 
 /// Route a request to a feed and apply conditional-GET semantics.
