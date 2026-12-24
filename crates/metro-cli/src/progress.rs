@@ -161,4 +161,43 @@ mod tests {
         );
         assert_eq!(result, "result");
     }
+
+    /// The line drawn before the failure is still on the terminal, so the
+    /// report must not start on it.
+    #[test]
+    fn test_line_is_ended_when_the_sink_fails_midway() {
+        /// A sink that keeps what is written and fails its second flush only.
+        #[derive(Default)]
+        struct FailingOnce {
+            written: Vec<u8>,
+            flushes: usize,
+        }
+
+        impl Write for FailingOnce {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.written.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                self.flushes += 1;
+                if self.flushes == 2 {
+                    return Err(ErrorKind::Other.into());
+                }
+                Ok(())
+            }
+        }
+
+        let mut sink = FailingOnce::default();
+        run_with_line(
+            "Working",
+            Some(&mut sink),
+            |step| *step,
+            |events| work(events, 3),
+        );
+        // Drawing stops at the failure: the third step is not shown.
+        assert_eq!(
+            String::from_utf8(sink.written).unwrap(),
+            "\rWorking: 1/3\rWorking: 2/3\n"
+        );
+    }
 }
