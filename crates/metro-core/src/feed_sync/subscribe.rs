@@ -120,7 +120,7 @@ use crate::{
     models::{FeedId, FolderId},
     store::{
         feeds, folders,
-        prune::{self, DEFAULT_WINDOW_DAYS},
+        prune::{DEFAULT_WINDOW_DAYS, EntryWindow},
     },
     youtube::{self, ChannelId, ChannelPage, YoutubeInput},
 };
@@ -289,10 +289,9 @@ fn store_subscription(
         Some(folder_id) => folder_id,
         None => folders::ensure_default_in(&tx)?.id(),
     };
-    let now = writer::now_unix();
-    let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
+    let window = EntryWindow::new(DEFAULT_WINDOW_DAYS, writer::now_unix())?;
     let InsertedFeed { id, new_entries } =
-        writer::insert_fetched_feed(&tx, &feed, target_folder, result, now, cutoff)?;
+        writer::insert_fetched_feed(&tx, &feed, target_folder, result, window)?;
     tx.commit()?;
 
     Ok(SubscribeOutcome::Subscribed {

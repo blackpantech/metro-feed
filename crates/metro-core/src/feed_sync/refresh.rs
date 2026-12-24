@@ -54,7 +54,7 @@
 //!   aborts with an error (invalid options, unknown target, database error).
 //!   The window is validated before anything is fetched.
 //! - **Out-of-window entries**: the window cutoff is computed
-//!   once per refresh ([`prune::window_cutoff`], from the "now" captured when the
+//!   once per refresh ([`EntryWindow`], from the "now" captured when the
 //!   refresh starts) and shared by the writer and the prune. The writer skips
 //!   fetched entries whose effective date (`published`, else now) is before
 //!   it, so entries already outside the window are never inserted and
@@ -76,7 +76,7 @@ use crate::{
     feed_sync::{FeedFetcher, FetchRequest, pool, writer},
     http::client::FetchResult,
     models::{FeedId, FolderId},
-    store::prune::{self, DEFAULT_WINDOW_DAYS},
+    store::prune::{self, DEFAULT_WINDOW_DAYS, EntryWindow},
 };
 
 /// Default number of worker threads used by [`refresh_feeds`].
@@ -309,7 +309,7 @@ pub fn refresh_feeds<F: FeedFetcher>(
     // and the post-refresh prune must agree. Also validates the window
     // before anything is fetched.
     let now = writer::now_unix();
-    let cutoff = prune::window_cutoff(window_days, now)?;
+    let EntryWindow { cutoff, .. } = EntryWindow::new(window_days, now)?;
     let candidates = load_candidates(conn, target)?;
     let (due, mut skipped) = partition_by_backoff(candidates, now);
     let workers = pool_size.min(due.len());

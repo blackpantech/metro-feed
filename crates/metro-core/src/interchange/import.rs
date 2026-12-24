@@ -71,7 +71,7 @@ use crate::{
     parse,
     store::{
         feeds, folders,
-        prune::{self, DEFAULT_WINDOW_DAYS},
+        prune::{DEFAULT_WINDOW_DAYS, EntryWindow},
     },
 };
 
@@ -267,8 +267,7 @@ fn fetch_new_feeds<'a, F: FeedFetcher>(
         .collect();
     let total = requests.len();
     let mut results = Vec::with_capacity(total);
-    let now = feed_sync::now_unix();
-    let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
+    let window = EntryWindow::new(DEFAULT_WINDOW_DAYS, feed_sync::now_unix())?;
 
     feed_sync::fetch_concurrently(
         fetcher,
@@ -276,7 +275,7 @@ fn fetch_new_feeds<'a, F: FeedFetcher>(
         DEFAULT_CONCURRENCY,
         |index, mut result| {
             if let Ok(fetched) = &mut result {
-                feed_sync::discard_entries_outside_window(fetched, now, cutoff);
+                feed_sync::discard_entries_outside_window(fetched, window);
             }
             results.push((index, result));
             if let Some(sender) = progress {
@@ -350,13 +349,12 @@ fn store_feeds(
     }
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let now = feed_sync::now_unix();
-    let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
+    let window = EntryWindow::new(DEFAULT_WINDOW_DAYS, feed_sync::now_unix())?;
     // An error drops the transaction, which rolls it back.
     let outcomes = fetched
         .into_iter()
         .map(|feed| match feed {
-            Ok(feed) => store_feed(&tx, feed, now, cutoff),
+            Ok(feed) => store_feed(&tx, feed, window),
             Err(reason) => Ok(NewFeedOutcome::Failed(reason)),
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -371,12 +369,11 @@ fn store_feeds(
 
 /// Store one fetched feed inside `tx`, creating its folder if needed.
 ///
-/// `now` and `cutoff` are those of `feed_sync::insert_fetched_feed`.
+/// `window` is that of `feed_sync::insert_fetched_feed`.
 fn store_feed(
     tx: &Transaction<'_>,
     feed: FetchedFeed<'_>,
-    now: i64,
-    cutoff: i64,
+    window: EntryWindow,
 ) -> Result<NewFeedOutcome, MetroError> {
     let FetchedFeed {
         metadata,
@@ -393,7 +390,7 @@ fn store_feed(
         None => folders::ensure_default_in(tx)?,
     };
     let InsertedFeed { id, new_entries } =
-        feed_sync::insert_fetched_feed(tx, &metadata, folder.id(), &result, now, cutoff)?;
+        feed_sync::insert_fetched_feed(tx, &metadata, folder.id(), &result, window)?;
 
     Ok(NewFeedOutcome::Added(AddedFeed {
         id,

@@ -39,7 +39,8 @@
 //! undated entry counts as "now" and is always inserted.
 //!
 //! Both checks go through [`window_cutoff`], the single place where the
-//! cutoff is computed. A refresh computes it once, from the "now" captured
+//! cutoff is computed. The code that inserts entries gets it in an
+//! [`EntryWindow`], next to the insertion time. A refresh computes it once, from the "now" captured
 //! when the refresh starts, and uses that value for the insert-time skip of
 //! every feed and for its post-refresh prune ([`prune_before`]), so the two
 //! can never disagree within one refresh. A subscription uses
@@ -143,11 +144,44 @@ fn validate_window(window_days: u32) -> Result<(), MetroError> {
     Ok(())
 }
 
+/// When entries are inserted, and how old they may be then.
+///
+/// Both are Unix seconds. They travel together in named fields, because two
+/// bare integers side by side are easy to swap.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct EntryWindow {
+    /// The insertion time, which is also the date of the entries that have
+    /// none.
+    pub(crate) now: i64,
+    /// The oldest date of an entry that is kept, from [`window_cutoff`].
+    pub(crate) cutoff: i64,
+}
+
+impl EntryWindow {
+    /// The window of `window_days` days that ends at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MetroError::Usage`] if `window_days` is `0`.
+    pub(crate) fn new(window_days: u32, now: i64) -> Result<Self, MetroError> {
+        Ok(Self {
+            now,
+            cutoff: window_cutoff(window_days, now)?,
+        })
+    }
+
+    /// Whether an entry with this publication date is too old to be inserted.
+    #[must_use]
+    pub(crate) fn excludes(self, published: Option<i64>) -> bool {
+        is_outside_window(published.unwrap_or(self.now), self.cutoff)
+    }
+}
+
 /// Compute the window cutoff (Unix seconds) for `window_days` before `now`.
 ///
 /// This is the **single source of truth** for the retention cutoff: pruning
 /// ([`prune_entries_at`], [`prune_before`]) and the insert-time skip of the
-/// refresh writer ([`is_outside_window`]) both derive their bound from it.
+/// refresh writer ([`EntryWindow::excludes`]) both derive their bound from it.
 /// It also validates the window, so the refresh pipeline calls it before
 /// fetching anything and an invalid window fails fast.
 ///
@@ -157,7 +191,7 @@ fn validate_window(window_days: u32) -> Result<(), MetroError> {
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if `window_days` is `0`.
-pub(crate) fn window_cutoff(window_days: u32, now: i64) -> Result<i64, MetroError> {
+fn window_cutoff(window_days: u32, now: i64) -> Result<i64, MetroError> {
     validate_window(window_days)?;
     let window_seconds = i64::from(window_days).saturating_mul(SECONDS_PER_DAY);
     Ok(now.saturating_sub(window_seconds))
@@ -170,8 +204,7 @@ pub(crate) fn window_cutoff(window_days: u32, now: i64) -> Result<i64, MetroErro
 /// the cutoff, so an entry exactly at the cutoff is inside (kept, and
 /// inserted). The caller supplies the effective date (`published`, else the
 /// insertion time).
-#[must_use]
-pub(crate) fn is_outside_window(effective_date: i64, cutoff: i64) -> bool {
+fn is_outside_window(effective_date: i64, cutoff: i64) -> bool {
     effective_date < cutoff
 }
 
@@ -200,9 +233,20 @@ mod pure_tests {
         assert!(!is_outside_window(1_001, 1_000));
     }
 
+    /// An undated entry counts as published at the insertion time.
+    #[test]
+    fn test_entry_window_excludes_old_entries_only() {
+        let window = EntryWindow::new(1, 100_000).unwrap();
+        assert_eq!(window.now, 100_000);
+        assert_eq!(window.cutoff, 100_000 - 86_400);
+        assert!(window.excludes(Some(window.cutoff - 1)));
+        assert!(!window.excludes(Some(window.cutoff)));
+        assert!(!window.excludes(None));
+    }
+
     #[test]
     fn test_zero_window_is_usage_error() {
-        let error = window_cutoff(0, 1_000).unwrap_err();
+        let error = EntryWindow::new(0, 1_000).unwrap_err();
         assert!(matches!(error, MetroError::Usage(_)));
         assert_eq!(error.exit_code(), 2);
     }

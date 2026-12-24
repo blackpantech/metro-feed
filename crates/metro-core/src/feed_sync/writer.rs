@@ -74,10 +74,9 @@
 //!
 //! A fetched entry whose effective date (`published`, else now) is strictly
 //! before the window cutoff is **not inserted** and not counted in the
-//! returned number of new entries (`prune::is_outside_window`). The cutoff
-//! is computed by the caller with `prune::window_cutoff` (the refresh
-//! pipeline from its prune window, `subscribe_feed` from the default
-//! window), so the skip and the post-refresh prune always agree: an entry
+//! returned number of new entries ([`EntryWindow::excludes`]). The window
+//! comes from the caller (the refresh pipeline's own, the default one for
+//! `subscribe_feed`), so the skip and the post-refresh prune always agree: an entry
 //! the prune would delete immediately is never stored, and
 //! `RefreshReport::pruned` only counts entries that aged out. Undated
 //! entries count as "now" and are always inserted; so are entries dated in
@@ -99,7 +98,7 @@ use crate::{
     parse::{self, FetchedEntry},
     store::{
         feeds::{self, NewFeed},
-        prune,
+        prune::EntryWindow,
     },
     youtube,
 };
@@ -202,8 +201,8 @@ pub(crate) fn new_feed_metadata(
 
 /// Insert a newly fetched feed and its entries inside `tx`.
 ///
-/// `metadata` comes from [`new_feed_metadata`] for the same `result`. `now`
-/// and `cutoff` have the same meaning as for [`apply_fetch_success`], which
+/// `metadata` comes from [`new_feed_metadata`] for the same `result`. `window`
+/// has the same meaning as for [`apply_fetch_success`], which
 /// stores the validators, `last_fetch` and the entries. The caller has
 /// checked in `tx` that the feed is not subscribed yet, and commits.
 ///
@@ -217,8 +216,7 @@ pub(crate) fn insert_fetched_feed(
     metadata: &FeedPreview,
     folder_id: FolderId,
     result: &FetchResult,
-    now: i64,
-    cutoff: i64,
+    window: EntryWindow,
 ) -> Result<InsertedFeed, MetroError> {
     let id = feeds::insert_feed(
         tx,
@@ -231,7 +229,7 @@ pub(crate) fn insert_fetched_feed(
         },
     )?;
     // The final title is already stored, so no title candidate is offered.
-    let new_entries = apply_fetch_success(tx, id, &metadata.url, result, None, now, cutoff)?;
+    let new_entries = apply_fetch_success(tx, id, &metadata.url, result, None, window)?;
     Ok(InsertedFeed { id, new_entries })
 }
 
@@ -242,7 +240,7 @@ pub(crate) fn insert_fetched_feed(
 /// The parsed feed title (if any) is offered as the title candidate, so it
 /// is applied only on the feed's first successful fetch: titles are user-editable and the schema has
 /// no "custom title" flag, so a title is set once and never overwritten. Entries
-/// dated before `cutoff` (Unix seconds, from `prune::window_cutoff`) are
+/// dated before `cutoff` (that of the refresh's [`EntryWindow`]) are
 /// skipped; see the module documentation.
 ///
 /// Returns the number of new entries inserted.
@@ -262,15 +260,13 @@ pub(crate) fn store_refresh_success(
     let title_candidate = result.feed.as_ref().and_then(|feed| feed.title.as_deref());
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let new_entries = apply_fetch_success(
-        &tx,
-        feed_id,
-        feed_url,
-        result,
-        title_candidate,
-        now_unix(),
+    // The cutoff is the same for the whole refresh, but each feed is stamped
+    // with the time it is stored.
+    let window = EntryWindow {
+        now: now_unix(),
         cutoff,
-    )?;
+    };
+    let new_entries = apply_fetch_success(&tx, feed_id, feed_url, result, title_candidate, window)?;
     tx.commit()?;
     Ok(new_entries)
 }
@@ -289,10 +285,9 @@ pub(crate) fn store_refresh_success(
 /// and only when it is not blank. [`insert_fetched_feed`] passes `None`
 /// because it already inserted the final title.
 ///
-/// `now` (Unix seconds) is written to `last_fetch` and to the new entries'
-/// `first_seen`, and is the effective date of undated entries. Entries whose
-/// effective date is before `cutoff` (from `prune::window_cutoff`) are not
-/// inserted.
+/// The `now` of `window` is written to `last_fetch` and to the new entries'
+/// `first_seen`, and is the effective date of undated entries. The entries
+/// that `window` excludes are not inserted.
 ///
 /// Returns the number of new entries inserted. The caller commits.
 ///
@@ -306,8 +301,7 @@ pub(crate) fn apply_fetch_success(
     feed_url: &str,
     result: &FetchResult,
     title_candidate: Option<&str>,
-    now: i64,
-    cutoff: i64,
+    window: EntryWindow,
 ) -> Result<usize, MetroError> {
     let title_candidate = parse::non_blank(title_candidate);
 
@@ -334,7 +328,7 @@ pub(crate) fn apply_fetch_success(
                     title_candidate,
                     result.etag.as_deref(),
                     result.last_modified.as_deref(),
-                    now,
+                    window.now,
                     feed_id.inner()
                 ],
             )?
@@ -354,7 +348,7 @@ pub(crate) fn apply_fetch_success(
             params![
                 result.etag.as_deref(),
                 result.last_modified.as_deref(),
-                now,
+                window.now,
                 feed_id.inner()
             ],
         )?,
@@ -366,30 +360,28 @@ pub(crate) fn apply_fetch_success(
         )));
     }
 
-    insert_entries(tx, feed_id, result, now, cutoff)
+    insert_entries(tx, feed_id, result, window)
 }
 
 /// Insert the fetched entries with deduplication; returns how many were new.
 ///
-/// Entries whose effective date (`published`, else `now`) is outside the
-/// window ending at `cutoff` are skipped before reaching the database.
+/// The entries that `window` excludes are skipped before reaching the database.
 fn insert_entries(
     tx: &Transaction<'_>,
     feed_id: FeedId,
     result: &FetchResult,
-    now: i64,
-    cutoff: i64,
+    window: EntryWindow,
 ) -> Result<usize, MetroError> {
     let mut statement = tx.prepare_cached(INSERT_ENTRY_SQL)?;
     let mut inserted = 0;
 
     for entry in &result.entries {
+        let published = storable_published(entry);
         // Same rule as pruning: an entry the post-refresh prune would delete
         // right away is never stored, so it is not counted as new either.
-        if is_entry_outside_window(entry, now, cutoff) {
+        if window.excludes(published) {
             continue;
         }
-        let published = storable_published(entry);
 
         let key = dedup::dedup_key(entry);
         inserted += statement.execute(params![
@@ -401,7 +393,7 @@ fn insert_entries(
             published,
             entry.summary.as_deref(),
             entry.content.as_deref(),
-            now
+            window.now
         ])?;
     }
 
@@ -418,21 +410,15 @@ fn storable_published(entry: &FetchedEntry) -> Option<i64> {
         .and_then(|seconds| i64::try_from(seconds).ok())
 }
 
-/// Whether an entry stored at `now` would be outside the window ending at
-/// `cutoff`.
-fn is_entry_outside_window(entry: &FetchedEntry, now: i64, cutoff: i64) -> bool {
-    prune::is_outside_window(storable_published(entry).unwrap_or(now), cutoff)
-}
-
 /// Drop the entries of `result` that [`insert_fetched_feed`] would skip.
 ///
 /// For callers that keep many results in memory before storing them: feeds can
 /// list years of entries with their full content. What is stored does not
 /// change, as the window only moves forward until then.
-pub(crate) fn discard_entries_outside_window(result: &mut FetchResult, now: i64, cutoff: i64) {
+pub(crate) fn discard_entries_outside_window(result: &mut FetchResult, window: EntryWindow) {
     result
         .entries
-        .retain(|entry| !is_entry_outside_window(entry, now, cutoff));
+        .retain(|entry| !window.excludes(storable_published(entry)));
     result.entries.shrink_to_fit();
 }
 
