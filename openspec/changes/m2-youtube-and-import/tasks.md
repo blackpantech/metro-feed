@@ -276,8 +276,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils --test import_integration`; `cargo test -p metro-core --features test-utils --test youtube_live -- --ignored` (manual, network).
 - **Done when**: the migration scenarios pass and the live test is skipped by default.
 
-- [ ] 26.1 Generate 200-channel NewPipe and Takeout lists in code (plus a mixed file with invalid rows and unreachable channels), import them with a `MockFetcher` serving `youtube/videos.xml`, and assert 200 feeds with kind `youtube` and entries, a partial-success report for the mixed file, and a re-import adding 0 with zero requests; refresh, and assert every feed keeps kind `youtube`; export to OPML and re-import into an empty DB (same feeds, kinds and folders); report the import duration without asserting a threshold — verify the `import_integration` target passes
-- [ ] 26.2 Add an `#[ignore]` live test resolving a well-known handle to its known channel id through `HttpChannelResolver::default()` — verify it is skipped by `cargo test --workspace --features test-utils` and passes with `-- --ignored` on a network connection
+- [x] 26.1 Generate 200-channel NewPipe and Takeout lists in code (plus a mixed file with invalid rows and unreachable channels), import them with a `MockFetcher` serving `youtube/videos.xml`, and assert 200 feeds with kind `youtube` and entries, a partial-success report for the mixed file, and a re-import adding 0 with zero requests; refresh, and assert every feed keeps kind `youtube`; export to OPML and re-import into an empty DB (same feeds, kinds and folders); report the import duration without asserting a threshold — verify the `import_integration` target passes
+- [x] 26.2 Add an `#[ignore]` live test resolving a well-known handle to its known channel id through `HttpChannelResolver::default()` — verify it is skipped by `cargo test --workspace --features test-utils` and passes with `-- --ignored` on a network connection
 
 ## 27. `docs: updating specs, README and CLAUDE.md for M2`
 

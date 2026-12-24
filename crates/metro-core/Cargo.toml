@@ -40,5 +40,13 @@ required-features = ["test-utils"]
 name = "feed_fixtures"
 required-features = ["test-utils"]
 
+[[test]]
+name = "import_integration"
+required-features = ["test-utils"]
+
+[[test]]
+name = "youtube_live"
+required-features = ["test-utils"]
+
 [lints]
 workspace = true
