@@ -5,7 +5,6 @@ package.edition = "2024"
 # Shared crates.io metadata, inherited by every crate via `*.workspace = true`.
 package.license = "Apache-2.0"
 package.repository = "https://github.com/blackpantech/metro-feed"
-package.homepage = "https://github.com/blackpantech/metro-feed"
 package.readme = "README.md"
 package.keywords = ["rss", "atom", "feed", "reader", "cli"]
 package.categories = ["command-line-utilities"]
