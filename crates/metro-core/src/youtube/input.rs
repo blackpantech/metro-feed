@@ -9,7 +9,7 @@
 //! | `/channel/UC…` | [`YoutubeInput::ChannelId`] |
 //! | `/feeds/videos.xml?channel_id=UC…` | [`YoutubeInput::ChannelId`] |
 //! | `@name`, `/@name` | [`YoutubeInput::Handle`] |
-//! | `/c/name`, `/user/name` | [`YoutubeInput::LegacyName`] |
+//! | `/c/name`, `/user/name`, `/name` | [`YoutubeInput::LegacyName`] |
 //! | any other `/feeds/…` URL, such as a playlist feed | [`YoutubeInput::NotYoutube`] |
 //! | any other page (video, Short, playlist, homepage, …), `youtu.be` | [`YoutubeInput::Unsupported`] |
 //! | another host, text that is not a URL | [`YoutubeInput::NotYoutube`] |
@@ -23,6 +23,10 @@
 //!   path, which also reports text that is not an `http(s)` URL. Playlist
 //!   feeds take that path because they are plain Atom feeds without a channel
 //!   identity.
+//! - **`/name`** is the oldest form of a channel URL. Pages that are not channels
+//!   look the same, so it is only taken for a name when nothing follows it but
+//!   one of the [`CHANNEL_TABS`], and when it is none of the [`SITE_PAGES`]. The
+//!   page then tells whether there is such a channel.
 //! - **Malformed input** is input that is clearly meant as a channel but
 //!   cannot be one: nothing at all, `@` alone, text starting with `UC` that
 //!   is not a channel id, `/channel/` without a valid id, a channel feed URL
@@ -43,28 +47,54 @@ const CHANNEL_HOSTS: &[&str] = &["youtube.com", "www.youtube.com", "m.youtube.co
 /// Host of the short video links.
 const SHORT_LINK_HOST: &str = "youtu.be";
 
+/// Pages of a channel, which can follow its name in a URL.
+const CHANNEL_TABS: &[&str] = &[
+    "about",
+    "channels",
+    "community",
+    "featured",
+    "live",
+    "playlists",
+    "podcasts",
+    "posts",
+    "releases",
+    "shorts",
+    "store",
+    "streams",
+    "videos",
+];
+
+/// Pages of the site itself whose URL looks like that of a channel, `/<name>`.
+///
+/// The list need not be complete. Another such page is requested, and reported
+/// as holding no channel id.
+const SITE_PAGES: &[&str] = &["account", "feed", "premium", "results"];
+
 /// Hint appended to messages about input that is not a channel.
 const ACCEPTED_FORMS: &str = "use a channel URL, an @handle or a UC… channel id";
 
 /// Which legacy namespace a [`YoutubeInput::LegacyName`] belongs to.
 ///
-/// The two are separate: `/c/foo` and `/user/foo` can be different channels,
-/// so the namespace is needed to find the channel page.
+/// They are separate: `/c/foo` and `/user/foo` can be different channels, so the
+/// namespace is needed to find the channel page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyKind {
     /// A custom URL, `/c/<name>`.
     Custom,
     /// A username, `/user/<name>`.
     User,
+    /// A name directly after the host, `/<name>`.
+    Root,
 }
 
 impl LegacyKind {
-    /// The path segment that precedes the name (`c` or `user`).
+    /// The part of the path that precedes the name (`/c/`, `/user/` or `/`).
     #[must_use]
-    pub fn as_str(self) -> &'static str {
+    pub fn path_prefix(self) -> &'static str {
         match self {
-            Self::Custom => "c",
-            Self::User => "user",
+            Self::Custom => "/c/",
+            Self::User => "/user/",
+            Self::Root => "/",
         }
     }
 }
@@ -149,20 +179,30 @@ fn classify_page(url: &Url, input: &str) -> Result<YoutubeInput, MetroError> {
     if let Some(handle) = decode_segment(first).strip_prefix('@') {
         return validate_name(handle.to_string(), input).map(YoutubeInput::Handle);
     }
-    let legacy_name = |kind| {
-        validate_name(decode_segment(second), input)
+    let legacy_name = |kind, segment| {
+        validate_name(decode_segment(segment), input)
             .map(|name| YoutubeInput::LegacyName { kind, name })
     };
     match first {
         "channel" => second.parse().map(YoutubeInput::ChannelId),
-        "c" => legacy_name(LegacyKind::Custom),
-        "user" => legacy_name(LegacyKind::User),
+        "c" => legacy_name(LegacyKind::Custom, second),
+        "user" => legacy_name(LegacyKind::User, second),
         "feeds" => Ok(YoutubeInput::NotYoutube),
         "watch" => Ok(unsupported("a YouTube video page")),
         "shorts" => Ok(unsupported("a YouTube Short")),
         "playlist" => Ok(unsupported("a YouTube playlist page")),
+        name if is_root_name(name, second) => legacy_name(LegacyKind::Root, name),
         _ => Ok(unsupported("this YouTube page")),
     }
+}
+
+/// Whether a path that starts with the segments `first` and `second` can be
+/// that of a channel known by a name directly after the host. A missing segment
+/// is empty.
+fn is_root_name(first: &str, second: &str) -> bool {
+    !first.is_empty()
+        && !SITE_PAGES.contains(&first)
+        && (second.is_empty() || CHANNEL_TABS.contains(&second))
 }
 
 /// Build [`YoutubeInput::Unsupported`] for `page`, a noun phrase.
@@ -373,6 +413,24 @@ mod tests {
     }
 
     #[test]
+    fn test_classify_names_directly_after_the_host() {
+        assert_all(
+            &[
+                "https://www.youtube.com/foo",
+                "https://youtube.com/foo/",
+                "http://m.youtube.com/foo?si=x#y",
+                "https://www.youtube.com/foo/videos",
+                "https://www.youtube.com/foo/about/",
+            ],
+            &legacy(LegacyKind::Root, "foo"),
+        );
+        assert_all(
+            &["https://www.youtube.com/caf%C3%A9"],
+            &legacy(LegacyKind::Root, "café"),
+        );
+    }
+
+    #[test]
     fn test_classify_unsupported_pages() {
         for (input, page) in [
             ("https://www.youtube.com/watch?v=xyz", "video page"),
@@ -386,6 +444,14 @@ mod tests {
                 "https://www.youtube.com/feed/subscriptions",
                 "this YouTube page",
             ),
+            ("https://www.youtube.com/feed", "this YouTube page"),
+            (
+                "https://www.youtube.com/results?search_query=foo",
+                "this YouTube page",
+            ),
+            ("https://www.youtube.com/embed/xyz", "this YouTube page"),
+            ("https://www.youtube.com/live/xyz", "this YouTube page"),
+            ("https://www.youtube.com/hashtag/foo", "this YouTube page"),
         ] {
             let YoutubeInput::Unsupported { reason } = classify_input(input).unwrap() else {
                 panic!("{input:?} should be unsupported");

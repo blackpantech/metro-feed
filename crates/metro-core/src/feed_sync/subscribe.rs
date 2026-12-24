@@ -58,7 +58,7 @@
 //! | Input | Path | Requests |
 //! |---|---|---|
 //! | `UC…` id, `/channel/UC…` URL, channel feed URL | [channel](self#youtube-channels) | the feed |
-//! | `@handle`, `/c/` or `/user/` name | [channel](self#youtube-channels) | the channel page, then the feed |
+//! | `@handle`, `/c/`, `/user/` or `/` name | [channel](self#youtube-channels) | the channel page, then the feed |
 //! | any other `YouTube` page (video, playlist, …) | [`MetroError::Usage`] | none |
 //! | anything else, including a playlist feed | [autodiscovery](self#autodiscovery) | the URL, then the feed it advertises, if any |
 //!
@@ -1461,6 +1461,10 @@ mod tests {
                 "/@metrofixture",
             ),
             ("https://www.youtube.com/c/metrofixture", "/c/metrofixture"),
+            (
+                "https://www.youtube.com/metrofixture/videos",
+                "/metrofixture",
+            ),
             (
                 "https://www.youtube.com/user/metrofixture",
                 "/user/metrofixture",

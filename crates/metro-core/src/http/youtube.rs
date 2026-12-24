@@ -1,7 +1,7 @@
 //! Resolution of `YouTube` handles and legacy names to channel ids.
 //!
 //! A channel feed URL needs the channel's `UC…` id, but users know channels
-//! by handle (`@name`) or by an older `/c/` or `/user/` name. The public
+//! by handle (`@name`) or by an older `/c/`, `/user/` or plain `/` name. The public
 //! channel page is the only place that links the two without an API key.
 //! [`HttpChannelResolver`] downloads that page with **one** request and hands
 //! the HTML to [`youtube::extract_channel_id`], which documents the markers
@@ -292,6 +292,7 @@ mod tests {
             (ChannelPage::Handle("café"), "GET /@caf%C3%A9 "),
             (legacy(LegacyKind::Custom), "GET /c/foo "),
             (legacy(LegacyKind::User), "GET /user/foo "),
+            (legacy(LegacyKind::Root), "GET /foo "),
         ] {
             let (base, requests) = serve(|_| ("200 OK", None, PAGE.to_string()));
 

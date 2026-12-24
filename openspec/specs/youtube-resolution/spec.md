@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Turns what a user types for a YouTube channel (a channel URL, an `@handle`, a legacy `/c/` or `/user/` name, or a raw `UC…` id) into the channel's canonical feed URL, resolving names to channel ids from the public channel page when needed.
+Turns what a user types for a YouTube channel (a channel URL, an `@handle`, a legacy `/c/`, `/user/` or `/<name>` name, or a raw `UC…` id) into the channel's canonical feed URL, resolving names to channel ids from the public channel page when needed.
 
 ## Requirements
 
@@ -18,7 +18,7 @@ A YouTube channel id SHALL be `UC` followed by exactly 22 characters from `[A-Za
 - **THEN** it is rejected as a channel id
 
 ### Requirement: Channel input classification
-The system SHALL classify YouTube input without network access as a channel id (a bare `UC…` id, a `/channel/UC…` URL, or a channel feed URL), a handle (`@name` or a `/@name` URL), a legacy name (`/c/<name>` or `/user/<name>` URL), an unsupported YouTube page, or non-YouTube input.
+The system SHALL classify YouTube input without network access as a channel id (a bare `UC…` id, a `/channel/UC…` URL, or a channel feed URL), a handle (`@name` or a `/@name` URL), a legacy name (`/c/<name>`, `/user/<name>` or `/<name>` URL), an unsupported YouTube page, or non-YouTube input.
 
 #### Scenario: Channel URL variants yield the same id
 - **WHEN** `https://m.youtube.com/channel/UC…/videos`, `http://youtube.com/channel/UC…` and `https://www.youtube.com/channel/UC…?si=x` are classified
@@ -35,6 +35,10 @@ The system SHALL classify YouTube input without network access as a channel id (
 #### Scenario: Legacy names
 - **WHEN** `https://www.youtube.com/c/foo` or `https://www.youtube.com/user/foo` is classified
 - **THEN** it is a legacy name input for `foo`
+
+#### Scenario: Name directly after the host
+- **WHEN** `https://www.youtube.com/foo` or `https://www.youtube.com/foo/videos` is classified
+- **THEN** it is a legacy name input for `foo`, while a known page of the site (`/results`, `/feed`) or a path followed by anything else than a channel tab (`/embed/<id>`) is an unsupported page
 
 #### Scenario: Non-YouTube input
 - **WHEN** `https://example.com/feed.xml` is classified

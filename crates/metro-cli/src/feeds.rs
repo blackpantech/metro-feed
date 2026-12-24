@@ -40,7 +40,7 @@
 //! of input apart (this module never inspects the text):
 //!
 //! - **A `YouTube` channel**, given as a `UC…` id, a channel URL, an `@handle`
-//!   or a legacy `/c/` or `/user/` URL, is subscribed through its canonical
+//!   or a legacy `/c/`, `/user/` or `/<name>` URL, is subscribed through its canonical
 //!   feed and stored with kind `youtube`. An id leads straight to the feed
 //!   (one request); a name needs the channel page first (two requests).
 //! - **Any other URL** is requested once and the response classified by its

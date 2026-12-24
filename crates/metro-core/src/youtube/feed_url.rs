@@ -76,7 +76,7 @@ pub fn page_url(base_url: &str, page: ChannelPage<'_>) -> String {
     match page {
         ChannelPage::Handle(handle) => format!("{base_url}/@{}", encode_segment(handle)),
         ChannelPage::LegacyName { kind, name } => {
-            format!("{base_url}/{}/{}", kind.as_str(), encode_segment(name))
+            format!("{base_url}{}{}", kind.path_prefix(), encode_segment(name))
         }
     }
 }
@@ -185,10 +185,14 @@ mod tests {
                 page_url(ORIGIN, ChannelPage::Handle(name)),
                 format!("{ORIGIN}/@{encoded}")
             );
-            for (kind, segment) in [(LegacyKind::Custom, "c"), (LegacyKind::User, "user")] {
+            for (kind, prefix) in [
+                (LegacyKind::Custom, "/c/"),
+                (LegacyKind::User, "/user/"),
+                (LegacyKind::Root, "/"),
+            ] {
                 assert_eq!(
                     page_url(ORIGIN, ChannelPage::LegacyName { kind, name }),
-                    format!("{ORIGIN}/{segment}/{encoded}")
+                    format!("{ORIGIN}{prefix}{encoded}")
                 );
             }
         }
@@ -201,7 +205,7 @@ mod tests {
                 input::classify_input(&page_url(ORIGIN, ChannelPage::Handle(name))).unwrap(),
                 YoutubeInput::Handle(name.to_string())
             );
-            for kind in [LegacyKind::Custom, LegacyKind::User] {
+            for kind in [LegacyKind::Custom, LegacyKind::User, LegacyKind::Root] {
                 let page = page_url(ORIGIN, ChannelPage::LegacyName { kind, name });
                 assert_eq!(
                     input::classify_input(&page).unwrap(),
