@@ -1,6 +1,6 @@
 //! Parser tests over the shared feed fixtures in `<repo>/test-fixtures/`
-//! (task 14.2 of the `m1-feeds-core` change, feed-fetching spec "Parse
-//! response with feed-rs").
+//! (feed-fetching spec "Parse response with feed-rs"): every supported format
+//! gives the expected metadata and entries.
 //!
 //! Each fixture is loaded through [`metro_core::test_utils::load_fixture`] and
 //! parsed with the public [`metro_core::http::client::parse_feed`], exactly as the

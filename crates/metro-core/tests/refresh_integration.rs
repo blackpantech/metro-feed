@@ -1,6 +1,5 @@
-//! End-to-end tests of the refresh workflow (task 14 of the `m1-feeds-core`
-//! change; M1 exit criteria "50 feeds refreshed in parallel, 304s on second
-//! refresh"; refresh and pruning specs).
+//! End-to-end tests of the refresh workflow (M1 exit criteria "50 feeds
+//! refreshed in parallel, 304s on second refresh"; refresh and pruning specs).
 //!
 //! # What is exercised
 //!

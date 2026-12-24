@@ -114,7 +114,7 @@ fn per_feed_entry_fetcher() -> MockFetcher<impl FetchFn> {
 }
 
 // ---------------------------------------------------------------------------
-// 8.1 Worker pool, parallelism, dedup, progress, last_fetch
+// Worker pool, parallelism, dedup, progress, last_fetch
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -804,7 +804,7 @@ fn test_unknown_target_feed_is_not_found() {
 }
 
 // ---------------------------------------------------------------------------
-// 8.2 Feed metadata persistence
+// Feed metadata persistence
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1092,7 +1092,7 @@ fn test_not_modified_updates_last_fetch_only() {
 }
 
 // ---------------------------------------------------------------------------
-// 8.4 Backoff skip
+// Backoff skip
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1277,7 +1277,7 @@ fn test_failing_feed_is_never_deleted() {
 }
 
 // ---------------------------------------------------------------------------
-// 10.2 Post-refresh pruning (pruning spec)
+// Post-refresh pruning (pruning spec)
 // ---------------------------------------------------------------------------
 
 /// Unix seconds `days` days before now.
@@ -1330,7 +1330,7 @@ fn dated_fetcher(entries: Vec<(&'static str, Option<i64>)>) -> MockFetcher<impl 
 }
 
 /// Entries already outside the window are never inserted: they are neither
-/// counted as new nor reported as pruned (task 17.2).
+/// counted as new nor reported as pruned.
 #[test]
 fn test_refresh_skips_entries_older_than_default_window() {
     let mut conn = test_utils::test_conn();
