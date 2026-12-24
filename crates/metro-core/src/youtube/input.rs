@@ -441,6 +441,30 @@ mod tests {
         );
     }
 
+    /// The tabs are written out rather than read from [`CHANNEL_TABS`], so that
+    /// removing one from the constant fails the test.
+    #[test]
+    fn test_classify_root_name_followed_by_any_channel_tab() {
+        for tab in [
+            "about",
+            "channels",
+            "community",
+            "featured",
+            "live",
+            "playlists",
+            "podcasts",
+            "posts",
+            "releases",
+            "shorts",
+            "store",
+            "streams",
+            "videos",
+        ] {
+            let input = format!("https://www.youtube.com/foo/{tab}");
+            assert_all(&[&input], &legacy(LegacyKind::Root, "foo"));
+        }
+    }
+
     #[test]
     fn test_classify_unsupported_pages() {
         for (input, page) in [
@@ -456,6 +480,8 @@ mod tests {
                 "this YouTube page",
             ),
             ("https://www.youtube.com/feed", "this YouTube page"),
+            ("https://www.youtube.com/account", "this YouTube page"),
+            ("https://www.youtube.com/premium", "this YouTube page"),
             (
                 "https://www.youtube.com/results?search_query=foo",
                 "this YouTube page",
