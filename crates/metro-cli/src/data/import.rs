@@ -9,7 +9,8 @@
 //! `metro_core::interchange`.
 //!
 //! - **File**: read whole into memory, as import files are small. It is read
-//!   and parsed before any request is made, so a bad file costs nothing.
+//!   and parsed ([`read_import`]) before the database is opened and any
+//!   request is made, so a bad file costs nothing and creates nothing.
 //! - **`--format`**: `auto` recognizes the format by the content. A few valid
 //!   files have nothing to recognize, such as a Takeout file with only a
 //!   header or whose first channel id is damaged: they need the explicit
@@ -17,8 +18,8 @@
 //! - **`--folder`**: puts every feed in that feed folder, whatever the file
 //!   says. The folder is created if missing, unlike in `feeds add`: a
 //!   migration should not need preparation. A saved folder of that name does
-//!   not count. A blank name is refused up front, since the core would report
-//!   it once per item instead.
+//!   not count. The core's rules on names are applied while the arguments are
+//!   parsed, so a blank name is reported like any other bad flag.
 //! - **`--dry-run`**: fetches the new feeds and prints the same report, but
 //!   saves nothing.
 //! - **Progress**: a `Fetching feeds: 10/50` line on stderr, under the same
@@ -70,7 +71,7 @@
 //! | the file does not exist                                     | 3    |
 //! | the file cannot be read (a directory, no permission)        | 1    |
 //! | the file is damaged, or is not in the given `--format`      | 1    |
-//! | format not recognized or not supported, blank `--folder`    | 2    |
+//! | format not recognized or not supported, invalid `--folder`  | 2    |
 //!
 //! A dry run exits with the code the real import would.
 
@@ -88,10 +89,11 @@ use metro_core::{
     feed_sync::FeedFetcher,
     http::client::Fetcher,
     interchange::{
-        self, ImportFormat, ImportOptions, ImportProgress, ImportReport, ItemFailure, SkippedItem,
+        self, ImportFormat, ImportOptions, ImportProgress, ImportReport, ItemFailure, ParsedImport,
+        SkippedItem,
     },
     models::FeedId,
-    store::prune::DEFAULT_WINDOW_DAYS,
+    store::{folders, prune::DEFAULT_WINDOW_DAYS},
 };
 use rusqlite::Connection;
 
@@ -118,11 +120,22 @@ pub struct ImportArgs {
     #[arg(long, value_name = "FORMAT", default_value = "auto")]
     pub format: FormatChoice,
     /// Put every feed in this feed folder, created if missing, instead of the file's folders
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", value_parser = parse_folder_name)]
     pub folder: Option<String>,
     /// Print the report without saving anything; makes as many requests as the real import
     #[arg(long)]
     pub dry_run: bool,
+}
+
+/// Check the value of `--folder` with the rules of the core.
+///
+/// # Errors
+///
+/// Only the message, as for [`FormatChoice`].
+fn parse_folder_name(name: &str) -> Result<String, String> {
+    folders::validated_name(name)
+        .map(str::to_string)
+        .map_err(MetroError::into_message)
 }
 
 /// Value of `--format`.
@@ -154,7 +167,25 @@ impl FromStr for FormatChoice {
     }
 }
 
-/// Run `metro import` with the production HTTP fetcher.
+/// Read and parse the file of `metro import`, in the given or detected format.
+///
+/// It needs no database, so that a bad file is reported before one is created.
+///
+/// # Errors
+///
+/// See the module's exit-code table: a file that cannot be read, is damaged, or
+/// has no recognizable format.
+pub fn read_import(args: &ImportArgs) -> Result<ParsedImport, MetroError> {
+    let bytes = read_file(&args.file)?;
+    let format = match args.format {
+        FormatChoice::Auto => interchange::detect_format(&bytes)?,
+        FormatChoice::Given(format) => format,
+    };
+    interchange::parse_import(&bytes, format)
+}
+
+/// Run `metro import` with the production HTTP fetcher, on the subscriptions
+/// that [`read_import`] found in the file.
 ///
 /// `progress` receives the progress line when set (the caller decides when
 /// progress is appropriate: stderr is a terminal and `--json` is off).
@@ -165,36 +196,26 @@ impl FromStr for FormatChoice {
 /// [`MetroError::PartialSuccess`] is returned.
 pub fn run_import(
     args: &ImportArgs,
+    parsed: ParsedImport,
     conn: &mut Connection,
     output: &mut Output<'_>,
     progress: Option<&mut (dyn Write + Send)>,
 ) -> Result<(), MetroError> {
-    import(args, conn, output, &Fetcher::default(), progress)
+    import(args, parsed, conn, output, &Fetcher::default(), progress)
 }
 
 /// `import` with an injected fetcher, so tests never reach the network.
 fn import<F: FeedFetcher>(
     args: &ImportArgs,
+    parsed: ParsedImport,
     conn: &mut Connection,
     output: &mut Output<'_>,
     fetcher: &F,
     progress: Option<&mut (dyn Write + Send)>,
 ) -> Result<(), MetroError> {
-    let folder_override = args.folder.as_deref();
-    if folder_override.is_some_and(|name| name.trim().is_empty()) {
-        return Err(MetroError::Usage("--folder must not be blank".to_string()));
-    }
-
-    let bytes = read_file(&args.file)?;
-    let format = match args.format {
-        FormatChoice::Auto => interchange::detect_format(&bytes)?,
-        FormatChoice::Given(format) => format,
-    };
-    let parsed = interchange::parse_import(&bytes, format)?;
-
     let report = progress::run_with_line("Fetching feeds", progress, import_step, |events| {
         let options = ImportOptions {
-            folder_override,
+            folder_override: args.folder.as_deref(),
             dry_run: args.dry_run,
             progress: events,
         };
@@ -383,6 +404,10 @@ mod tests {
             (
                 &["import", "a", "--format", "csv"][..],
                 "unknown import format",
+            ),
+            (
+                &["import", "a", "--folder", " \t"][..],
+                "'--folder <NAME>': folder name must not be empty",
             ),
         ] {
             let error = try_parse(args).unwrap_err();
@@ -585,13 +610,10 @@ mod command_tests {
         fetcher: &MockFetcher,
     ) -> (String, Result<(), MetroError>) {
         let mut buf = Vec::new();
-        let result = import(
-            args,
-            conn,
-            &mut Output::new(&mut buf, format),
-            fetcher,
-            None,
-        );
+        let result = read_import(args).and_then(|parsed| {
+            let mut output = Output::new(&mut buf, format);
+            import(args, parsed, conn, &mut output, fetcher, None)
+        });
         (String::from_utf8(buf).unwrap(), result)
     }
 
@@ -953,14 +975,6 @@ mod command_tests {
     #[test]
     fn test_errors_before_the_import_make_no_request() {
         let cases = [
-            (
-                ImportArgs {
-                    folder: Some(" \t".to_string()),
-                    ..fixture("subscriptions.opml")
-                },
-                2,
-                "--folder",
-            ),
             (fixture("no-such-file.opml"), 3, "no-such-file.opml"),
             (args(&test_utils::fixtures_dir()), 1, "test-fixtures"),
             (
@@ -1021,7 +1035,16 @@ mod command_tests {
 
         let (mut out, mut progress) = (Vec::new(), Vec::new());
         let mut output = Output::new(&mut out, OutputFormat::Tabular);
-        import(&args, &mut conn, &mut output, &fetcher, Some(&mut progress)).unwrap();
+        let parsed = read_import(&args).unwrap();
+        import(
+            &args,
+            parsed,
+            &mut conn,
+            &mut output,
+            &fetcher,
+            Some(&mut progress),
+        )
+        .unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap(),
             "5 added, 0 skipped, 0 failed; 10 new entries\n"
@@ -1035,7 +1058,16 @@ mod command_tests {
         // Nothing to fetch the second time, so there is no line.
         let (mut out, mut progress) = (Vec::new(), Vec::new());
         let mut output = Output::new(&mut out, OutputFormat::Tabular);
-        import(&args, &mut conn, &mut output, &fetcher, Some(&mut progress)).unwrap();
+        let parsed = read_import(&args).unwrap();
+        import(
+            &args,
+            parsed,
+            &mut conn,
+            &mut output,
+            &fetcher,
+            Some(&mut progress),
+        )
+        .unwrap();
         assert_eq!(progress, b"");
     }
 }

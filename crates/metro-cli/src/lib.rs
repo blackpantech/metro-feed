@@ -216,9 +216,11 @@ fn dispatch(
             refresh::run_view(args, &conn, output)
         }
         Commands::Import(args) => {
+            // A bad file must not create a database, so it is read first.
+            let subscriptions = data::read_import(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
             let progress = progress.filter(|_| !cli.json);
-            data::run_import(args, &mut conn, output, progress)
+            data::run_import(args, subscriptions, &mut conn, output, progress)
         }
         Commands::Export(args) => {
             let mut conn = database::open(cli.db.as_deref())?;
@@ -870,7 +872,6 @@ mod end_to_end_tests {
             (&directory, &[][..], 1, "test-fixtures"),
             (&page, &[][..], 2, "--format"),
             (&opml, &["--format", "newpipe"][..], 1, "invalid JSON"),
-            (&opml, &["--folder", " "][..], 2, "--folder"),
         ] {
             let file = file.to_string_lossy();
             let run = metro(&db, &[&["import", file.as_ref()], flags].concat());
@@ -878,18 +879,19 @@ mod end_to_end_tests {
             assert_eq!(run.out, "", "{file} {flags:?}");
             assert!(run.err.starts_with("metro: "), "{}", run.err);
             assert!(run.err.contains(message), "{}", run.err);
+            assert!(!db.path().exists(), "{file} {flags:?}");
         }
-        assert_eq!(metro(&db, &["feeds", "list"]).out, "");
     }
 
     #[test]
-    fn test_import_unsupported_format_exits_2_end_to_end() {
+    fn test_import_flag_errors_exit_2_end_to_end() {
         let db = TempPath::new();
         let db_path = db.path().to_string_lossy();
-        let args = [
-            "metro", "--db", &db_path, "import", "subs", "--format", "pocket",
-        ];
-        assert_eq!(run(&args.map(OsString::from)), 2);
+        for (flag, value) in [("--format", "pocket"), ("--folder", " ")] {
+            let args = ["metro", "--db", &db_path, "import", "subs", flag, value];
+            assert_eq!(run(&args.map(OsString::from)), 2, "{flag}");
+            assert!(!db.path().exists(), "{flag}");
+        }
     }
 
     /// Paths and parse errors can hold control characters, which must not

@@ -44,7 +44,8 @@
 //!   duplicates or failures is not. Control characters in the item's folder,
 //!   such as a line break, are replaced by spaces: listings show them that way,
 //!   and the name must be one the user can type back. A name left blank counts
-//!   as no folder, like a blank title.
+//!   as no folder, like a blank title. A bad override is an error before any
+//!   request, since it is what the user asked for and not a flaw of the file.
 //! - **Duplicates** are skipped and reported with the feed they duplicate.
 //!   That feed is neither moved nor renamed. The database is always asked
 //!   through `store::feeds::find_feed_by_url`, which also recognizes a
@@ -85,14 +86,22 @@ use crate::{
 ///
 /// # Errors
 ///
-/// [`MetroError::Generic`] if a database operation fails or a worker thread
-/// cannot be spawned. Nothing is written then.
+/// - [`MetroError::Usage`] if [`ImportOptions::folder_override`] is not a valid
+///   folder name ([`folders::validated_name`]).
+/// - [`MetroError::Generic`] if a database operation fails or a worker thread
+///   cannot be spawned.
+///
+/// Nothing is written then.
 pub fn import_feeds<F: FeedFetcher>(
     conn: &mut Connection,
     fetcher: &F,
     parsed: ParsedImport,
     options: &ImportOptions<'_>,
 ) -> Result<ImportReport, MetroError> {
+    let folder_override = options
+        .folder_override
+        .map(folders::validated_name)
+        .transpose()?;
     let ParsedImport { items, failures } = parsed;
 
     let Plan {
@@ -102,7 +111,7 @@ pub fn import_feeds<F: FeedFetcher>(
         // One read transaction, so that every lookup sees the same database.
         // It ends with this block, before any request is made.
         let snapshot = conn.transaction()?;
-        plan_items(&snapshot, &items, options.folder_override)?
+        plan_items(&snapshot, &items, folder_override)?
     };
     let downloads = fetch_new_feeds(fetcher, new_feeds, options.progress)?;
     let outcomes = store_feeds(conn, downloads, options.dry_run)?;
@@ -148,6 +157,8 @@ struct NewFeed<'a> {
 }
 
 /// Decide what to do with each item, without writing anything.
+///
+/// `folder_override` is already validated.
 ///
 /// # Errors
 ///
@@ -195,13 +206,13 @@ fn plan_items<'a>(
 ///
 /// # Errors
 ///
-/// Returns [`MetroError::Usage`] for an invalid URL or folder name.
+/// Returns [`MetroError::Usage`] for an invalid URL or an overlong folder name.
 fn validate_item<'a>(
     item: &'a ImportItem,
     folder_override: Option<&'a str>,
 ) -> Result<NewFeed<'a>, MetroError> {
     let folder = match (folder_override, item.folder.as_deref()) {
-        (Some(name), _) => Some(Cow::Borrowed(folders::validated_name(name)?)),
+        (Some(name), _) => Some(Cow::Borrowed(name)),
         (None, Some(name)) => item_folder_name(name)?,
         (None, None) => None,
     };
@@ -487,6 +498,7 @@ mod tests {
             test_support::{self, MockFetcher},
         },
         models::{FeedKind, FolderKind},
+        store::folders::MAX_FOLDER_NAME_BYTES,
         test_utils::{self, TempPath},
     };
 
@@ -1466,23 +1478,28 @@ mod tests {
         assert_eq!(feed_folders(&conn), ["Unsorted"]);
     }
 
+    /// It is an error of the caller, even when there is nothing to import.
     #[test]
-    fn test_blank_folder_override_fails_every_item() {
+    fn test_invalid_folder_override_is_one_usage_error() {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
-        let options = ImportOptions {
-            folder_override: Some(" "),
-            ..ImportOptions::default()
-        };
+        let too_long = "x".repeat(MAX_FOLDER_NAME_BYTES + 1);
 
-        let report = import(
-            &mut conn,
-            &fetcher,
-            vec![in_folder(RSS_URL, "Tech"), item(ATOM_URL)],
-            &options,
-        );
+        for name in [" ", &too_long] {
+            for items in [vec![in_folder(RSS_URL, "Tech"), item(ATOM_URL)], Vec::new()] {
+                let parsed = ParsedImport {
+                    items,
+                    failures: Vec::new(),
+                };
+                let options = ImportOptions {
+                    folder_override: Some(name),
+                    ..ImportOptions::default()
+                };
+                let error = import_feeds(&mut conn, &fetcher, parsed, &options).unwrap_err();
+                assert!(matches!(error, MetroError::Usage(_)), "{error:?}");
+            }
+        }
 
-        assert_eq!(report.failed.len(), 2);
         assert_eq!(fetcher.calls(), []);
         assert_eq!(contents(&conn), [""; 0]);
     }

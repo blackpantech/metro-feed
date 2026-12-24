@@ -383,7 +383,7 @@ The system SHALL expose `metro import <file> [--format auto|opml|newpipe|takeout
 
 #### Scenario: Missing or unreadable file
 - **WHEN** `metro import missing.opml` is run for a file that does not exist
-- **THEN** the command exits with code 3, and with code 1 for a file that exists but cannot be read
+- **THEN** the command exits with code 3, and with code 1 for a file that exists but cannot be read, and no database is created
 
 #### Scenario: Import path that is not Unicode
 - **WHEN** `metro import <file>` is run on Linux with a path whose bytes are not valid UTF-8
@@ -395,7 +395,7 @@ The system SHALL expose `metro import <file> [--format auto|opml|newpipe|takeout
 
 #### Scenario: Blank folder override
 - **WHEN** `metro import <file> --folder " "` is run
-- **THEN** the command exits with code 2 and no request is made
+- **THEN** the command exits with code 2, no request is made and no database is created
 
 #### Scenario: Folder override naming a saved folder
 - **WHEN** `metro import <file> --folder Reading` is run and `Reading` exists only as a saved folder

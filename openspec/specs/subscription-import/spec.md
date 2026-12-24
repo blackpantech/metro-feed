@@ -198,7 +198,7 @@ Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicali
 - **THEN** it is skipped and stays in its current folder
 
 ### Requirement: Import folders
-Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and, when missing, created with the first feed stored in them; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. Control characters in a per-item folder name SHALL be replaced by spaces, as listings show them, so the stored name can be typed back. A per-item folder name that is blank after that and trimming SHALL count as no folder.
+Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and, when missing, created with the first feed stored in them; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. Control characters in a per-item folder name SHALL be replaced by spaces, as listings show them, so the stored name can be typed back. A per-item folder name that is blank after that and trimming SHALL count as no folder. A folder override that is not a valid folder name (see folder-management) SHALL be a usage error for the whole import, before any request.
 
 #### Scenario: Folder reused case-insensitively
 - **WHEN** a file's folder is `tech` and a `Tech` feed folder exists
@@ -211,6 +211,10 @@ Items without a folder SHALL go to the default `Unsorted` feed folder. Folders S
 #### Scenario: Blank folder name
 - **WHEN** a file's folder name is empty or holds only spaces and control characters
 - **THEN** its items go into the default folder
+
+#### Scenario: Blank folder override
+- **WHEN** a file is imported with a blank folder override
+- **THEN** one usage error is returned, no request is made and nothing is written
 
 #### Scenario: Folder without a stored feed
 - **WHEN** every item of a missing folder is a duplicate or fails

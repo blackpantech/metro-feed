@@ -14,4 +14,4 @@ mod export;
 mod import;
 
 pub use export::{ExportArgs, run_export};
-pub use import::{ImportArgs, run_import};
+pub use import::{ImportArgs, read_import, run_import};
