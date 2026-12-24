@@ -10,6 +10,10 @@
 //!   identity of a channel: handles and legacy names can change.
 //! - `input`: [`classify_input`] tells what the user typed ([`YoutubeInput`]).
 //!   A handle or legacy name must still be resolved to an id from its page.
+//! - `feed_url`: one canonical feed URL per channel
+//!   ([`canonical_feed_url`]), the way back to the id
+//!   ([`channel_id_from_feed_url`]), and the page URLs ([`channel_url`],
+//!   [`page_url`]).
 //!
 //! # Recognized hosts
 //!
@@ -18,7 +22,11 @@
 //! only serves video links. Any other host is not `YouTube`.
 
 mod channel;
+mod feed_url;
 mod input;
 
 pub use channel::ChannelId;
+pub use feed_url::{
+    ChannelPage, canonical_feed_url, channel_id_from_feed_url, channel_url, page_url,
+};
 pub use input::{LegacyKind, YoutubeInput, classify_input};

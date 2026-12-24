@@ -41,7 +41,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core youtube::`; `cargo test -p metro-core url::` unchanged.
 - **Done when**: every variant round-trips to the canonical form and playlist feeds are not recognized.
 
-- [ ] 4.1 Implement `canonical_feed_url`, `channel_id_from_feed_url` (any scheme, `youtube.com` / `www.` / `m.` host, extra parameters in any order), `channel_url`, and `page_url` (percent-encoded handle or legacy name, used by the resolver) — verify the round-trip, variant, playlist and Unicode-handle tests
+- [x] 4.1 Implement `canonical_feed_url`, `channel_id_from_feed_url` (any scheme, `youtube.com` / `www.` / `m.` host, extra parameters in any order), `channel_url`, and `page_url` (percent-encoded handle or legacy name, used by the resolver) — verify the round-trip, variant, playlist and Unicode-handle tests
 
 ## 5. `feat: adding the media description summary fallback`
 
