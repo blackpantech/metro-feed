@@ -44,9 +44,10 @@
 //! pages that advertise both RSS and Atom return whichever appears first in
 //! the markup. Relative `href` values are resolved against the URL of the
 //! response after redirects, which is what a browser would do. Accepted
-//! feed URLs are normalized with [`url::normalize_url`] so they match the form
-//! stored by the feed management API. The body is decoded as UTF-8 for the
-//! scan, replacing invalid sequences.
+//! feed URLs get the generic normalization of [`url::normalize_url`]. This is
+//! not always the stored form: the store applies its own feed-specific
+//! normalization when the feed is subscribed. The body is decoded as UTF-8 for
+//! the scan, replacing invalid sequences.
 //!
 //! # Errors
 //!

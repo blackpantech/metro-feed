@@ -1,7 +1,8 @@
 //! Test helpers shared by the refresh and subscribe tests.
 //!
-//! Provides a [`MockFetcher`] implementing [`FeedFetcher`] (so no test hits
-//! the network), builders for canned [`FetchResult`]s, and small database
+//! Provides a [`MockFetcher`] implementing [`FeedFetcher`] and a
+//! [`MockResolver`] implementing [`ChannelResolver`] (so no test hits the
+//! network), builders for canned [`FetchResult`]s, and small database
 //! helpers.
 
 use std::{
@@ -20,9 +21,13 @@ use crate::{
     MetroError,
     db::{self, migrations},
     feed_sync::FeedFetcher,
-    http::client::{FetchResult, FetchStatus},
+    http::{
+        client::{FetchResult, FetchStatus},
+        youtube::ChannelResolver,
+    },
     models::{FeedId, FeedKind},
     parse::{FeedMetadata, FetchedEntry},
+    youtube::{self, ChannelId, ChannelPage},
 };
 
 /// One recorded call to [`MockFetcher::fetch`].
@@ -97,6 +102,42 @@ where
         let result = (self.respond)(url, etag, last_modified);
         self.in_flight.fetch_sub(1, Ordering::SeqCst);
         result
+    }
+}
+
+/// A channel resolver answering from a closure and recording its calls.
+pub(crate) struct MockResolver<R> {
+    respond: R,
+    calls: Mutex<Vec<String>>,
+}
+
+impl<R> MockResolver<R>
+where
+    R: Fn(ChannelPage<'_>) -> Result<ChannelId, MetroError>,
+{
+    /// Build a mock answering every resolution with `respond(page)`.
+    pub(crate) fn new(respond: R) -> Self {
+        Self {
+            respond,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Paths of the pages asked for (`/@foo`, `/c/foo`, `/user/foo`), in
+    /// call order. Its length is the number of requests a real resolver would
+    /// have made.
+    pub(crate) fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl<R> ChannelResolver for MockResolver<R>
+where
+    R: Fn(ChannelPage<'_>) -> Result<ChannelId, MetroError>,
+{
+    fn resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
+        self.calls.lock().unwrap().push(youtube::page_url("", page));
+        (self.respond)(page)
     }
 }
 
@@ -196,4 +237,28 @@ pub(crate) fn atom_result() -> FetchResult {
     result.etag = Some("\"atom-v1\"".to_string());
     result.last_modified = Some("Fri, 02 Jan 2026 00:00:00 GMT".to_string());
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::youtube::LegacyKind;
+
+    #[test]
+    fn test_mock_resolver_records_calls_and_answers() {
+        let resolver = MockResolver::new(|page| match page {
+            ChannelPage::Handle(_) => "UCmetroFixtureChannel001".parse(),
+            ChannelPage::LegacyName { .. } => Err(MetroError::NotFound("gone".to_string())),
+        });
+
+        let found = resolver.resolve(ChannelPage::Handle("foo")).unwrap();
+        let missing = resolver.resolve(ChannelPage::LegacyName {
+            kind: LegacyKind::User,
+            name: "bar",
+        });
+
+        assert_eq!(found.as_str(), "UCmetroFixtureChannel001");
+        assert!(matches!(missing, Err(MetroError::NotFound(_))));
+        assert_eq!(resolver.calls(), ["/@foo", "/user/bar"]);
+    }
 }

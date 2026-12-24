@@ -7,11 +7,12 @@
 //! - [`db`]: how we connect (open, pragmas, migrations, row decoders).
 //! - [`store`]: what we persist and the rules on it (folders, feeds, entries,
 //!   pruning).
-//! - [`http`]: how we talk to the network (the fetch client, autodiscovery).
+//! - [`http`]: how we talk to the network (the fetch client, autodiscovery,
+//!   `YouTube` channel resolution).
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
 //! - [`url`]: feed URL normalization, with no I/O.
-//! - [`youtube`]: channel ids, input classification and channel URLs, with no
-//!   I/O.
+//! - [`youtube`]: channel ids, input classification, channel URLs and reading
+//!   the id from a channel page, with no I/O.
 //! - [`feed_sync`]: getting fetched data into the database (refresh,
 //!   subscribe, dedup, backoff).
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.

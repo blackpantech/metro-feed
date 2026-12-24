@@ -73,7 +73,14 @@ The spike was a throwaway probe built on the production `Fetcher` settings (`USE
 - `consent-page.html`: a modelled consent form with no marker.
 - `videos.xml`: a Short with an empty description, and two regular videos with descriptions, one containing escaped characters.
 
-**Spike limits**: one large channel, one EU location, one run. A re-run against a small channel and, if possible, a non-EU network is planned before the resolver work closes.
+**Spike limits**: one large channel, one EU location, one run. The re-check below adds a second, very small channel.
+
+**Live re-check (2026-12-24)**: `HttpChannelResolver::default()` resolved the handle of a very small community channel (no video in its feed), from the same EU (FR) network, in three requests in total.
+- The handle resolved in one request (about 0.3 s). The resolved id's Atom feed has a title matching the handle, and a `/channel/` site URL with the same id.
+- With `SOCS=CAI` the page is still a direct `200` with no redirect. It weighs about 0.93 MB, so the size depends on the channel.
+- All four markers are present and agree, each exactly once: the canonical link, the RSS link and the identifier meta at ~0.88 MB, after the first `</head>` (~0.83 MB), and `externalId` at ~0.90 MB.
+- `channelId` is still absent; two `browseId` keys hold `UC…` values.
+- Non-EU network: environment limitation, none was available.
 
 ### Other findings that shape the design
 
@@ -162,7 +169,7 @@ The `parse.rs` module docs record both rules.
 - A `Network { status }` variant: changes the error contract.
 
 ### D7: `ChannelResolver` in `http/youtube.rs`, extraction in `youtube/page.rs`
-**Chosen**: `http/youtube.rs` holds a `ChannelResolver` trait (`resolve(&self, input: &ChannelQuery) -> Result<ChannelId, MetroError>`, for a `Handle` or `LegacyName`) and `HttpChannelResolver { fetcher, base_url }`. The resolver:
+**Chosen**: `http/youtube.rs` holds a `ChannelResolver` trait (`resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError>`; `ChannelPage` comes from `youtube/` and already covers exactly a handle or a legacy name, so no separate query type is needed) and `HttpChannelResolver { fetcher, base_url }`. The resolver:
 - uses `discovery_config()` limits (15 s overall) and `Default` with `https://www.youtube.com`;
 - makes one `get_with(page_url, &[("Cookie", "SOCS=CAI")])`;
 - maps errors:
@@ -356,7 +363,7 @@ Characters XML 1.0 forbids are removed before escaping. `export.rs` builds the t
 | `crates/metro-core/src/feed_sync/subscribe.rs` | Modify | Subscribe | `normalize_feed_url`; resolver parameter and YouTube routing in `subscribe_url`; uses the shared new-feed write path; flow docs | D3, D8, D16 | Signature change ripples to the CLI |
 | `crates/metro-core/src/feed_sync/test_support.rs` | Modify | Test support | A `MockResolver` with call counting | D8 | None |
 | `crates/metro-core/src/http/client.rs` | Modify | Fetcher | `HttpResponse`, `Fetcher::get_with`, header list in `request` | D6 | Touches the refresh request path |
-| `crates/metro-core/src/http/youtube.rs` | Create (new path) | Resolver | `ChannelQuery`, `ChannelResolver`, `HttpChannelResolver`, consent check, error mapping | D7 | Live YouTube behaviour |
+| `crates/metro-core/src/http/youtube.rs` | Create (new path) | Resolver | `ChannelResolver` (takes the `ChannelPage<'_>` of `youtube/`, which already covers exactly a handle or a legacy name), `HttpChannelResolver`, consent check, error mapping | D7 | Live YouTube behaviour |
 | `crates/metro-core/src/http/mod.rs` | Modify | HTTP module | `pub mod youtube;` and a doc line | `CLAUDE.md` layout | None |
 | `crates/metro-core/src/store/folders.rs` | Modify | Folder store | Transaction-scoped `ensure_default_in` / `find_or_create_feed_folder_in`, reused by the public functions | D10 | Must keep the current public behaviour |
 | `crates/metro-core/src/interchange/mod.rs` | Create (new path) | Interchange | Docs, `mod`s, `pub use` | D9 | None |
