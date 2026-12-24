@@ -1,0 +1,31 @@
+{
+  "app_version": "0.27.6",
+  "app_version_int": 1003,
+  "subscriptions": [
+    {
+      "service_id": 0,
+      "url": "https://www.youtube.com/channel/UCmetroFixtureChannel001",
+      "name": "Metro Fixture Channel"
+    },
+    {
+      "service_id": 1,
+      "url": "https://sounds.example.com/fixture-artist",
+      "name": "Fixture Artist"
+    },
+    {
+      "service_id": 0,
+      "url": "https://www.youtube.com/channel/UCmetroFixtureChannel002",
+      "name": "Café \"Réseau\" & Friends 🚇"
+    },
+    {
+      "service_id": 0,
+      "url": "https://www.youtube.com/channel/UCtooShort",
+      "name": "Broken Channel"
+    },
+    {
+      "service_id": 0,
+      "url": "http://m.youtube.com/channel/UCmetro_Fixture-Chan-003",
+      "name": "Mobile Channel"
+    }
+  ]
+}

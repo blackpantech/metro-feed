@@ -222,7 +222,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils interchange::`.
 - **Done when**: every NewPipe scenario passes and the imported feeds have kind `youtube`.
 
-- [ ] 21.1 Implement `parse_newpipe` with `serde_json` (unknown fields ignored, `service_id == 0` + channel id → canonical URL titled with `name`, other services and id-less YouTube URLs → failed items, missing `subscriptions` → `Generic`) — verify tests on the fixture and inline cases (missing `name`, extra fields, `http://` and `m.youtube.com` URLs, empty array, invalid JSON, wrong types) and parse → `import_feeds` with `MockFetcher` serving `youtube/videos.xml` (kind `youtube`)
+- [x] 21.1 Implement `parse_newpipe` with `serde_json` (unknown fields ignored, `service_id == 0` + channel id → canonical URL titled with `name`, other services and id-less YouTube URLs → failed items, missing `subscriptions` → `Generic`) — verify tests on the fixture and inline cases (missing `name`, extra fields, `http://` and `m.youtube.com` URLs, empty array, invalid JSON, wrong types) and parse → `import_feeds` with `MockFetcher` serving `youtube/videos.xml` (kind `youtube`)
 
 ## 22. `feat: adding the Takeout import parser`
 

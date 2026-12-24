@@ -12,13 +12,20 @@
 //!
 //! The formats:
 //!
+//! - `newpipe`: [`parse_newpipe`], `NewPipe` subscription exports (JSON).
 //! - `opml`: [`parse_opml`], OPML 1.0 and 2.0.
 //!
 //! `text` is not a format: it holds the text handling the parsers share.
 
+mod newpipe;
 mod opml;
 mod text;
 
+#[expect(
+    unused_imports,
+    reason = "used once imports detect the format of the file they are given"
+)]
+pub use newpipe::parse_newpipe;
 #[expect(
     unused_imports,
     reason = "used once imports detect the format of the file they are given"
