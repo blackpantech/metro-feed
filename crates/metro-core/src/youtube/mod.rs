@@ -14,6 +14,8 @@
 //!   ([`canonical_feed_url`]), the way back to the id
 //!   ([`channel_id_from_feed_url`]), and the page URLs ([`channel_url`],
 //!   [`page_url`]).
+//! - `page`: [`extract_channel_id`] reads the id from the HTML of a channel
+//!   page.
 //!
 //! # Recognized hosts
 //!
@@ -24,9 +26,11 @@
 mod channel;
 mod feed_url;
 mod input;
+mod page;
 
 pub use channel::ChannelId;
 pub use feed_url::{
     ChannelPage, canonical_feed_url, channel_id_from_feed_url, channel_url, page_url,
 };
 pub use input::{LegacyKind, YoutubeInput, classify_input};
+pub use page::extract_channel_id;

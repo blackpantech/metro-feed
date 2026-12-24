@@ -114,7 +114,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils youtube::` (the fixture tests need the feature).
 - **Done when**: every marker is tested alone, in precedence, with invalid values, and against the fixtures.
 
-- [ ] 11.1 Implement `extract_channel_id(html) -> Option<ChannelId>`: canonical link `/channel/` path, `itemprop="identifier"`, the RSS alternate `channel_id`, then a whole-body `"externalId":"` scan; invalid values fall through; document the order and the excluded keys (`browseId`, `channelId`, free-form `UC…`) in the module docs — verify tests on `youtube/channel-page.html` (expected id), on a page whose markers hold two different valid ids (the canonical link wins), on variants with earlier markers removed, with an invalid canonical value, on a decoy-only page, and on `youtube/consent-page.html` (`None`)
+- [x] 11.1 Implement `extract_channel_id(html) -> Option<ChannelId>`: canonical link `/channel/` path, `itemprop="identifier"`, the RSS alternate `channel_id`, then a whole-body `"externalId":"` scan; invalid values fall through; document the order and the excluded keys (`browseId`, `channelId`, free-form `UC…`) in the module docs — verify tests on `youtube/channel-page.html` (expected id), on a page whose markers hold two different valid ids (the canonical link wins), on variants with earlier markers removed, with an invalid canonical value, on a decoy-only page, and on `youtube/consent-page.html` (`None`)
 
 ## 12. `feat: adding the YouTube channel resolver`
 
