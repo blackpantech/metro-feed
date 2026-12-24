@@ -1,4 +1,9 @@
-//! Configuration loading for Metro.
+//! Configuration loading for Metro, and the platform directories it uses.
+//!
+//! The config file and the database live in a per-application directory
+//! ([`APP_DIR_NAME`]) under the platform config and data roots. Debug builds
+//! use their own directory, so they never touch the feeds of an installed
+//! `metro`.
 
 use std::{fs, path::PathBuf};
 
@@ -10,8 +15,17 @@ use crate::MetroError;
 /// Name of the per-application directory under the platform config and data
 /// roots (`$XDG_CONFIG_HOME/metro`, `$XDG_DATA_HOME/metro`, …).
 ///
-/// It matches the binary name, not the project name (MVP spec decision 13).
-pub const APP_DIR_NAME: &str = "metro";
+/// Release builds use `metro`: it matches the binary name, not the project
+/// name. Debug builds (`cargo run`, `cargo test`, `target/debug/metro`) use
+/// `metro-dev`, because a build in progress must not change or migrate the
+/// data of the installed app. The build type decides on its own, so there is
+/// nothing to set up or forget; a release build run from the repository
+/// (`cargo run --release`) does open the real data.
+pub const APP_DIR_NAME: &str = if cfg!(debug_assertions) {
+    "metro-dev"
+} else {
+    "metro"
+};
 
 /// Metro configuration.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -28,7 +42,10 @@ pub struct Config {
 impl Config {
     /// Get the config directory path using the `directories` crate.
     ///
-    /// Config dir name: `metro` (matches the binary name, not project name).
+    /// Resolves to `$XDG_CONFIG_HOME/metro` (or `~/.config/metro`) on Linux,
+    /// `~/Library/Application Support/metro` on macOS and `%APPDATA%/metro` on
+    /// Windows, with `metro-dev` instead of `metro` in debug builds (see
+    /// [`APP_DIR_NAME`]).
     #[must_use]
     pub fn config_dir() -> Option<PathBuf> {
         BaseDirs::new().map(|d| d.config_dir().join(APP_DIR_NAME))
@@ -38,7 +55,8 @@ impl Config {
     ///
     /// Holds the SQLite database. Resolves to `$XDG_DATA_HOME/metro` (or
     /// `~/.local/share/metro`) on Linux, `~/Library/Application Support/metro`
-    /// on macOS and `%APPDATA%/metro` on Windows.
+    /// on macOS and `%APPDATA%/metro` on Windows, with `metro-dev` instead of
+    /// `metro` in debug builds (see [`APP_DIR_NAME`]).
     #[must_use]
     pub fn data_dir() -> Option<PathBuf> {
         BaseDirs::new().map(|d| d.data_dir().join(APP_DIR_NAME))
@@ -104,19 +122,30 @@ impl Config {
 mod tests {
     use super::*;
 
+    // Literal names, so that a debug and a release test run each check their
+    // own branch of `APP_DIR_NAME`.
+    #[cfg(debug_assertions)]
+    const EXPECTED_DIR_NAME: &str = "metro-dev";
+    #[cfg(not(debug_assertions))]
+    const EXPECTED_DIR_NAME: &str = "metro";
+
     #[test]
     fn test_config_dir_name() {
-        // Verify config dir uses "metro" not "metro-feed"
-        let dir = Config::config_dir();
-        assert!(dir.is_some());
-        let dir_path = dir.unwrap();
-        assert!(dir_path.ends_with("metro"));
+        let dir = Config::config_dir().unwrap();
+        assert!(dir.ends_with(EXPECTED_DIR_NAME), "{}", dir.display());
+    }
+
+    #[test]
+    fn test_config_path() {
+        let path = Config::config_path().unwrap();
+        let expected = PathBuf::from(EXPECTED_DIR_NAME).join("config.toml");
+        assert!(path.ends_with(expected), "{}", path.display());
     }
 
     #[test]
     fn test_data_dir_name() {
-        let dir = Config::data_dir();
-        assert!(dir.is_some_and(|d| d.ends_with(APP_DIR_NAME)));
+        let dir = Config::data_dir().unwrap();
+        assert!(dir.ends_with(EXPECTED_DIR_NAME), "{}", dir.display());
     }
 
     #[test]

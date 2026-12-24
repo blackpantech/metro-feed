@@ -69,7 +69,7 @@ pub struct Cli {
     #[arg(long = "json", global = true)]
     pub json: bool,
 
-    /// Database file to use instead of the default `<data dir>/metro/metro.db`
+    /// Database file to use instead of the default `metro.db` in the data directory
     #[arg(long = "db", global = true, value_name = "PATH")]
     pub db: Option<PathBuf>,
 

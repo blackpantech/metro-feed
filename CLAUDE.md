@@ -46,7 +46,7 @@ All product logic lives in `metro-core`; `metro-cli` and `metro-tui` are thin fr
 
 ### metro-core modules (M1)
 
-- **`config.rs`** — config loading. Config directory name is `metro` (not `metro-feed`), resolved via the `directories` crate → `$XDG_CONFIG_HOME/metro` on Linux, `~/Library/Application Support/metro` on macOS, `%APPDATA%/metro` on Windows.
+- **`config.rs`** — config loading. Config directory name is `metro` (not `metro-feed`), resolved via the `directories` crate → `$XDG_CONFIG_HOME/metro` on Linux, `~/Library/Application Support/metro` on macOS, `%APPDATA%/metro` on Windows. Debug builds use `metro-dev` instead of `metro`, for the data directory (the database) as well (`APP_DIR_NAME`).
 - **`error.rs`** — single `MetroError` enum; the variant determines the process exit code (`Usage` for bad input/URLs, `NotFound`, `Network` for transport/HTTP failures, `Generic` for unparsable bodies, `PartialSuccess`). Pick variants accordingly — they are user-visible contracts.
 Modules are grouped by concern, with one-way dependencies `feed_sync/` → `http/` / `parse.rs` / `store/` → `db/` / `url.rs` / `models/`:
 
@@ -120,6 +120,7 @@ Commit messages follow the `feat: adding <thing>` style seen in history.
 
 ## Gotchas
 
+- Debug builds (`cargo run`, `target/debug/metro`) keep their database and config in `metro-dev`, apart from the installed app. `cargo run --release` opens the **real** data in `metro`: pass `--db <path>` there.
 - `metro --help` and `metro --version` route through clap **even with no subcommand** (`metro --help` invokes the CLI; `metro` alone invokes the TUI stub).
 - CLI global flags `-v/--verbose` and `--log` are accepted since M0 but still inert (not wired up yet); `--json` and `--db` are live.
 - `metro-core` has a `url` module and depends on the `url` crate. A file that imports the module (`use crate::url;`, to call `url::normalize_url()`) must import the crate's types with a leading `::` (`use ::url::Url;`), or the name `url` is ambiguous.

@@ -57,7 +57,7 @@ One local database, one config file, one snappy TUI. No server, no account, no m
 | 10 | Reader images | **No images** in the MVP (rendered as `[image: alt]`). Terminal image rendering is a post-MVP idea. |
 | 11 | Workspace topology | **4 crates with dispatcher**: `metro` (bin), `metro-cli` (lib), `metro-tui` (lib), `metro-core` (lib). No `default-members`. |
 | 12 | Schema freeze point | v001 schema is revisable in place until v0.5 release at M4. From M5, changes are real v002+ migrations. |
-| 13 | Config directory | Uses `directories` crate, config dir name: `metro` (matches binary, not project name). |
+| 13 | Config directory | Uses `directories` crate, config dir name: `metro` (matches binary, not project name). Same name for the data directory. Debug builds use `metro-dev` for both, so they never touch the data of the installed app. |
 | 14 | Global flags | `--log` flag accepted from M0, inert until M1. Semantics pinned before M4. |
 
 ## 4. Principles and non-functional targets

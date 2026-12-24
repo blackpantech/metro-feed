@@ -7,7 +7,9 @@
 //!   so callers get a connection every core API can use.
 //! - [`resolve_path`] / [`default_path`] decide *which* file to open: an
 //!   explicit override (the CLI's `--db <path>` global flag) wins, otherwise
-//!   `metro.db` in the platform data directory ([`Config::data_dir`]).
+//!   `metro.db` in the platform data directory ([`Config::data_dir`]), which
+//!   is `metro-dev` in debug builds and `metro` in release builds, so
+//!   a debug build never opens the database of the installed app by default.
 
 use std::{
     fs,
@@ -151,9 +153,15 @@ mod tests {
     }
 
     #[test]
-    fn test_default_path_file_name() {
-        let path = default_path().unwrap();
-        assert!(path.ends_with(DB_FILE_NAME));
+    fn test_default_path_depends_on_build_type() {
+        let expected = if cfg!(debug_assertions) {
+            "metro-dev/metro.db"
+        } else {
+            "metro/metro.db"
+        };
+        let path = resolve_path(None).unwrap();
+        assert!(path.ends_with(expected), "{}", path.display());
+        assert_eq!(default_path(), Some(path));
     }
 
     #[test]
