@@ -67,12 +67,13 @@
 
 use std::time::Duration;
 
+use ::url::Url;
 use ureq::{Agent, Body, ResponseExt, http::Response};
-use url::Url;
 
 use crate::{
     MetroError,
     parse::{self, FeedMetadata, FetchedEntry},
+    url,
 };
 
 /// Default connect timeout for feed requests.
@@ -439,7 +440,7 @@ impl Fetcher {
         url: &str,
         headers: &[(&str, &str)],
     ) -> Result<(Url, Response<Body>), MetroError> {
-        let target = parse_feed_url(url)?;
+        let target = url::parse_http_url(url)?;
 
         let mut request = self.agent.get(target.as_str());
         for &(name, value) in headers {
@@ -486,37 +487,6 @@ pub fn fetch_feed(
     last_modified: Option<&str>,
 ) -> Result<FetchResult, MetroError> {
     Fetcher::default().fetch(url, etag, last_modified)
-}
-
-/// Parse and validate an absolute `http(s)` feed URL.
-///
-/// # Errors
-///
-/// Returns [`MetroError::Usage`] for empty input, unparsable URLs, non-`http`
-/// schemes, and URLs without a host.
-fn parse_feed_url(raw: &str) -> Result<Url, MetroError> {
-    let input = raw.trim();
-    if input.is_empty() {
-        return Err(MetroError::Usage("feed URL must not be empty".to_string()));
-    }
-
-    let url = Url::parse(input)
-        .map_err(|error| MetroError::Usage(format!("invalid feed URL {input:?}: {error}")))?;
-
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(MetroError::Usage(format!(
-            "unsupported feed URL scheme {:?}: only http and https are supported",
-            url.scheme()
-        )));
-    }
-
-    if url.host_str().is_none() {
-        return Err(MetroError::Usage(format!(
-            "invalid feed URL {input:?}: the URL has no host"
-        )));
-    }
-
-    Ok(url)
 }
 
 /// Map a `ureq` failure to a network error with request context.

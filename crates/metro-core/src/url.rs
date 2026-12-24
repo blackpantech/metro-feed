@@ -22,6 +22,14 @@
 //! message. Default ports are intentionally left in place: they are harmless
 //! for deduplication and removing them would diverge from the specified
 //! normalization rules.
+//!
+//! # URLs to request
+//!
+//! [`parse_http_url`] is the check every HTTP request goes through, with the
+//! WHATWG parser of the `url` crate; [`is_http`] is its scheme rule alone, for
+//! a URL that is already parsed.
+
+use ::url::Url;
 
 use crate::MetroError;
 
@@ -258,6 +266,37 @@ pub fn normalize_url(raw: &str) -> Result<String, MetroError> {
     Ok(normalized)
 }
 
+/// Parse an absolute `http(s)` URL, ignoring surrounding whitespace.
+///
+/// The result always has a host: the parser refuses an `http(s)` URL without
+/// one.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Usage`] for empty input, URLs that fail to parse, and
+/// URLs whose scheme is not `http` or `https`.
+pub(crate) fn parse_http_url(raw: &str) -> Result<Url, MetroError> {
+    let input = raw.trim();
+    if input.is_empty() {
+        return Err(MetroError::Usage("the URL must not be empty".to_string()));
+    }
+
+    let url = Url::parse(input)
+        .map_err(|error| MetroError::Usage(format!("invalid URL {input:?}: {error}")))?;
+    if !is_http(&url) {
+        return Err(MetroError::Usage(format!(
+            "unsupported URL scheme {:?} in {input:?}: only http and https are supported",
+            url.scheme()
+        )));
+    }
+    Ok(url)
+}
+
+/// Return `true` when `url` uses `http` or `https`.
+pub(crate) fn is_http(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+}
+
 /// Lowercased host and origin of an absolute `http(s)` URL.
 ///
 /// Used to derive placeholder metadata for a feed that has not declared its
@@ -286,6 +325,31 @@ pub(crate) fn url_origin(raw: &str) -> Result<UrlOrigin, MetroError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_parse_http_url_trims_and_accepts_http_and_https() {
+        for (raw, parsed) in [
+            (" https://example.com/feed ", "https://example.com/feed"),
+            ("HTTP://Example.com", "http://example.com/"),
+        ] {
+            assert_eq!(parse_http_url(raw).unwrap().as_str(), parsed);
+        }
+    }
+
+    #[test]
+    fn test_parse_http_url_refuses_anything_else() {
+        for (raw, message) in [
+            (" ", "must not be empty"),
+            ("example.com/feed", "invalid URL"),
+            ("https://", "empty host"),
+            ("http:///", "empty host"),
+            ("ftp://example.com/feed", "unsupported URL scheme \"ftp\""),
+        ] {
+            let error = parse_http_url(raw).unwrap_err();
+            assert!(matches!(error, MetroError::Usage(_)), "{raw:?}: {error:?}");
+            assert!(error.to_string().contains(message), "{raw:?}: {error}");
+        }
+    }
 
     #[test]
     fn test_normalize_url_lowercases_scheme_and_host() {

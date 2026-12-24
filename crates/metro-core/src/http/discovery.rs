@@ -82,7 +82,6 @@
 
 use std::time::Duration;
 
-use ::url::Url;
 use scraper::{Html, Selector};
 
 use crate::{
@@ -181,8 +180,6 @@ impl HttpDiscoverer {
 
 impl FeedDiscoverer for HttpDiscoverer {
     fn discover(&self, url: &str) -> Result<Discovery, MetroError> {
-        // Validated here for the homepage-specific usage messages.
-        parse_http_url(url)?;
         let document = self.fetcher.get(url)?;
         classify(document, url.trim())
     }
@@ -245,39 +242,6 @@ fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery,
     )))
 }
 
-/// Parse and validate an absolute `http(s)` URL.
-///
-/// # Errors
-///
-/// Returns [`MetroError::Usage`] for empty input, URLs that fail to parse, and
-/// URLs whose scheme is not `http` or `https`.
-fn parse_http_url(raw: &str) -> Result<Url, MetroError> {
-    let input = raw.trim();
-    if input.is_empty() {
-        return Err(MetroError::Usage(
-            "homepage URL must not be empty".to_string(),
-        ));
-    }
-
-    let url = Url::parse(input)
-        .map_err(|error| MetroError::Usage(format!("invalid homepage URL {input:?}: {error}")))?;
-
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(MetroError::Usage(format!(
-            "unsupported homepage URL scheme {:?}: only http and https are supported",
-            url.scheme()
-        )));
-    }
-
-    if url.host_str().is_none() {
-        return Err(MetroError::Usage(format!(
-            "invalid homepage URL {input:?}: the URL has no host"
-        )));
-    }
-
-    Ok(url)
-}
-
 /// Return `true` when a media type matches one of `supported`.
 ///
 /// Parameters such as `; charset=utf-8` are ignored and the comparison is
@@ -299,7 +263,7 @@ fn matches_media_type(value: &str, supported: &[&str]) -> bool {
 /// Returns [`MetroError::Usage`] if `base_url` is not an absolute `http(s)`
 /// URL and [`MetroError::Generic`] if the `link` selector cannot be built.
 fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroError> {
-    let base = parse_http_url(base_url)?;
+    let base = url::parse_http_url(base_url)?;
     let selector = Selector::parse("link")
         .map_err(|error| MetroError::Generic(format!("failed to build HTML selector: {error}")))?;
     let document = Html::parse_document(html);
@@ -333,7 +297,7 @@ fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroErro
         let Ok(resolved) = base.join(href) else {
             continue;
         };
-        if !matches!(resolved.scheme(), "http" | "https") || resolved.host_str().is_none() {
+        if !url::is_http(&resolved) {
             continue;
         }
 

@@ -41,7 +41,7 @@
 use ::url::{Url, form_urlencoded};
 
 use super::channel::ChannelId;
-use crate::MetroError;
+use crate::{MetroError, url};
 
 /// Hosts that serve channel pages and channel feeds.
 const CHANNEL_HOSTS: &[&str] = &["youtube.com", "www.youtube.com", "m.youtube.com"];
@@ -153,7 +153,7 @@ pub fn classify_input(raw: &str) -> Result<YoutubeInput, MetroError> {
     if !is_short_link && !has_channel_host(&url) {
         return Ok(YoutubeInput::NotYoutube);
     }
-    if !has_http_scheme(&url) {
+    if !url::is_http(&url) {
         return Err(MetroError::Usage(format!(
             "unsupported URL scheme {:?} in {input:?}: only http and https are supported",
             url.scheme()
@@ -231,7 +231,7 @@ fn validate_name(name: String, input: &str) -> Result<String, MetroError> {
 /// has no such parameter (a playlist feed, or a channel feed that names the
 /// channel by its username, `?user=`). The value is not validated, so
 /// callers choose between rejecting and ignoring an invalid id. The scheme is
-/// not checked either; see [`has_http_scheme`].
+/// not checked either; see [`url::is_http`].
 pub(super) fn feed_channel_param(url: &Url) -> Option<String> {
     if !is_video_feed(url) {
         return None;
@@ -242,14 +242,9 @@ pub(super) fn feed_channel_param(url: &Url) -> Option<String> {
 }
 
 /// Whether `url` is a video feed (of a channel or a playlist) on one of the
-/// [`CHANNEL_HOSTS`]. The scheme is not checked; see [`has_http_scheme`].
+/// [`CHANNEL_HOSTS`]. The scheme is not checked; see [`url::is_http`].
 pub(super) fn is_video_feed(url: &Url) -> bool {
     has_channel_host(url) && path_segments(url).eq(["feeds", "videos.xml"])
-}
-
-/// Return `true` when `url` uses `http` or `https`.
-pub(super) fn has_http_scheme(url: &Url) -> bool {
-    matches!(url.scheme(), "http" | "https")
 }
 
 /// Return `true` when `url` is on one of the [`CHANNEL_HOSTS`].

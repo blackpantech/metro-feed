@@ -23,6 +23,7 @@ use super::{
     channel::ChannelId,
     input::{self, LegacyKind, YoutubeInput},
 };
+use crate::url;
 
 /// Origin of every canonical `YouTube` URL, and the site that serves the channel
 /// pages.
@@ -58,7 +59,7 @@ pub fn canonical_feed_url(id: &ChannelId) -> String {
 #[must_use]
 pub fn channel_id_from_feed_url(feed_url: &str) -> Option<ChannelId> {
     let url = Url::parse(feed_url).ok()?;
-    if !input::has_http_scheme(&url) {
+    if !url::is_http(&url) {
         return None;
     }
     input::feed_channel_param(&url)?.parse().ok()
@@ -78,7 +79,7 @@ pub fn channel_id_from_feed_url(feed_url: &str) -> Option<ChannelId> {
 #[must_use]
 pub fn channel_id_from_fetched_feed(feed_url: &str, site_url: &str) -> Option<ChannelId> {
     let url = Url::parse(feed_url).ok()?;
-    if !input::has_http_scheme(&url) || !input::is_video_feed(&url) {
+    if !url::is_http(&url) || !input::is_video_feed(&url) {
         return None;
     }
     let is_playlist = url.query_pairs().any(|(key, _)| key == "playlist_id");
