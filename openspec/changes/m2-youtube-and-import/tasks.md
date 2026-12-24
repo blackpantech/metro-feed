@@ -232,8 +232,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils interchange::`; `cargo deny check`.
 - **Done when**: every Takeout scenario passes and `cargo deny` stays green.
 
-- [ ] 22.1 Add `csv` as a workspace dependency — verify `cargo deny check` passes (MIT OR Unlicense)
-- [ ] 22.2 Implement `parse_takeout` (by position, header detection, BOM, blank lines, URL fallback, row-numbered failures, wrong column count → `Generic`) — verify tests on both fixtures and inline cases (CRLF, trailing blank lines, quoted title with a newline, header-only, empty) and parse → `import_feeds` with `MockFetcher`
+- [x] 22.1 Add `csv` as a workspace dependency — verify `cargo deny check` passes (MIT OR Unlicense)
+- [x] 22.2 Implement `parse_takeout` (by position, header detection, BOM, blank lines, URL fallback, row-numbered failures, wrong column count → `Generic`) — verify tests on both fixtures and inline cases (CRLF, trailing blank lines, quoted title with a newline, header-only, empty) and parse → `import_feeds` with `MockFetcher`
 
 ## 23. `feat: adding import format detection`
 

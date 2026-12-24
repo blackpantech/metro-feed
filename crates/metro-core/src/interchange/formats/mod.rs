@@ -14,11 +14,13 @@
 //!
 //! - `newpipe`: [`parse_newpipe`], `NewPipe` subscription exports (JSON).
 //! - `opml`: [`parse_opml`], OPML 1.0 and 2.0.
+//! - `takeout`: [`parse_takeout`], the `subscriptions.csv` of Google Takeout.
 //!
 //! `text` is not a format: it holds the text handling the parsers share.
 
 mod newpipe;
 mod opml;
+mod takeout;
 mod text;
 
 #[expect(
@@ -31,3 +33,8 @@ pub use newpipe::parse_newpipe;
     reason = "used once imports detect the format of the file they are given"
 )]
 pub use opml::parse_opml;
+#[expect(
+    unused_imports,
+    reason = "used once imports detect the format of the file they are given"
+)]
+pub use takeout::parse_takeout;

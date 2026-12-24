@@ -21,6 +21,7 @@ jiff = { workspace = true }
 ureq = { workspace = true }
 feed-rs = { workspace = true }
 quick-xml = { workspace = true }
+csv = { workspace = true }
 scraper = { workspace = true }
 url = { workspace = true }
 
