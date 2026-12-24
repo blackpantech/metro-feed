@@ -16,6 +16,7 @@
 //!   stdout only carries results, or the document of an `export` without `-o`.
 //! - `database`: opens the migrated database (`--db` override or the
 //!   platform default), delegating to `metro_core::db`.
+//! - `folder_flag`: the optional `--folder` of `feeds` and `refresh`.
 //! - `output`: the human / tab-separated / NDJSON renderings every command
 //!   shares, selected once from `--json` and whether stdout is a terminal.
 //!
@@ -65,6 +66,7 @@ use crate::{
 mod data;
 mod database;
 mod feeds;
+mod folder_flag;
 mod folders;
 mod output;
 mod progress;

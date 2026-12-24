@@ -42,7 +42,7 @@ cargo clippy -- -W clippy::pedantic
 
 ## Architecture
 
-All product logic lives in `metro-core`; `metro-cli` and `metro-tui` are thin frontends over it ("two frontends, one core", zero duplicated logic). `metro-cli` implements `folders`, `feeds`, `refresh`, `view`, `import`, and `export` (one module per command family, `data/` for the last two, plus shared `output.rs` and `progress.rs`, the stderr progress line of `refresh` and `import`), with global `--json` (NDJSON for lists) and `--db <path>` flags; it only maps flags to core calls and renders results. `metro-tui` is a stub that prints `"TUI arrives in M5, use \`metro --help\`"`.
+All product logic lives in `metro-core`; `metro-cli` and `metro-tui` are thin frontends over it ("two frontends, one core", zero duplicated logic). `metro-cli` implements `folders`, `feeds`, `refresh`, `view`, `import`, and `export` (one module per command family, `data/` for the last two, plus shared `output.rs`, `folder_flag.rs`, the optional `--folder` of `feeds` and `refresh`, and `progress.rs`, the stderr progress line of `refresh` and `import`), with global `--json` (NDJSON for lists) and `--db <path>` flags; it only maps flags to core calls and renders results. `metro-tui` is a stub that prints `"TUI arrives in M5, use \`metro --help\`"`.
 
 ### metro-core modules
 

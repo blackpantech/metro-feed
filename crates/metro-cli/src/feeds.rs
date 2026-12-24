@@ -117,7 +117,10 @@ use metro_core::{
 use rusqlite::Connection;
 use serde::Serialize;
 
-use crate::output::{self, Output};
+use crate::{
+    folder_flag,
+    output::{self, Output},
+};
 
 /// Arguments of `metro feeds`.
 #[derive(Debug, Args)]
@@ -244,19 +247,14 @@ enum AddRecord<'a> {
 pub fn check(args: &FeedsArgs) -> Result<(), MetroError> {
     match &args.command {
         FeedsCommand::Add(add_args) => {
-            check_folder(add_args.folder.as_deref())?;
+            folder_flag::check(add_args.folder.as_deref())?;
             feed_sync::validate_subscribe_input(&add_args.url, add_args.title.as_deref())
         }
-        FeedsCommand::List { folder } => check_folder(folder.as_deref()),
-        FeedsCommand::Move { folder, .. } => check_folder(Some(folder)),
+        FeedsCommand::List { folder } => folder_flag::check(folder.as_deref()),
+        FeedsCommand::Move { folder, .. } => folder_flag::check(Some(folder)),
         FeedsCommand::Rename { title, .. } => feeds::validated_title(title).map(|_| ()),
         FeedsCommand::Remove { .. } | FeedsCommand::Info { .. } => Ok(()),
     }
-}
-
-/// Check the name given to a `--folder` that must exist.
-fn check_folder(name: Option<&str>) -> Result<(), MetroError> {
-    name.map(folders::trimmed_name).transpose().map(|_| ())
 }
 
 /// Run a `metro feeds` subcommand against a migrated connection, with the
@@ -301,11 +299,7 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
 ) -> Result<(), MetroError> {
     // Resolve the folder name first: an unknown folder fails before any
     // network access.
-    let folder = args
-        .folder
-        .as_deref()
-        .map(|name| folders::find_folder(conn, name, FolderKind::Feeds))
-        .transpose()?;
+    let folder = folder_flag::find(conn, args.folder.as_deref())?;
 
     let outcome = feed_sync::subscribe_url(
         conn,
@@ -377,8 +371,7 @@ fn list(
     output: &mut Output<'_>,
     folder: Option<&str>,
 ) -> Result<(), MetroError> {
-    if let Some(name) = folder {
-        let folder = folders::find_folder(conn, name, FolderKind::Feeds)?;
+    if let Some(folder) = folder_flag::find(conn, folder)? {
         let feeds = feeds::list_feeds(conn, Some(folder.id()))?;
         let records: Vec<ListedFeed<'_>> = feeds
             .iter()

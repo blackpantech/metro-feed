@@ -79,16 +79,17 @@ use metro_core::{
         self, FeedFetcher, FeedOutcome, RefreshEvent, RefreshOptions, RefreshReport, RefreshTarget,
     },
     http::client::Fetcher,
-    models::{Entry, FeedId, FolderKind},
+    models::{Entry, FeedId},
     store::{
         entries::{self, EntryFilter, EntryLimit, ReadFilter},
-        feeds, folders,
+        feeds,
     },
 };
 use rusqlite::Connection;
 use serde::{Serialize, Serializer};
 
 use crate::{
+    folder_flag,
     output::{self, Output},
     progress::{self, Step},
 };
@@ -151,9 +152,7 @@ impl ViewArgs {
 ///
 /// [`MetroError::Usage`] for a blank `--folder` or `--jobs 0`.
 pub fn check_refresh(args: &RefreshArgs) -> Result<(), MetroError> {
-    if let Some(name) = &args.folder {
-        folders::trimmed_name(name)?;
-    }
+    folder_flag::check(args.folder.as_deref())?;
     feed_sync::resolve_concurrency(args.jobs)?;
     Ok(())
 }
@@ -223,11 +222,7 @@ fn refresh<F: FeedFetcher>(
 ) -> Result<(), MetroError> {
     // Resolve the folder before anything is fetched: an unknown folder
     // fails without network access.
-    let folder = args
-        .folder
-        .as_deref()
-        .map(|name| folders::find_folder(conn, name, FolderKind::Feeds))
-        .transpose()?;
+    let folder = folder_flag::find(conn, args.folder.as_deref())?;
     let target = match &folder {
         Some(folder) => RefreshTarget::Folder(folder.id()),
         None if args.ids.is_empty() => RefreshTarget::All,
@@ -577,7 +572,11 @@ mod tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
     use metro_core::{
-        http::client::FetchResult, models::FeedKind, parse::FetchedEntry, test_utils,
+        http::client::FetchResult,
+        models::{FeedKind, FolderKind},
+        parse::FetchedEntry,
+        store::folders,
+        test_utils,
     };
     use rusqlite::params;
     use serde_json::Value;
