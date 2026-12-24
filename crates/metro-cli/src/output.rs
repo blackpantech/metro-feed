@@ -232,9 +232,7 @@ impl<'w> Output<'w> {
     pub fn outcome<T: Serialize>(&mut self, record: &T, message: &str) -> Result<(), MetroError> {
         match self.format {
             OutputFormat::Json => self.json_line(record),
-            OutputFormat::Human | OutputFormat::Tabular => {
-                writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
-            }
+            OutputFormat::Human | OutputFormat::Tabular => self.message_line(message),
         }
     }
 
@@ -290,7 +288,7 @@ impl<'w> Output<'w> {
             OutputFormat::Tabular => rows.iter().try_for_each(|row| self.tabular_line(row))?,
             OutputFormat::Human => self.aligned_rows(rows)?,
         }
-        writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
+        self.message_line(message)
     }
 
     /// Render a remark that helps people read the result printed before it
@@ -307,9 +305,7 @@ impl<'w> Output<'w> {
     pub fn note(&mut self, message: &str) -> Result<(), MetroError> {
         match self.format {
             OutputFormat::Json => Ok(()),
-            OutputFormat::Human | OutputFormat::Tabular => {
-                writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
-            }
+            OutputFormat::Human | OutputFormat::Tabular => self.message_line(message),
         }
     }
 
@@ -325,6 +321,11 @@ impl<'w> Output<'w> {
     /// [`MetroError::Generic`] if writing fails.
     pub fn document(&mut self, document: &[u8]) -> Result<(), MetroError> {
         self.writer.write_all(document).map_err(|e| write_error(&e))
+    }
+
+    /// Write a sanitized message on a line of its own.
+    fn message_line(&mut self, message: &str) -> Result<(), MetroError> {
+        writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
     }
 
     /// Write one compact JSON object followed by a newline.
