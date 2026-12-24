@@ -262,11 +262,11 @@ A real run commits; a dry run runs the same write phase and **rolls back**. A da
 - A dry run of a large file makes as many requests as the real import.
 
 ### D11: Format detection sniffs content
-**Chosen**: `detect_format` strips a UTF-8 BOM and leading whitespace, then:
+**Chosen**: `detect_format` strips a UTF-8 BOM, then runs these checks, each of which tolerates leading whitespace:
 - **OPML**: a `quick-xml` read up to the first start element, skipping the declaration, comments and a DOCTYPE, finds the name `opml`.
 - **NewPipe**: `serde_json` parses an object whose `subscriptions` is an array.
 - **Takeout**: the `csv` reader finds a first data row (after an optional header) whose first cell is a valid `ChannelId`.
-- Anything else → `Usage` "cannot detect the format; pass --format opml|newpipe|takeout".
+- Anything else → `Usage` "cannot detect the format of the file; pass --format opml|newpipe|takeout".
 
 The NewPipe key stays specific (`subscriptions`), so the M4 full-JSON format can be told apart.
 **Why**: file extensions lie (`.xml`, `.txt`, renamed downloads), and parsing is the authoritative test.

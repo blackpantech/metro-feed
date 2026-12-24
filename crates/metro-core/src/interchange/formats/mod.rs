@@ -29,19 +29,6 @@ mod opml;
 mod takeout;
 mod text;
 
-#[expect(
-    unused_imports,
-    reason = "used once imports detect the format of the file they are given"
-)]
 pub use newpipe::parse_newpipe;
-#[expect(
-    unused_imports,
-    reason = "used once imports detect the format of the file they are given"
-)]
-pub use opml::parse_opml;
-pub use opml::write_opml;
-#[expect(
-    unused_imports,
-    reason = "used once imports detect the format of the file they are given"
-)]
+pub use opml::{parse_opml, write_opml};
 pub use takeout::parse_takeout;

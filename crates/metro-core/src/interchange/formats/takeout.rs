@@ -90,13 +90,6 @@ const LINE_BREAKS: [char; 2] = ['\r', '\n'];
 /// UTF-8, if a row (the header included) does not have exactly three cells, or
 /// if a quoted cell is not closed, is followed by text, or has swallowed
 /// another row.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called once imports detect the format of the file they are given"
-    )
-)]
 pub fn parse_takeout(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
     let content = text::decode_utf8(bytes).map_err(|offset| {
         invalid(

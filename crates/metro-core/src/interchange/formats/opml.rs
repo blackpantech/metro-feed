@@ -153,13 +153,6 @@ const UNNAMED_FOLDER: &str = "Unnamed folder";
 /// spellings, a feed in a folder whose name is longer than
 /// [`MAX_FOLDER_NAME_BYTES`], or an outline inside the XML declaration or the
 /// DOCTYPE.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called once imports detect the format of the file they are given"
-    )
-)]
 pub fn parse_opml(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
     let content = text::decode_utf8(bytes).map_err(|position| {
         invalid(

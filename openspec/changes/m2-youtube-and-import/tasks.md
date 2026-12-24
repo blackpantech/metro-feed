@@ -243,7 +243,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils interchange::`.
 - **Done when**: every fixture is detected and every negative sample is a `Usage` error with the `--format` hint.
 
-- [ ] 23.1 Implement `detect_format` and `parse_import(bytes, format)` dispatching to the three parsers — verify a detection table over every import fixture (BOM, leading XML comment, localized header) and negatives (`not-a-feed.html`, empty input, JSON array, random bytes), and an explicit format contradicting the content → `Generic`
+- [x] 23.1 Implement `detect_format` and `parse_import(bytes, format)` dispatching to the three parsers — verify a detection table over every import fixture (BOM, leading XML comment, localized header) and negatives (`not-a-feed.html`, empty input, JSON array, random bytes), and an explicit format contradicting the content → `Generic`
 
 ## 24. `feat: adding the import command`
 

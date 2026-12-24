@@ -24,6 +24,10 @@ In automatic mode the format SHALL be detected from the file content, never from
 - **WHEN** an HTML page, an empty file, a JSON array or random bytes are imported in automatic mode
 - **THEN** a usage error suggesting an explicit format is returned and nothing is written
 
+#### Scenario: Takeout file without a channel id in its first data row
+- **WHEN** detection is given a Takeout file with only a header, or with a header and a first data row whose channel id is invalid
+- **THEN** a usage error suggests passing `--format`, and the file is imported by the Takeout rules when `takeout` is given explicitly
+
 #### Scenario: Explicit format contradicting the content
 - **WHEN** a NewPipe export is imported with the format explicitly set to OPML
 - **THEN** a generic parse error (exit code 1) is returned and nothing is written

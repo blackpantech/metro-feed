@@ -135,13 +135,6 @@ enum Entry {
 /// Returns [`MetroError::Generic`], naming the line and column, if the file is
 /// not UTF-8, not valid JSON, or not a `NewPipe` export: an object with one
 /// `subscriptions` list.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called once imports detect the format of the file they are given"
-    )
-)]
 pub fn parse_newpipe(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
     let content = text::decode_utf8(bytes).map_err(|offset| invalid_encoding(&bytes[..offset]))?;
     let export: Export = serde_json::from_str(content).map_err(|error| invalid_json(&error))?;
