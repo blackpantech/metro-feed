@@ -45,7 +45,7 @@ The system SHALL classify YouTube input without network access as a channel id (
 - **THEN** it is a usage error (exit code 2)
 
 ### Requirement: Unsupported YouTube pages
-A YouTube video page (`watch?v=`), a `youtu.be` link, a Short (`/shorts/<id>`) or a playlist page (`playlist?list=`) SHALL be rejected as a usage error (exit code 2) with a hint naming the accepted channel forms, before any network access. A YouTube playlist feed URL given directly SHALL keep the regular feed behaviour.
+A YouTube page that is not a channel, such as a video page (`watch?v=`), a `youtu.be` link, a Short (`/shorts/<id>`), a playlist page (`playlist?list=`) or the homepage, SHALL be rejected as a usage error (exit code 2) with a hint naming the accepted channel forms, before any network access. A YouTube playlist feed URL given directly SHALL keep the regular feed behaviour.
 
 #### Scenario: Video page is rejected
 - **WHEN** `https://youtu.be/xyz` or `https://www.youtube.com/watch?v=xyz` is given as subscription input
@@ -71,7 +71,7 @@ The feed of a channel SHALL be `https://www.youtube.com/feeds/videos.xml?channel
 - **THEN** it is `https://www.youtube.com/channel/<id>`
 
 ### Requirement: Handle and legacy name resolution
-Resolving a handle or legacy name SHALL make exactly one request to the channel page, following redirects within the regular fetch limits, and SHALL send the consent cookie `SOCS=CAI` with the regular User-Agent. A handle SHALL be percent-encoded in the page URL.
+Resolving a handle or legacy name SHALL make exactly one request to the channel page, following redirects, with the limits of autodiscovery (15 seconds in total), and SHALL send the consent cookie `SOCS=CAI` with the regular User-Agent. The name SHALL be percent-encoded in the page URL.
 
 #### Scenario: One request with the consent cookie
 - **WHEN** `@foo` is resolved against a channel page carrying its channel id
@@ -108,15 +108,15 @@ Ids appearing under other keys of the inline page data, such as `browseId` (feat
 - **THEN** resolution fails with the not-found error and its `UC…` hint
 
 ### Requirement: Resolution errors
-An unknown handle or name (HTTP 404), a final URL on `consent.youtube.com`, or a page without a usable marker SHALL be a not-found error (exit code 3) whose message suggests passing the channel's `UC…` id instead. Transport failures, timeouts and other HTTP errors SHALL be network errors (exit code 4).
+An unknown handle or name (HTTP 404), a successful response whose final URL is on `consent.youtube.com`, or a page without a usable marker SHALL be a not-found error (exit code 3) whose message suggests passing the channel's `UC…` id instead. Transport failures, timeouts and other HTTP errors SHALL be network errors (exit code 4).
 
 #### Scenario: Unknown handle
 - **WHEN** a handle is resolved and the channel page answers 404
 - **THEN** a not-found error suggesting the `UC…` id is returned
 
 #### Scenario: Consent wall
-- **WHEN** the channel page request ends on a `consent.youtube.com` URL
-- **THEN** a not-found error suggesting the `UC…` id is returned
+- **WHEN** the channel page request ends on a `consent.youtube.com` URL with a successful status
+- **THEN** a not-found error suggesting the `UC…` id is returned, whatever the page holds, while an error status other than 404 there is a network error
 
 #### Scenario: Server error or timeout
 - **WHEN** the channel page answers 500, or the request times out

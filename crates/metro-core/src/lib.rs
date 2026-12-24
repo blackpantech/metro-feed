@@ -2,7 +2,8 @@
 //!
 //! All product logic shared by the CLI and TUI frontends. Modules are grouped
 //! by the question they answer, and dependencies point one way
-//! (`feed_sync` → `http` / `parse` / `store` → `db` / `url` / `models`):
+//! (`interchange` → `feed_sync` → `http` / `parse` / `store` → `db` / `url` /
+//! `youtube` / `models`):
 //!
 //! - [`db`]: how we connect (open, pragmas, migrations, row decoders).
 //! - [`store`]: what we persist and the rules on it (folders, feeds, entries,

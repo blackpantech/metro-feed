@@ -473,7 +473,6 @@ metro export [-o file]
 - [Takeout column order differs on some exports] → by-position parsing plus header detection; checked on a real export before closing.
 - [Windows rename semantics for `export -o`] → `fs::rename` replaces an existing file on Windows; covered by the CLI test on the Windows CI runner.
 - [The `subscribe_url` signature change] → one call site in the CLI; the core tests and CLI tests are updated in the same commit.
-- [A round-tripped non-YouTube feed shows kind `rss` until refreshed] → documented in the export spec; the first refresh corrects it.
 
 ## Migration Plan
 

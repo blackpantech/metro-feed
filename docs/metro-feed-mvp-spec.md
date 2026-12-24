@@ -78,7 +78,7 @@ One local database, one config file, one snappy TUI. No server, no account, no m
 | Object | Key fields | Notes |
 |---|---|---|
 | **Folder** | name, kind (`feeds` or `saved`) | Flat. Unique per (kind, name). |
-| **Feed** | url, title, site URL, kind (`rss`/`atom`/`json`/`youtube`), folder, etag, last_modified, last_fetch, error state | YouTube feeds store the resolved `channel_id`. |
+| **Feed** | url, title, site URL, kind (`rss`/`atom`/`json`/`youtube`), folder, etag, last_modified, last_fetch, error state | The `channel_id` of a YouTube feed is derived from its URL, not stored on its own. |
 | **Entry** | feed, guid, url, title, author, published, summary/content, read flag | Pruned after the feed window. |
 | **SavedItem** | normalized URL, original URL, title, kind (`article`/`video`), folder (exactly one), read flag, archived flag, saved_at, source entry (optional), tags (metadata only) | Independent snapshot: pruning an entry never touches saved items. |
 | **ContentCache** | item or entry ref, extracted text, fetched_at | TTL 90 days. Archived items are exempt (permanent). |
@@ -126,7 +126,13 @@ Full-text (FTS5) over saved items (title, URL, cached content) and entries (titl
 | Pocket export (CSV, legacy HTML) | Yes (migration tool) | No |
 | Full JSON (feeds, folders, saved items, state) | Yes (restore) | Yes |
 
+Pocket and full JSON arrive in M4.
+
 Imports are idempotent (duplicates skipped and reported), support `--dry-run`, and print a summary (added / skipped / failed).
+
+- Feed imports work like `feeds add`: every new feed is fetched before anything is written, so its real kind and entries are stored at once. Duplicates are not requested. A dry run makes the same requests and writes nothing.
+- A feed that cannot be fetched is rejected and reported as failed, and the others are still imported (exit code 5). Running the import again retries it.
+- The titles of the file are kept. The feed's own title is used only when the file has none.
 
 ### Folder name resolution
 Because feed and saved folders are separate namespaces, `--folder <name>` is resolved by command context: feed commands (`feeds`, `view`, `refresh`, `list feeds`) use feed folders; save commands (`save`, `move`, `list saved|archived`) use saved folders. For commands that can span both (`mark`, `search`, `folders`), the name is looked up in both kinds, and `--kind feeds|saved` disambiguates when it matches both.
@@ -175,8 +181,10 @@ metro search <query> [--in saved|entries|all] [--folder <n>] [--limit <n>]
 
 # Data
 metro import <file> [--format auto|opml|newpipe|takeout|pocket|json] [--folder <n>] [--dry-run]
+                                          pocket and json arrive in M4
 metro export [feeds|saved|all] [--format opml|json] [-o <file>]
                                           feeds → OPML by default; saved/all → JSON
+                                          M2 offers feeds and opml only; saved, all and json arrive in M4
 
 # Maintenance
 metro prune [--dry-run]                   apply window and cache TTL now
@@ -189,7 +197,7 @@ Notes:
 - `metro list feeds` is an alias of `metro feeds list`.
 - `metro list unread` lists unread feed entries.
 - Default folders: `metro save` without `--folder` uses `Inbox`; `metro feeds add` without `--folder` uses `Unsorted`.
-- `metro import` of Pocket data defaults to the `Pocket import` saved folder.
+- `metro import` of Pocket data (M4) defaults to the `Pocket import` saved folder.
 
 ## 8. TUI sketch (stage 2)
 

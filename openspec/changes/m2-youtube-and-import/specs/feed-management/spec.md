@@ -50,8 +50,27 @@ The network-free `add_feed` SHALL store provisional metadata until the feed is f
 - **WHEN** `add_feed("http://youtube.com/feeds/videos.xml?channel_id=UC…", None, None)` is called
 - **THEN** the feed is stored under `https://www.youtube.com/feeds/videos.xml?channel_id=UC…` with kind `youtube`, site_url `https://www.youtube.com/channel/UC…`, and `last_fetch` NULL
 
+### Requirement: Subscribe with initial fetch
+The system SHALL provide `subscribe_feed`, which fetches a feed before subscribing to it. On success, a single transaction SHALL insert the feed into the given folder (default `Unsorted`) with its kind (`youtube` for a YouTube channel feed, else the parsed one), site URL and final title (explicit title, else the parsed feed title, else the host placeholder), then store the fetched entries, `etag`, `last_modified`, and `last_fetch` exactly as a refresh would.
+
+#### Scenario: Subscribe stores real metadata and entries
+- **WHEN** `subscribe_feed` is called for a reachable Atom feed titled "Atom Blog"
+- **THEN** the feed is stored with kind `atom`, title "Atom Blog", the feed's site URL, its entries, its validators, and a non-NULL `last_fetch`
+
+#### Scenario: Explicit title wins
+- **WHEN** `subscribe_feed` is called with title "My Blog" for a feed titled "Atom Blog"
+- **THEN** the feed's title is "My Blog"
+
+#### Scenario: YouTube channel feed
+- **WHEN** `subscribe_feed` is called with any variant of a channel's feed URL, which serves an Atom document
+- **THEN** the feed is stored under the canonical URL with kind `youtube`
+
+#### Scenario: Feed without a site URL
+- **WHEN** the fetched feed declares no site URL
+- **THEN** the URL's origin is stored instead, or the channel page for a YouTube channel feed
+
 ### Requirement: Subscribe from user input with autodiscovery
-The system SHALL provide `subscribe_url`, which accepts a feed URL, a homepage URL, or YouTube channel input (see "Subscribe from YouTube channel input"). For non-YouTube input, it SHALL validate its inputs and short-circuit an already-subscribed input URL as a duplicate before network access, then request the input URL once through autodiscovery. When the body is a page advertising a feed, `subscribe_feed` SHALL be called with the discovered URL (which re-checks for a duplicate). Discovery errors SHALL be returned unchanged and nothing SHALL be written.
+The system SHALL provide `subscribe_url`, which accepts a feed URL, a homepage URL, or YouTube channel input (see "Subscribe from YouTube channel input"). For other input, it SHALL validate its inputs and return an already-subscribed URL as a duplicate before network access, then request it once through autodiscovery. When the body is a page advertising a feed, `subscribe_feed` SHALL be called with the discovered URL. Discovery errors SHALL be returned unchanged and nothing SHALL be written.
 
 #### Scenario: Homepage resolves to its feed
 - **WHEN** `subscribe_url` is called with a homepage advertising `https://blog.example.com/feed.xml`
@@ -66,7 +85,7 @@ The system SHALL provide `subscribe_url`, which accepts a feed URL, a homepage U
 - **THEN** a not-found error (exit code 3) is returned and nothing is written
 
 ### Requirement: Get feed info
-The system SHALL return feed metadata including ID, URL, title, site URL, kind, folder ID and name, last fetch time, error state, last failure time (`last_error_at`), entry count, and the YouTube channel id (`channel_id`) derived from the feed URL, which is absent for feeds that are not canonical YouTube channel feeds.
+The system SHALL return feed metadata including ID, URL, title, site URL, kind, folder ID and name, last fetch time, error state, last failure time (`last_error_at`), entry count, and the YouTube channel id (`channel_id`) derived from the feed URL, which is absent for feeds that are not YouTube channel feeds.
 
 #### Scenario: Get feed info returns complete metadata
 - **WHEN** `get_feed_info(feed_id)` is called
@@ -81,7 +100,7 @@ The system SHALL return feed metadata including ID, URL, title, site URL, kind, 
 - **THEN** the operation fails with a not-found error
 
 ### Requirement: Duplicate detection by normalized URL
-The system SHALL normalize feed URLs before storage and comparison: lowercase the scheme and host, drop fragments, drop tracking query parameters (any `utm_*` key plus well-known click IDs such as `fbclid`, compared case-insensitively) while keeping the remaining parameters in order, and strip trailing slashes from the path. A YouTube channel feed URL SHALL then be replaced by its canonical form, so variants of one channel's feed are duplicates. Only absolute `http(s)` URLs with a host SHALL be accepted; anything else is a usage error.
+The system SHALL normalize feed URLs before storage and comparison: lowercase the scheme and host, drop fragments, drop tracking parameters (`utm_*` and click IDs such as `fbclid`, in any case) while keeping the others in order, strip trailing slashes from the path, then replace a YouTube channel feed URL by its canonical form. A channel already stored under another URL SHALL be matched by its channel id. Only absolute `http(s)` URLs with a host SHALL be accepted; anything else is a usage error.
 
 #### Scenario: URLs with different cases are detected as duplicates
 - **WHEN** `add_feed("https://Example.com/feed.xml", ...)` and `add_feed("https://example.com/feed.xml", ...)` are called
@@ -102,6 +121,10 @@ The system SHALL normalize feed URLs before storage and comparison: lowercase th
 #### Scenario: YouTube feed URL variants are duplicates
 - **WHEN** `https://www.youtube.com/feeds/videos.xml?channel_id=UC…` is subscribed and `add_feed` or `subscribe_feed` is called with `http://youtube.com/feeds/videos.xml?channel_id=UC…&foo=1`
 - **THEN** it is reported as a duplicate of the same feed
+
+#### Scenario: Channel stored under another URL is a duplicate
+- **WHEN** a database written by v0.1.0 holds a channel's feed under a non-canonical URL, and any variant of that feed URL is added
+- **THEN** the existing feed is reported as a duplicate and keeps its stored URL
 
 #### Scenario: Playlist feed URL is not canonicalized
 - **WHEN** `https://www.youtube.com/feeds/videos.xml?playlist_id=PL…` is normalized

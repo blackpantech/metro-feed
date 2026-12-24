@@ -7,7 +7,7 @@ Imports feed subscriptions from other readers and from YouTube subscription expo
 ## ADDED Requirements
 
 ### Requirement: Supported import formats
-The system SHALL import OPML 1.0 and 2.0 documents, NewPipe subscription JSON exports, and Google Takeout `subscriptions.csv` files. Requesting another format (such as `pocket` or `json`) SHALL be a usage error (exit code 2) stating that the format is not supported yet.
+The system SHALL import OPML 1.0 and 2.0 documents, NewPipe subscription JSON exports, and Google Takeout `subscriptions.csv` files. Requesting any other format SHALL be a usage error (exit code 2), which for the planned `pocket` and `json` formats SHALL say that the format is not supported yet.
 
 #### Scenario: Unsupported format requested
 - **WHEN** an import is requested with format `pocket`
@@ -33,7 +33,7 @@ In automatic mode the format SHALL be detected from the file content, never from
 - **THEN** a generic parse error (exit code 1) is returned and nothing is written
 
 ### Requirement: OPML import rules
-Every outline with an `xmlUrl` attribute (name matched case-insensitively), whatever its `type`, SHALL be a feed. Its title SHALL be `title`, else `text`. Its folder SHALL be the outermost enclosing outline without `xmlUrl`, so nested categories collapse into their top-level one. Outlines with neither `xmlUrl` nor children SHALL be ignored, and folders holding no feed SHALL not be created.
+Every outline with an `xmlUrl` attribute (name matched case-insensitively), whatever its `type`, SHALL be a feed. Titles and folder names SHALL be `title`, else `text`. A feed's folder SHALL be the outermost enclosing outline without `xmlUrl`, so nested categories collapse into their top-level one. Outlines with neither `xmlUrl` nor children SHALL be ignored, and folders holding no feed SHALL not be created.
 
 #### Scenario: Top-level feeds and one folder
 - **WHEN** an OPML with 2 top-level feeds and a "Tech" outline holding 3 feeds is imported
@@ -47,16 +47,36 @@ Every outline with an `xmlUrl` attribute (name matched case-insensitively), what
 - **WHEN** an outline uses `xmlurl` or `XMLURL`, or has no `type`
 - **THEN** it is still imported as a feed
 
+#### Scenario: Blank or missing names
+- **WHEN** an outline has a blank `title` and a `text`, or a folder outline has neither attribute
+- **THEN** the `text` is used for the first, and the feeds of the second go to the default folder
+
+#### Scenario: Empty feed URL
+- **WHEN** an outline has a blank `xmlUrl`
+- **THEN** it is reported as failed with its byte position and the other feeds are imported
+
 #### Scenario: Malformed OPML
-- **WHEN** a malformed XML document or an XML document whose root is not `<opml>` is imported as OPML
+- **WHEN** a malformed, truncated or non-UTF-8 document, or an XML document whose root is not `<opml>`, is imported as OPML
 - **THEN** a generic parse error (exit code 1) naming the position is returned and nothing is written
+
+#### Scenario: Attribute given in two spellings
+- **WHEN** an outline gives `xmlUrl`, `title` or `text` twice in different spellings, such as `xmlUrl` and `xmlurl`
+- **THEN** the whole file is refused with a generic parse error, since one of the two values would be lost
+
+#### Scenario: Overlong folder name
+- **WHEN** a folder holding a feed has a name longer than 1,000 bytes
+- **THEN** the whole file is refused with a generic parse error naming the limit
+
+#### Scenario: Outline hidden before the root element
+- **WHEN** the XML declaration or the DOCTYPE contains `<outline`, the sign that its end is missing
+- **THEN** the whole file is refused with a generic parse error rather than imported without those feeds
 
 #### Scenario: Entity expansion is refused
 - **WHEN** an OPML document declares a DTD with nested entity definitions
-- **THEN** the import finishes quickly without expanding the entities
+- **THEN** the entities are never expanded: the document is imported when it uses none of them, and refused with a generic parse error otherwise
 
 ### Requirement: NewPipe import rules
-Each subscription of a NewPipe export with service id `0` (YouTube) and a `/channel/UC…` URL SHALL become the canonical channel feed, titled with its `name`. Subscriptions of other services, and YouTube URLs without a channel id, SHALL be failed items with a reason; the latter's reason SHALL suggest `metro feeds add`. Unknown fields SHALL be ignored.
+Each subscription of a NewPipe export with service id `0` (YouTube) and a URL holding the channel id, such as `/channel/UC…`, SHALL become the canonical channel feed, titled with its `name`. Subscriptions of other services, and YouTube URLs without a channel id, SHALL be failed items with a reason; the latter's reason SHALL suggest `metro feeds add`. Unknown fields SHALL be ignored.
 
 #### Scenario: YouTube channels are imported
 - **WHEN** a NewPipe export with YouTube channel subscriptions is imported
@@ -65,6 +85,14 @@ Each subscription of a NewPipe export with service id `0` (YouTube) and a `/chan
 #### Scenario: Other service is a failed item
 - **WHEN** a NewPipe subscription has a non-YouTube service id
 - **THEN** it is reported as failed with an "unsupported service" reason and the other subscriptions are imported
+
+#### Scenario: YouTube URL without a channel id
+- **WHEN** a NewPipe subscription has a handle URL, or a channel URL with a malformed id
+- **THEN** it is reported as failed with its place in the list and a reason suggesting `metro feeds add`, and no request is made for it
+
+#### Scenario: Unusable entry fails alone
+- **WHEN** an entry of the list is not an object, gives its service id, URL or name twice, or lacks a usable service id or URL
+- **THEN** it is reported as failed with its place in the list and the other subscriptions are imported
 
 #### Scenario: Not a NewPipe export
 - **WHEN** a JSON object without a `subscriptions` array is imported as NewPipe
@@ -89,6 +117,14 @@ A Takeout `subscriptions.csv` SHALL be read by column position (channel id, chan
 - **WHEN** a row has neither a valid id nor a usable URL
 - **THEN** it is reported as failed with its row number and the other rows are imported
 
+#### Scenario: No header and a damaged first id
+- **WHEN** a file without a header has a malformed channel id in its first row
+- **THEN** that row counts as the header and is not reported, and the other rows are imported
+
+#### Scenario: Damaged quotes
+- **WHEN** a quoted cell is not closed, is followed by text, or holds another subscription row
+- **THEN** the whole file is refused with a generic parse error naming the row, rather than imported without some rows
+
 #### Scenario: Not a Takeout file
 - **WHEN** a CSV with the wrong number of columns is imported as Takeout
 - **THEN** a generic error says it is not a Takeout subscriptions file
@@ -98,7 +134,7 @@ A Takeout `subscriptions.csv` SHALL be read by column position (channel id, chan
 - **THEN** nothing is imported and no error is returned
 
 ### Requirement: Imports fetch every new feed
-An import SHALL fetch every item that is not a duplicate, with the same limits as `metro feeds add`, and store it as a subscription would: the parsed kind (`youtube` for canonical channel feeds), the feed's site URL (else the URL origin), its entries inside the feed window, its validators and its last fetch time. Duplicates SHALL not be requested. Fetches SHALL run concurrently.
+An import SHALL fetch every item that is not a duplicate, with the regular feed fetch limits (see feed-fetching), and store it as a subscription would: the parsed kind (`youtube` for YouTube channel feeds), the feed's site URL (else the channel page or the URL origin), its entries inside the feed window, its validators and its last fetch time. Duplicates SHALL not be requested. Fetches SHALL run concurrently.
 
 #### Scenario: New feeds are fetched and stored with real metadata
 - **WHEN** a file with 3 new feeds, one of them an Atom feed, is imported
@@ -116,7 +152,7 @@ A non-blank title from the import file SHALL be stored as the feed's title, like
 - **THEN** the feed's title is "My Name", also after later refreshes
 
 #### Scenario: Declared title as fallback
-- **WHEN** an item without a title is imported for a feed declaring the title "Feed Name"
+- **WHEN** an item without a title, or with a blank one, is imported for a feed declaring the title "Feed Name"
 - **THEN** the feed's title is "Feed Name"
 
 ### Requirement: Unfetchable feeds are rejected
@@ -129,6 +165,10 @@ An item whose fetch fails (network error, HTTP error, timeout, or a body that is
 #### Scenario: Body that is not a feed
 - **WHEN** an imported URL serves an HTML page
 - **THEN** the item is reported as failed with the parse error and nothing is stored for it
+
+#### Scenario: Unfetchable feed listed twice
+- **WHEN** a file lists the same new feed twice and its fetch fails
+- **THEN** one request is made, and both items are reported as failed with the same reason
 
 ### Requirement: Import deduplication
 Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicalized) and compared with existing feeds and with earlier items of the same file. A duplicate SHALL be skipped and reported with the existing feed and its folder, and SHALL NOT be moved.
@@ -146,11 +186,15 @@ Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicali
 - **THEN** it is skipped and stays in its current folder
 
 ### Requirement: Import folders
-Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and created when missing; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. A folder name that is blank after trimming SHALL make its item fail.
+Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and, when missing, created with the first feed stored in them; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. A folder name that is blank after trimming SHALL make its item fail.
 
 #### Scenario: Folder reused case-insensitively
 - **WHEN** a file's folder is `tech` and a `Tech` feed folder exists
 - **THEN** the items go into the existing `Tech` folder
+
+#### Scenario: Folder without a stored feed
+- **WHEN** every item of a missing folder is a duplicate or fails
+- **THEN** the folder is not created
 
 #### Scenario: Folder override
 - **WHEN** an OPML with categories is imported with a folder override `Imported`

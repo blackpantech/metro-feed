@@ -287,9 +287,9 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `openspec validate m2-youtube-and-import --strict`.
 - **Done when**: the docs and the delta specs agree with the code and tests.
 
-- [ ] 27.1 Review every delta spec scenario against the implemented tests and amend the deltas where the code legitimately diverged — verify `openspec validate m2-youtube-and-import --strict` passes
-- [ ] 27.2 Fix the `README.md` roadmap table to match spec §10, and add an "Available now (M2)" section (YouTube channels, `import` fetching every feed, `export`) — verify by reading the rendered table against §10
-- [ ] 27.3 Update `CLAUDE.md` (architecture: `youtube/`, `http/youtube.rs`, `feed_sync/pool.rs` and the shared new-feed write path, `interchange/` with `formats/`, CLI `data/`, the `import_integration` and `youtube_live` targets, the `test-fixtures/youtube/` and `test-fixtures/import/` folders) and the product spec (§5: derived channel id; §6 Import: imports fetch every new feed, reject unfetchable ones and keep the file's titles) — verify the commands and paths named there exist
+- [x] 27.1 Review every delta spec scenario against the implemented tests and amend the deltas where the code legitimately diverged — verify `openspec validate m2-youtube-and-import --strict` passes
+- [x] 27.2 Fix the `README.md` roadmap table to match spec §10, and add an "Available now (M2)" section (YouTube channels, `import` fetching every feed, `export`) — verify by reading the rendered table against §10
+- [x] 27.3 Update `CLAUDE.md` (architecture: `youtube/`, `http/youtube.rs`, `feed_sync/pool.rs` and the shared new-feed write path, `interchange/` with `formats/`, CLI `data/`, the `import_integration` and `youtube_live` targets, the `test-fixtures/youtube/` and `test-fixtures/import/` folders) and the product spec (§5: derived channel id; §6 Import: imports fetch every new feed, reject unfetchable ones and keep the file's titles) — verify the commands and paths named there exist
 
 ## 28. Integrated verification (no commit)
 

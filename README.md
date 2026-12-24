@@ -66,13 +66,32 @@ metro --json feeds list | jq -r .id                       # NDJSON output; IDs a
 metro --db /tmp/test.db feeds list                        # use another database file
 ```
 
-IDs carry a type prefix (`fo3` folder, `f12` feed, `e4031` entry), so a folder ID is never mistaken for a feed ID. Exit codes are stable for scripts: `0` ok, `1` error, `2` usage, `3` not found, `4` network, `5` partial success (e.g. some feeds failed to refresh).
+### Available now (M2)
+
+```sh
+# YouTube channels, followed through their official feed
+metro feeds add @ThePrimeTimeagen                         # by handle
+metro feeds add https://www.youtube.com/@ThePrimeTimeagen # by channel URL
+metro feeds add UCxxxxxxxxxxxxxxxxxxxxxx                  # by channel ID (also when a handle cannot be resolved)
+
+# Move your subscriptions in
+metro import subscriptions.opml                           # from another reader, with its folders
+metro import newpipe.json                                 # from NewPipe
+metro import subscriptions.csv --folder youtube           # from Google Takeout, into one folder
+metro import subscriptions.opml --dry-run                 # fetch and print the report without saving
+
+# ... and out
+metro export > subscriptions.opml                         # OPML, readable by other readers and by metro import
+metro export -o subscriptions.opml                        # same, replacing the file only once it is complete
+```
+
+An import recognizes the format by the content of the file (or takes `--format opml|newpipe|takeout`) and fetches every new feed, so recent entries are there at once. The titles of the file are kept. Feeds you already follow are skipped. Feeds that cannot be fetched are reported and not added: run the same import again to retry them.
+
+IDs carry a type prefix (`fo3` folder, `f12` feed, `e4031` entry), so a folder ID is never mistaken for a feed ID. Exit codes are stable for scripts: `0` ok, `1` error, `2` usage, `3` not found, `4` network, `5` partial success (e.g. some feeds failed to refresh or to import).
 
 ### Coming next
 
 ```sh
-metro feeds add @ThePrimeTimeagen                    # follow a YouTube channel
-metro import subscriptions.opml                      # OPML, NewPipe, Takeout, Pocket
 metro save https://example.com/article --folder tech # save a link to read later
 metro list unread
 metro read e4031                                     # read an article in the terminal
@@ -82,16 +101,19 @@ metro                                                # the TUI (later milestone)
 
 ## Roadmap
 
-| Milestone               | Content                                                                   |
-| ----------------------- | ------------------------------------------------------------------------- |
-| M0 — Foundations        | Workspace structure, DB layer, config, CLI framework, CI                  |
-| M1 — CLI: feeds         | Feed management, YouTube resolution, refresh, pruning, OPML import/export |
-| M2 — CLI: read-it-later | Saving, folders, triage, in-terminal reading, Pocket/Takeout import       |
-| M3 — Content cache      | Article caching, offline reading, image handling                          |
-| M4 — Polish             | Search & filters, auto-refresh, performance passes                        |
-| M5 — TUI                | Full terminal UI over the same core                                       |
-| M6 — Sync               | Pluggable sync layer (Linkding, Linkwarden, Inoreader...)                 |
-| M7 — Release            | Binary distribution, documentation, final polish                          |
+| Milestone                    | Content                                                                                |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| M0 — Foundations             | Workspace structure, DB layer, config, CLI framework, CI                               |
+| M1 — Feeds core              | Folders, feed management, autodiscovery, parallel refresh, pruning, `view`             |
+| M2 — YouTube & import/export | Channel resolution, OPML import/export, NewPipe and Takeout import                     |
+| M3 — Saving and reading      | `save`, saved folders, archive, triage, in-terminal reading, content cache, offline    |
+| M3.5 — CLI completeness      | Remaining feed and folder options, tree view, permanent redirects, global flags        |
+| M4 — Search and CLI 1.0      | Full-text search, Pocket import, full JSON export/import, completions, config commands |
+| M5 — TUI shell               | Layout, navigation, background refresh, triage and folder management                   |
+| M6 — TUI reader and search   | Reader pane, search UI, offline indicators, theming basics                             |
+| M7 — Hardening and release   | Performance passes, large-database tests, fuzzing, packaging, v1.0                     |
+
+Sync with other services (Linkding, Linkwarden, Inoreader...) is planned after v1.0.
 
 ## Status
 
@@ -99,4 +121,6 @@ metro                                                # the TUI (later milestone)
 
 ✅ **M1 complete.** Feed subscriptions (RSS, Atom, JSON Feed, blog homepage autodiscovery), feed folders, parallel `refresh` with conditional GET and exponential backoff for failing feeds, 30-day entry pruning, and `view` — all usable from the CLI with `--json` output. Refreshing 50 feeds stays well under the 10 s budget, and a second refresh is nearly free thanks to `304 Not Modified`.
 
-🚧 **Next:** YouTube channel resolution and subscription import/export (OPML, NewPipe, Takeout).
+✅ **M2 complete.** YouTube channels by handle, URL or ID, `import` of OPML, NewPipe and Google Takeout subscription lists (idempotent, with `--dry-run` and a report of what was added, skipped and failed), and OPML `export`. A whole subscription list moves in one command.
+
+🚧 **Next:** saving links to read later, and reading them in the terminal.

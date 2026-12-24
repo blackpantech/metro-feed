@@ -3,15 +3,19 @@
 ## MODIFIED Requirements
 
 ### Requirement: Entry field normalization
-Each parsed entry SHALL carry: guid, url (the alternate link, else the first link, resolved against the final URL), title, author (first named author), published (Unix seconds of the published date, else the updated date), summary (the entry's summary, else its first non-blank `media:description`), and content. Blank text values SHALL be treated as absent.
+Each parsed entry SHALL carry: guid, url (the alternate link, else the first link, resolved against the final URL), title, author (first named author), published (Unix seconds of the published date, else the updated date), summary (the entry's summary, else its first non-blank media description), and content. Blank text values SHALL be treated as absent.
 
 #### Scenario: Atom entry without published uses updated
 - **WHEN** an Atom entry carries only `<updated>`
 - **THEN** its published value is the updated date
 
 #### Scenario: Summary falls back to the media description
-- **WHEN** an entry has no summary and a non-blank `media:description`, as in a YouTube channel feed
+- **WHEN** an entry has no summary and a media item with a non-blank `media:description`, as in a YouTube channel feed
 - **THEN** its summary is that description, trimmed, and its content stays absent
+
+#### Scenario: Summary falls back to the podcast summary
+- **WHEN** an RSS item has no description and a non-blank `itunes:summary`
+- **THEN** its summary is the `itunes:summary` text
 
 #### Scenario: Blank media description stays absent
 - **WHEN** an entry has no summary and an empty `media:description`

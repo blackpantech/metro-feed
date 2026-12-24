@@ -25,6 +25,10 @@ The system SHALL expose `metro import <file> [--format auto|opml|newpipe|takeout
 - **WHEN** `metro import missing.opml` is run for a file that does not exist
 - **THEN** the command exits with code 3, and with code 1 for a file that exists but cannot be read
 
+#### Scenario: Import path that is not Unicode
+- **WHEN** `metro import <file>` is run on Linux with a path whose bytes are not valid UTF-8
+- **THEN** the file is read and imported like any other
+
 #### Scenario: Undetectable or unsupported format
 - **WHEN** `metro import page.html` is run on content that matches no format, or `metro import <file> --format pocket` is run
 - **THEN** the command exits with code 2, with a hint to pass `--format` for undetectable content or saying the format is not supported yet
@@ -58,7 +62,7 @@ Without `--json`, `import` SHALL print one row per skipped item (`skipped  url  
 
 #### Scenario: Import report as JSON
 - **WHEN** `metro import <file> --json` is run
-- **THEN** one JSON object is printed with `added`, `skipped` and `failed` arrays, the added items carrying the new feed's prefixed `id`, kind, folder and `new_entries`, the skipped items the existing feed's prefixed `id` and folder, the failed items their reason
+- **THEN** one JSON object is printed with `added`, `skipped` and `failed` arrays, the added items carrying the new feed's prefixed `id`, kind, folder and `new_entries`, the skipped items the existing feed's prefixed `id` and folder, the failed items their reason; with `--dry-run`, the ids of new feeds are those the import would give them
 
 ### Requirement: Import progress on stderr
 The `import` command SHALL draw a single progress line (`Fetching feeds: <done>/<total>`, rewritten in place) on stderr only when stderr is a terminal and `--json` is not set. stdout SHALL carry only the report. A failure to draw progress SHALL NOT fail the import.
@@ -94,6 +98,10 @@ The system SHALL expose `metro export [feeds] [--format opml] [-o <file>]` to ex
 - **WHEN** the `-o` target is the database Metro is using, directly or through a symbolic link, or an existing file that cannot be told apart from it
 - **THEN** the command exits with code 1 and the database is left intact
 
+#### Scenario: Export path that is not Unicode
+- **WHEN** `metro export -o <file>` is run on Linux with a path whose bytes are not valid UTF-8
+- **THEN** the file is written there, and the status line and the JSON object show U+FFFD in place of the invalid bytes
+
 #### Scenario: Scope not available yet
 - **WHEN** `metro export saved` or `metro export --format json` is run
 - **THEN** the command exits with code 2
@@ -105,7 +113,7 @@ The system SHALL expose `metro export [feeds] [--format opml] [-o <file>]` to ex
 ## MODIFIED Requirements
 
 ### Requirement: `feeds add` command
-The system SHALL expose `metro feeds add <url|@handle|UC-id> [--folder <name>] [--title <t>] [--dry-run]` to subscribe to a feed through `subscribe_url`: the input is a feed URL, a blog homepage (autodiscovery is used when the URL's body is not a feed), or a YouTube channel URL, `@handle` or `UC…` id (subscribed through the channel's canonical feed). The resolved feed SHALL be fetched at add time so its real kind, title, site URL, and initial entries are stored immediately. A feed that cannot be fetched or parsed SHALL be rejected and nothing written. `--folder` SHALL be resolved in the feed folder namespace before any network access.
+The system SHALL expose `metro feeds add <url|@handle|UC-id> [--folder <name>] [--title <t>] [--dry-run]` to subscribe through `subscribe_url` to a feed URL, a blog homepage (autodiscovery) or a YouTube channel (URL, `@handle` or `UC…` id). The feed SHALL be fetched at add time so its real kind, title and entries are stored at once; one that cannot be fetched or parsed SHALL be rejected, writing nothing. `--folder` SHALL be resolved in the feed folder namespace before any network access.
 
 #### Scenario: Add a feed by URL
 - **WHEN** `metro feeds add https://example.com/feed.xml` is run
@@ -166,6 +174,13 @@ The system SHALL expose `metro feeds add <url|@handle|UC-id> [--folder <name>] [
 #### Scenario: Unresolvable handle or network failure
 - **WHEN** `metro feeds add @unknown` is run and the handle does not resolve
 - **THEN** the command exits with code 3 and stderr suggests passing the channel's `UC…` id, and with code 4 when the network fails
+
+### Requirement: `feeds add` detects feeds by content
+For input that is not a YouTube channel, `metro feeds add <url>` SHALL request the URL once and parse its body as a feed whatever its `Content-Type`; for a direct feed that first response SHALL be the add-time fetch, so no second request is made.
+
+#### Scenario: Feed served with a non-feed Content-Type is added
+- **WHEN** `metro feeds add <url>` is run for a URL serving a valid RSS document as `text/html` or `text/plain`
+- **THEN** the feed is subscribed with exactly one request and the command exits with code 0
 
 ### Requirement: `feeds info` command
 The system SHALL expose `metro feeds info <f-id>` to display feed metadata as labelled fields: ID, title, URL, site, kind, folder, YouTube channel id (only for YouTube channel feeds), last fetch (RFC 3339 UTC, or `never`), error (or `none`), last error time (RFC 3339 UTC, or `never`), and entry count. With `--json`, timestamps SHALL be Unix seconds or `null`, and `channel_id` SHALL be the `UC…` id or `null`.
