@@ -278,13 +278,10 @@ fn find_feed_url(page: &str, base_url: &str) -> Result<Option<String>, MetroErro
         let Ok(resolved) = base.join(href) else {
             continue;
         };
-        if !url::is_http(&resolved) {
-            continue;
-        }
-
-        // Normalization both validates the URL and returns it in the canonical
-        // form used by the feed management API. A link that fails validation is
-        // skipped so the next candidate can be considered.
+        // Normalization both validates the URL (`http` or `https` only) and
+        // returns it in the canonical form used by the feed management API. A
+        // link that fails validation is skipped so the next candidate can be
+        // considered.
         if let Ok(normalized) = url::normalize_url(resolved.as_str()) {
             return Ok(Some(normalized));
         }
@@ -400,6 +397,29 @@ mod tests {
             r#"<link rel="alternate" type="application/rss+xml" href="  ">"#,
         );
         assert_eq!(find(head), None);
+    }
+
+    #[test]
+    fn test_find_link_skips_other_schemes() {
+        for href in [
+            "mailto:feed@example.com",
+            "ftp://example.com/feed.xml",
+            "feed://example.com/feed.xml",
+            "feed:https://example.com/feed.xml",
+            "javascript:open('https://example.com/feed.xml')",
+            "data:application/rss+xml,https://example.com/feed.xml",
+        ] {
+            let other =
+                format!(r#"<link rel="alternate" type="application/rss+xml" href="{href}">"#);
+            assert_eq!(find(&other), None, "{href}");
+
+            let next = r#"<link rel="alternate" type="application/rss+xml" href="/feed.xml">"#;
+            assert_eq!(
+                find(&format!("{other}{next}")).as_deref(),
+                Some("https://blog.example.com/feed.xml"),
+                "{href}"
+            );
+        }
     }
 
     #[test]
