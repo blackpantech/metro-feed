@@ -164,7 +164,9 @@ fn plan_items<'a>(
         let feed = match validate_item(item, folder_override) {
             Ok(feed) => feed,
             Err(error) => {
-                decisions.push(Decision::Fail(invalid_item_reason(error)));
+                // Without the error class: what is wrong is in the file, not in
+                // the way the command was used.
+                decisions.push(Decision::Fail(error.into_message()));
                 continue;
             }
         };
@@ -207,17 +209,6 @@ fn validate_item<'a>(
         title: parse::non_blank(item.title.as_deref()),
         folder,
     })
-}
-
-/// Why an item is invalid, in words for the report.
-///
-/// The error class is left out: what is wrong is in the file, not in the way
-/// the command was used.
-fn invalid_item_reason(error: MetroError) -> String {
-    match error {
-        MetroError::Usage(problem) => problem,
-        error => error.to_string(),
-    }
 }
 
 /// The name of the folder that a file calls `name`, trimmed and with its

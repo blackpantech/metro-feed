@@ -135,18 +135,21 @@ pub enum FormatChoice {
 }
 
 impl FromStr for FormatChoice {
-    type Err = MetroError;
+    /// Only the message: clap introduces it and exits with the usage code.
+    type Err = String;
 
     /// Parse `auto` or the name of an [`ImportFormat`], ignoring case.
     ///
     /// # Errors
     ///
-    /// The [`MetroError::Usage`] of [`ImportFormat`] for any other name.
+    /// The message of [`ImportFormat`] for any other name.
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         if name.eq_ignore_ascii_case("auto") {
             Ok(Self::Auto)
         } else {
-            name.parse().map(Self::Given)
+            name.parse()
+                .map(Self::Given)
+                .map_err(MetroError::into_message)
         }
     }
 }
@@ -385,6 +388,8 @@ mod tests {
             let error = try_parse(args).unwrap_err();
             assert_eq!(error.exit_code(), 2, "{args:?}");
             assert!(error.to_string().contains(message), "{args:?}: {error}");
+            // Clap already says "error: invalid value".
+            assert!(!error.to_string().contains("Usage error"), "{error}");
         }
     }
 

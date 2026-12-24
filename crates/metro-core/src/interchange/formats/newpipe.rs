@@ -264,9 +264,7 @@ fn channel_feed_url(url: &str) -> Result<String, String> {
         Ok(YoutubeInput::Unsupported { .. } | YoutubeInput::NotYoutube) => Err(format!(
             "the URL is not that of a YouTube channel; {ADD_HINT}"
         )),
-        // Without the name of the error class: this is not a usage error here.
-        Err(MetroError::Usage(problem)) => Err(format!("{problem}; {ADD_HINT}")),
-        Err(error) => Err(format!("{error}; {ADD_HINT}")),
+        Err(error) => Err(format!("{}; {ADD_HINT}", error.into_message())),
     }
 }
 
