@@ -41,19 +41,12 @@ pub fn default_path() -> Option<PathBuf> {
 /// Resolve the database path: the explicit override when given, otherwise
 /// [`default_path`].
 ///
-/// # Errors
-///
-/// - [`MetroError::Generic`] when no override is given and the platform
-///   data directory cannot be determined.
-pub fn resolve_path(override_path: Option<&Path>) -> Result<PathBuf, MetroError> {
-    override_path
-        .map(Path::to_path_buf)
-        .or_else(default_path)
-        .ok_or_else(|| {
-            MetroError::Generic(
-                "cannot determine the data directory; pass --db <path> explicitly".to_string(),
-            )
-        })
+/// Returns `None` when no override is given and the platform data directory
+/// cannot be determined. The user can still choose a file, and each frontend has
+/// its own way to ask for it.
+#[must_use]
+pub fn resolve_path(override_path: Option<&Path>) -> Option<PathBuf> {
+    override_path.map(Path::to_path_buf).or_else(default_path)
 }
 
 /// Open the database at `path`, creating its parent directory if needed,

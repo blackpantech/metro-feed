@@ -434,7 +434,7 @@ mod command_tests {
 
         let mut target = test_utils::test_conn();
         let bytes = fs::read(&file).unwrap();
-        let format = interchange::detect_format(&bytes).unwrap();
+        let format = interchange::detect_format(&bytes).unwrap().unwrap();
         let parsed = interchange::parse_import(&bytes, format).unwrap();
         let options = ImportOptions::default();
         let report = interchange::import_feeds(

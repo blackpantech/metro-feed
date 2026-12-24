@@ -194,7 +194,7 @@ fn find_channel(row: &Row<'_>) -> Result<ChannelId, String> {
         // Finding the id behind a name takes a request, which parsers never
         // make.
         Ok(YoutubeInput::Handle(_) | YoutubeInput::LegacyName { .. }) => {
-            "the URL only has the channel's name: use `metro feeds add` with that URL"
+            "the URL only has the channel's name: add that URL as a feed instead"
         }
         _ if row.url.trim().is_empty() => "the URL is missing",
         _ => "the URL has no valid channel id",
@@ -584,7 +584,7 @@ mod tests {
     #[test]
     fn test_row_without_a_channel_is_a_failure() {
         let no_id = "the URL has no valid channel id";
-        let name_only = "the URL only has the channel's name: use `metro feeds add` with that URL";
+        let name_only = "the URL only has the channel's name: add that URL as a feed instead";
         for (id, url, problem) in [
             ("UCbad", "", "the URL is missing"),
             ("", "  ", "the URL is missing"),

@@ -39,8 +39,8 @@
 //!
 //! - the channels of other services;
 //! - `YouTube` URLs without a channel id, such as handles, and URLs that are
-//!   not those of a channel. The reason points to `metro feeds add`, which can
-//!   look a channel up;
+//!   not those of a channel. The reason says to add the channel as a feed,
+//!   which can look it up;
 //! - entries whose `service_id` is not a number, or whose `url` is not a string,
 //!   is blank or is missing;
 //! - entries that are not objects, and those that give `service_id`, `url` or
@@ -89,9 +89,8 @@ const NOT_A_SUBSCRIPTION: &str =
     "not an object, or one that gives `service_id`, `url` or `name` more than once";
 
 /// Ends the reasons for URLs that do not designate a channel. It asks for
-/// another URL, since `metro feeds add` cannot find a channel from this one.
-const ADD_HINT: &str =
-    "to subscribe to a channel, give its URL, @handle or UC… id to `metro feeds add`";
+/// another URL, since no channel can be found from this one.
+const ADD_HINT: &str = "to subscribe to a channel, add its URL, @handle or UC… id as a feed";
 
 /// The document. Unknown fields are ignored; a second `subscriptions` list is
 /// an error, since keeping one of the two would lose the other silently.
@@ -252,13 +251,13 @@ fn invalid_json(error: &serde_json::Error) -> MetroError {
 ///
 /// # Errors
 ///
-/// Returns the reason why there is none, pointing to `metro feeds add`.
+/// Returns the reason why there is none, saying what to add as a feed instead.
 fn channel_feed_url(url: &str) -> Result<String, String> {
     match youtube::classify_input(url) {
         Ok(YoutubeInput::ChannelId(id)) => Ok(youtube::canonical_feed_url(&id)),
         Ok(YoutubeInput::Handle(_) | YoutubeInput::LegacyName { .. }) => Err(
             "the URL names the channel without its id, and imports do not look ids up; \
-             add this URL with `metro feeds add`"
+             add this URL as a feed instead"
                 .to_string(),
         ),
         Ok(YoutubeInput::Unsupported { .. } | YoutubeInput::NotYoutube) => Err(format!(
@@ -438,7 +437,7 @@ mod tests {
     }
 
     #[test]
-    fn test_channel_named_without_its_id_is_left_to_feeds_add() {
+    fn test_channel_named_without_its_id_is_to_be_added_as_a_feed() {
         for url in [
             "https://www.youtube.com/@fixture",
             "http://m.youtube.com/@fixture/videos",
@@ -448,17 +447,15 @@ mod tests {
             let failure = failure(&format!(r#"{{"service_id": 0, "url": "{url}"}}"#));
             assert_eq!(failure.url.as_deref(), Some(url));
             assert!(
-                failure
-                    .reason
-                    .ends_with("add this URL with `metro feeds add`"),
+                failure.reason.ends_with("add this URL as a feed instead"),
                 "{url}: {}",
                 failure.reason
             );
         }
     }
 
-    /// `metro feeds add` would refuse most of these URLs too, so the reason
-    /// must not say to give it this URL.
+    /// Most of these URLs cannot be added as a feed either, so the reason must
+    /// not suggest it.
     #[test]
     fn test_url_that_is_not_a_channel_asks_for_the_one_of_the_channel() {
         for (url, problem) in [
@@ -799,7 +796,7 @@ mod fixture_tests {
             malformed.url.as_deref(),
             Some("https://www.youtube.com/channel/UCtooShort")
         );
-        assert!(malformed.reason.contains("metro feeds add"));
+        assert!(malformed.reason.ends_with(ADD_HINT));
     }
 
     #[test]

@@ -58,28 +58,28 @@ use crate::{
 /// The module documentation describes what identifies each format. A detected
 /// file can still be refused by the parser, if it is damaged.
 ///
+/// `None` means that the content is not recognized. The user can still name the
+/// format, and each frontend has its own way to ask for it.
+///
 /// # Errors
 ///
-/// Returns [`MetroError::Usage`] if the content is not recognized. The message
-/// asks for an explicit `--format`, or for another encoding if the file is
-/// UTF-16, which no parser reads.
-pub fn detect_format(bytes: &[u8]) -> Result<ImportFormat, MetroError> {
+/// Returns [`MetroError::Usage`] if the file is UTF-16. No parser reads it, so
+/// choosing a format would not help.
+pub fn detect_format(bytes: &[u8]) -> Result<Option<ImportFormat>, MetroError> {
     let content = text::strip_byte_order_marks(valid_text(bytes));
     if formats::is_opml(content) {
-        Ok(ImportFormat::Opml)
+        Ok(Some(ImportFormat::Opml))
     } else if formats::is_newpipe(content) {
-        Ok(ImportFormat::NewPipe)
+        Ok(Some(ImportFormat::NewPipe))
     } else if formats::is_takeout(content) {
-        Ok(ImportFormat::Takeout)
+        Ok(Some(ImportFormat::Takeout))
     } else if text::is_utf16(bytes) {
         Err(MetroError::Usage(format!(
             "cannot detect the format of the file: {}",
             text::encoding_problem(bytes)
         )))
     } else {
-        Err(MetroError::Usage(
-            "cannot detect the format of the file; pass --format opml|newpipe|takeout".to_string(),
-        ))
+        Ok(None)
     }
 }
 
@@ -113,17 +113,11 @@ mod tests {
     const ROW: &str = "UCmetroFixtureChannel001,\
         http://www.youtube.com/channel/UCmetroFixtureChannel001,Metro Test Channel\n";
 
-    /// Check that `bytes` are not recognized, and that the error is a usage
-    /// error naming the option and its values.
+    /// Check that `bytes` are not recognized, without an error.
     fn assert_undetected(bytes: &[u8]) {
         let context = String::from_utf8_lossy(&bytes[..bytes.len().min(200)]);
-        match detect_format(bytes) {
-            Err(MetroError::Usage(message)) => assert!(
-                message.contains("--format opml|newpipe|takeout"),
-                "{context}: {message}"
-            ),
-            other => panic!("{context}: {other:?}"),
-        }
+        let result = detect_format(bytes);
+        assert!(matches!(result, Ok(None)), "{context}: {result:?}");
     }
 
     /// Check that every text is recognized as `format`, also after a byte
@@ -131,7 +125,11 @@ mod tests {
     fn assert_detected(texts: &[&str], format: ImportFormat) {
         for text in texts {
             for text in [(*text).to_string(), format!("\u{feff}{text}")] {
-                assert_eq!(detect_format(text.as_bytes()).unwrap(), format, "{text:?}");
+                assert_eq!(
+                    detect_format(text.as_bytes()).unwrap().unwrap(),
+                    format,
+                    "{text:?}"
+                );
                 parse_import(text.as_bytes(), format).unwrap();
             }
         }
@@ -190,7 +188,7 @@ mod tests {
             // Latin-1, with the first accent after the root's start tag.
             b"<opml><body><outline text=\"Caf\xE9\"/></body></opml>",
         ] {
-            assert_eq!(detect_format(bytes).unwrap(), ImportFormat::Opml);
+            assert_eq!(detect_format(bytes).unwrap().unwrap(), ImportFormat::Opml);
             let error = parse_import(bytes, ImportFormat::Opml).unwrap_err();
             assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
         }
@@ -270,7 +268,11 @@ mod tests {
         ] {
             for marks in ["\u{feff}", "\u{feff}\u{feff}"] {
                 let text = format!("{marks}{content}");
-                assert_eq!(detect_format(text.as_bytes()).unwrap(), format, "{text}");
+                assert_eq!(
+                    detect_format(text.as_bytes()).unwrap().unwrap(),
+                    format,
+                    "{text}"
+                );
                 let parsed = parse_import(text.as_bytes(), format);
                 assert!(parsed.is_ok(), "{text}: {parsed:?}");
             }
@@ -304,7 +306,10 @@ mod tests {
             format!("Id,Url,Title\n{ID},,\"never closed\n").as_bytes(),
             &[ROW.as_bytes(), b"UC,,Caf\xE9\n"].concat(),
         ] {
-            assert_eq!(detect_format(bytes).unwrap(), ImportFormat::Takeout);
+            assert_eq!(
+                detect_format(bytes).unwrap().unwrap(),
+                ImportFormat::Takeout
+            );
             let error = parse_import(bytes, ImportFormat::Takeout).unwrap_err();
             assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
         }
@@ -328,7 +333,7 @@ mod tests {
         }
     }
 
-    /// No `--format` would help.
+    /// No choice of a format would help.
     #[test]
     fn test_utf16_is_named_in_the_error() {
         for bytes in [
@@ -339,12 +344,11 @@ mod tests {
             assert_eq!(error.exit_code(), 2);
             let message = error.to_string();
             assert!(message.contains("UTF-16"), "{message}");
-            assert!(!message.contains("--format"), "{message}");
         }
     }
 
     #[test]
-    fn test_random_bytes_are_a_usage_error() {
+    fn test_random_bytes_are_not_detected() {
         // A xorshift generator, to get the same bytes in every run.
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
         for length in 0..500 {
@@ -380,7 +384,7 @@ mod tests {
 
         let export = format!(r#"{{"subscriptions": [{closed}]}}"#);
         assert_eq!(
-            detect_format(export.as_bytes()).unwrap(),
+            detect_format(export.as_bytes()).unwrap().unwrap(),
             ImportFormat::NewPipe
         );
     }
@@ -443,10 +447,10 @@ mod fixture_tests {
             ("takeout-fr.csv", ImportFormat::Takeout),
         ] {
             let bytes = test_utils::load_fixture(&format!("import/{name}")).unwrap();
-            assert_eq!(detect_format(&bytes).unwrap(), format, "{name}");
+            assert_eq!(detect_format(&bytes).unwrap().unwrap(), format, "{name}");
 
             let marked = [b"\xEF\xBB\xBF", &bytes[..]].concat();
-            assert_eq!(detect_format(&marked).unwrap(), format, "{name}");
+            assert_eq!(detect_format(&marked).unwrap().unwrap(), format, "{name}");
         }
     }
 
@@ -459,7 +463,7 @@ mod fixture_tests {
             ("takeout-fr.csv", 3, 0),
         ] {
             let bytes = test_utils::load_fixture(&format!("import/{name}")).unwrap();
-            let parsed = parse_import(&bytes, detect_format(&bytes).unwrap()).unwrap();
+            let parsed = parse_import(&bytes, detect_format(&bytes).unwrap().unwrap()).unwrap();
             assert_eq!(parsed.items.len(), items, "{name}");
             assert_eq!(parsed.failures.len(), failures, "{name}");
         }
@@ -469,9 +473,7 @@ mod fixture_tests {
     fn test_web_pages_and_feeds_are_not_detected() {
         for name in ["not-a-feed.html", "rss2.xml", "atom.xml", "feed.json"] {
             let bytes = test_utils::load_fixture(name).unwrap();
-            let error = detect_format(&bytes).unwrap_err();
-            assert!(matches!(error, MetroError::Usage(_)), "{name}: {error:?}");
-            assert!(error.to_string().contains("--format"), "{name}: {error}");
+            assert_eq!(detect_format(&bytes).unwrap(), None, "{name}");
         }
     }
 

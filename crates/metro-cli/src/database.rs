@@ -27,6 +27,10 @@ use rusqlite::Connection;
 /// [`MetroError::Generic`] when the path cannot be resolved, the directory or
 /// database cannot be created/opened, or a migration fails.
 pub fn open(db_override: Option<&Path>) -> Result<Connection, MetroError> {
-    let path = db::resolve_path(db_override)?;
+    let path = db::resolve_path(db_override).ok_or_else(|| {
+        MetroError::Generic(
+            "cannot determine the data directory; pass --db <path> explicitly".to_string(),
+        )
+    })?;
     db::open_migrated(&path)
 }

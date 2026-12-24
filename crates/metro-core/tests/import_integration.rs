@@ -387,7 +387,7 @@ impl Library {
         };
 
         let started = Instant::now();
-        let format = interchange::detect_format(file).unwrap();
+        let format = interchange::detect_format(file).unwrap().unwrap();
         let parsed = interchange::parse_import(file, format).unwrap();
         let report = interchange::import_feeds(&mut self.conn, server, parsed, &options).unwrap();
         println!(
@@ -627,7 +627,7 @@ fn newpipe_list_migrates_in_one_import() {
     let channels = channels(0..LIST_LEN);
     let file = newpipe_list(&channels);
     assert_eq!(
-        interchange::detect_format(&file).unwrap(),
+        interchange::detect_format(&file).unwrap().unwrap(),
         ImportFormat::NewPipe
     );
 
@@ -639,7 +639,7 @@ fn takeout_list_migrates_in_one_import() {
     let channels = channels(0..LIST_LEN);
     let file = takeout_list(&channels);
     assert_eq!(
-        interchange::detect_format(&file).unwrap(),
+        interchange::detect_format(&file).unwrap().unwrap(),
         ImportFormat::Takeout
     );
 
@@ -678,12 +678,12 @@ fn newpipe_file_with_failures_imports_the_rest() {
             (
                 Some("subscription 5"),
                 "https://www.youtube.com/@metrofixture",
-                "metro feeds add",
+                "add this URL as a feed",
             ),
             (
                 Some("subscription 8"),
                 "https://www.youtube.com/channel/UCtooShort",
-                "metro feeds add",
+                "add its URL",
             ),
             (None, &dead.feed_url(), "failed to fetch"),
             (None, &gone.feed_url(), "failed to fetch"),
@@ -724,7 +724,7 @@ fn takeout_file_with_failures_imports_the_rest() {
             (
                 Some("row 8"),
                 "http://www.youtube.com/@metrofixture",
-                "metro feeds add",
+                "add that URL as a feed",
             ),
             (None, &dead.feed_url(), "failed to fetch"),
             (None, &gone.feed_url(), "failed to fetch"),
@@ -819,7 +819,7 @@ fn opml_round_trip_recreates_the_subscriptions() {
         }
     );
     assert_eq!(
-        interchange::detect_format(&document).unwrap(),
+        interchange::detect_format(&document).unwrap().unwrap(),
         ImportFormat::Opml
     );
 

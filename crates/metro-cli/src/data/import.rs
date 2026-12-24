@@ -179,7 +179,12 @@ impl FromStr for FormatChoice {
 pub fn read_import(args: &ImportArgs) -> Result<ParsedImport, MetroError> {
     let bytes = read_file(&args.file)?;
     let format = match args.format {
-        FormatChoice::Auto => interchange::detect_format(&bytes)?,
+        FormatChoice::Auto => interchange::detect_format(&bytes)?.ok_or_else(|| {
+            MetroError::Usage(
+                "cannot detect the format of the file; pass --format opml|newpipe|takeout"
+                    .to_string(),
+            )
+        })?,
         FormatChoice::Given(format) => format,
     };
     interchange::parse_import(&bytes, format)
@@ -932,7 +937,7 @@ mod command_tests {
             (
                 args(&test_utils::fixture_path("not-a-feed.html")),
                 2,
-                "--format",
+                "--format opml|newpipe|takeout",
             ),
             (
                 ImportArgs {

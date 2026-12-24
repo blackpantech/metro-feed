@@ -80,7 +80,7 @@ Every outline with an `xmlUrl` attribute (name matched case-insensitively), what
 - **THEN** the entities are never expanded: the document is imported when it uses none of them, and refused with a generic parse error otherwise
 
 ### Requirement: NewPipe import rules
-Each subscription of a NewPipe export with service id `0` (YouTube) and a URL holding the channel id, such as `/channel/UC…`, SHALL become the canonical channel feed, titled with its `name`. Subscriptions of other services, and YouTube URLs without a channel id, SHALL be failed items with a reason; the latter's reason SHALL suggest `metro feeds add`. Unknown fields SHALL be ignored.
+Each subscription of a NewPipe export with service id `0` (YouTube) and a URL holding the channel id, such as `/channel/UC…`, SHALL become the canonical channel feed, titled with its `name`. Subscriptions of other services, and YouTube URLs without a channel id, SHALL be failed items with a reason; the latter's reason SHALL suggest adding the channel as a feed. Unknown fields SHALL be ignored.
 
 #### Scenario: YouTube channels are imported
 - **WHEN** a NewPipe export with YouTube channel subscriptions is imported
@@ -92,7 +92,7 @@ Each subscription of a NewPipe export with service id `0` (YouTube) and a URL ho
 
 #### Scenario: YouTube URL without a channel id
 - **WHEN** a NewPipe subscription has a handle URL, or a channel URL with a malformed id
-- **THEN** it is reported as failed with its place in the list and a reason suggesting `metro feeds add`, and no request is made for it
+- **THEN** it is reported as failed with its place in the list and a reason suggesting to add the channel as a feed, and no request is made for it
 
 #### Scenario: Unusable entry fails alone
 - **WHEN** an entry of the list is not an object, gives its service id, URL or name twice, or lacks a usable service id or URL
