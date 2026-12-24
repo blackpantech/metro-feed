@@ -184,24 +184,6 @@ impl FeedDiscoverer for HttpDiscoverer {
     }
 }
 
-/// Discover a feed URL from a blog homepage.
-///
-/// Convenience wrapper around [`HttpDiscoverer::default`]: returns the input
-/// URL (trimmed) when it serves a feed, else the first feed link its page
-/// advertises. Callers that go on to fetch the feed should use
-/// [`FeedDiscoverer::discover`] instead, which hands back the already
-/// downloaded feed and so saves a request.
-///
-/// # Errors
-///
-/// See the [module documentation](self#errors).
-pub fn discover_feed_url(homepage_url: &str) -> Result<String, MetroError> {
-    match HttpDiscoverer::default().discover(homepage_url)? {
-        Discovery::Feed(_) => Ok(homepage_url.trim().to_string()),
-        Discovery::Link(feed_url) => Ok(feed_url),
-    }
-}
-
 /// Classify a downloaded response: feed, page with a feed link, or error.
 ///
 /// `requested_url` only appears in the "no feed found" message. See
@@ -604,28 +586,30 @@ mod tests {
         assert_eq!(error.exit_code(), 4);
     }
 
+    /// The production limits work too, and whitespace around the URL is ignored.
     #[test]
-    fn test_discover_feed_url_returns_input_for_direct_feed() {
-        let (base, _requests) = serve("text/plain", RSS);
-        let url = format!("{base}/feed.xml");
+    fn test_default_discoverer_trims_the_url() {
+        let (base, requests) = serve("text/plain", RSS);
 
-        assert_eq!(discover_feed_url(&format!(" {url} ")).unwrap(), url);
+        let found = HttpDiscoverer::default()
+            .discover(&format!(" {base}/feed.xml "))
+            .unwrap();
+
+        assert!(matches!(found, Discovery::Feed(_)), "{found:?}");
+        let request = requests.recv().unwrap();
+        assert!(request.starts_with("GET /feed.xml HTTP/1.1"), "{request}");
     }
 
     #[test]
     fn test_discover_rejects_invalid_urls_without_network() {
-        assert!(matches!(discover_feed_url(""), Err(MetroError::Usage(_))));
-        assert!(matches!(
-            discover_feed_url("example.com"),
-            Err(MetroError::Usage(_))
-        ));
-        assert!(matches!(
-            discover_feed_url("ftp://example.com"),
-            Err(MetroError::Usage(_))
-        ));
-        assert!(matches!(
-            HttpDiscoverer::default().discover("not a url"),
-            Err(MetroError::Usage(_))
-        ));
+        for url in ["", "example.com", "ftp://example.com", "not a url"] {
+            assert!(
+                matches!(
+                    HttpDiscoverer::default().discover(url),
+                    Err(MetroError::Usage(_))
+                ),
+                "expected usage error for {url:?}"
+            );
+        }
     }
 }

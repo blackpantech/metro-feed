@@ -473,22 +473,6 @@ impl Fetcher {
     }
 }
 
-/// Fetch and parse a feed with the default limits.
-///
-/// Convenience wrapper around [`Fetcher::fetch`] on a default [`Fetcher`].
-/// Callers fetching many feeds should build one [`Fetcher`] and reuse it.
-///
-/// # Errors
-///
-/// See [`Fetcher::fetch`].
-pub fn fetch_feed(
-    url: &str,
-    etag: Option<&str>,
-    last_modified: Option<&str>,
-) -> Result<FetchResult, MetroError> {
-    Fetcher::default().fetch(url, etag, last_modified)
-}
-
 /// Map a `ureq` failure to a network error with request context.
 fn network_error(url: &str, error: &ureq::Error) -> MetroError {
     let detail = match error {
@@ -994,7 +978,10 @@ mod tests {
     fn test_fetch_rejects_invalid_urls_without_network() {
         for url in ["", "   ", "example.com/feed.xml", "ftp://example.com/feed"] {
             assert!(
-                matches!(fetch_feed(url, None, None), Err(MetroError::Usage(_))),
+                matches!(
+                    Fetcher::default().fetch(url, None, None),
+                    Err(MetroError::Usage(_))
+                ),
                 "expected usage error for {url:?}"
             );
         }

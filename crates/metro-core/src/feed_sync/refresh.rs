@@ -45,9 +45,9 @@
 //!   [`RefreshEvent::FeedFinished`] per fetched feed in completion order.
 //!   Progress is advisory: a dropped receiver never fails the refresh.
 //! - **Pruning** (pruning spec): once every fetched feed has been persisted,
-//!   [`crate::store::prune::prune_entries`] deletes entries older than
-//!   [`RefreshOptions::prune_window_days`] (default
-//!   [`DEFAULT_WINDOW_DAYS`], 30). It runs whenever the refresh completes,
+//!   [`crate::store::prune`] deletes entries older than
+//!   [`RefreshOptions::prune_window_days`] (default [`DEFAULT_WINDOW_DAYS`],
+//!   30). It runs whenever the refresh completes,
 //!   including partial failure, all feeds failing, or nothing being due, and
 //!   it prunes **all** feeds, not only the refreshed ones. The count is
 //!   reported in [`RefreshReport::pruned`]. It does not run when the refresh

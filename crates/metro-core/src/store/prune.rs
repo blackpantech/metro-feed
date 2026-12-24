@@ -60,7 +60,6 @@
 //! `IMMEDIATE` transaction, so a concurrent `metro` process never observes a
 //! partially applied prune and the returned count matches what was deleted.
 
-use jiff::Timestamp;
 use rusqlite::{Connection, TransactionBehavior, params};
 
 use crate::MetroError;
@@ -80,40 +79,11 @@ const SECONDS_PER_DAY: i64 = 86_400;
 const PRUNE_SQL: &str = "DELETE FROM entries \
      WHERE COALESCE(published, NULLIF(first_seen, 0)) < ?1";
 
-/// Delete entries older than `window_days` days, measured from now.
+/// Delete every entry whose effective date is strictly before `cutoff`
+/// (Unix seconds, from an [`EntryWindow`]).
 ///
 /// See the [module documentation](self) for the age rules. `conn` must be a
 /// migrated connection.
-///
-/// Returns the number of entries deleted.
-///
-/// # Errors
-///
-/// - [`MetroError::Usage`] if `window_days` is `0` (it would delete every
-///   entry dated before this second, which is never a sensible window).
-/// - [`MetroError::Generic`] if a database operation fails.
-pub fn prune_entries(conn: &mut Connection, window_days: u32) -> Result<usize, MetroError> {
-    prune_entries_at(conn, window_days, Timestamp::now().as_second())
-}
-
-/// [`prune_entries`] with an explicit "now" (Unix seconds).
-///
-/// Exists so tests can use synthetic dates without depending on the clock.
-///
-/// # Errors
-///
-/// See [`prune_entries`].
-pub(crate) fn prune_entries_at(
-    conn: &mut Connection,
-    window_days: u32,
-    now: i64,
-) -> Result<usize, MetroError> {
-    let cutoff = window_cutoff(window_days, now)?;
-    prune_before(conn, cutoff)
-}
-
-/// Delete every entry whose effective date is strictly before `cutoff`
-/// (Unix seconds, as returned by [`window_cutoff`]).
 ///
 /// The refresh pipeline calls this with the cutoff it already used for the
 /// insert-time skip, so pruning and insertion share one cutoff per refresh.
@@ -130,7 +100,8 @@ pub(crate) fn prune_before(conn: &mut Connection, cutoff: i64) -> Result<usize, 
     Ok(deleted)
 }
 
-/// Check that `window_days` is usable as a retention window.
+/// Check that `window_days` is usable as a retention window: `0` would delete
+/// every entry dated before this second, which is never sensible.
 ///
 /// # Errors
 ///
@@ -180,8 +151,8 @@ impl EntryWindow {
 /// Compute the window cutoff (Unix seconds) for `window_days` before `now`.
 ///
 /// This is the **single source of truth** for the retention cutoff: pruning
-/// ([`prune_entries_at`], [`prune_before`]) and the insert-time skip of the
-/// refresh writer ([`EntryWindow::excludes`]) both derive their bound from it.
+/// ([`prune_before`]) and the insert-time skip of the refresh writer
+/// ([`EntryWindow::excludes`]) both derive their bound from it.
 /// It also validates the window, so the refresh pipeline calls it before
 /// fetching anything and an invalid window fails fast.
 ///
@@ -289,6 +260,13 @@ mod tests {
         .unwrap();
     }
 
+    /// Prune with the window of `window_days` days that ends at [`NOW`], as a
+    /// refresh does. Returns the number of entries deleted.
+    fn prune(conn: &mut Connection, window_days: u32) -> usize {
+        let window = EntryWindow::new(window_days, NOW).unwrap();
+        prune_before(conn, window.cutoff).unwrap()
+    }
+
     /// Remaining entry guids, sorted.
     fn remaining(conn: &Connection) -> Vec<String> {
         let mut statement = conn
@@ -308,7 +286,7 @@ mod tests {
         insert_entry(&conn, feed, "old", Some(NOW - 45 * DAY), Some(NOW), true);
         insert_entry(&conn, feed, "recent", Some(NOW - 2 * DAY), Some(NOW), true);
 
-        let pruned = prune_entries_at(&mut conn, 30, NOW).unwrap();
+        let pruned = prune(&mut conn, 30);
 
         assert_eq!(pruned, 1);
         assert_eq!(remaining(&conn), vec!["recent"]);
@@ -337,7 +315,7 @@ mod tests {
             false,
         );
 
-        assert_eq!(prune_entries_at(&mut conn, 30, NOW).unwrap(), 1);
+        assert_eq!(prune(&mut conn, 30), 1);
         assert_eq!(remaining(&conn), vec!["new-pub"]);
     }
 
@@ -348,7 +326,7 @@ mod tests {
         insert_entry(&conn, feed, "seen-old", None, Some(NOW - 40 * DAY), false);
         insert_entry(&conn, feed, "seen-new", None, Some(NOW - 10 * DAY), false);
 
-        assert_eq!(prune_entries_at(&mut conn, 30, NOW).unwrap(), 1);
+        assert_eq!(prune(&mut conn, 30), 1);
         assert_eq!(remaining(&conn), vec!["seen-new"]);
     }
 
@@ -359,7 +337,7 @@ mod tests {
         insert_entry(&conn, feed, "unset", None, Some(0), false);
         insert_entry(&conn, feed, "null", None, None, false);
 
-        assert_eq!(prune_entries_at(&mut conn, 30, NOW).unwrap(), 0);
+        assert_eq!(prune(&mut conn, 30), 0);
         assert_eq!(remaining(&conn), vec!["null", "unset"]);
     }
 
@@ -377,7 +355,7 @@ mod tests {
         );
         insert_entry(&conn, feed, "read", Some(NOW - 60 * DAY), Some(NOW), true);
 
-        assert_eq!(prune_entries_at(&mut conn, 30, NOW).unwrap(), 2);
+        assert_eq!(prune(&mut conn, 30), 2);
         assert_eq!(remaining(&conn), Vec::<String>::new());
     }
 
@@ -397,7 +375,7 @@ mod tests {
         );
         insert_entry(&conn, feed, "future", Some(NOW + DAY), Some(NOW), false);
 
-        assert_eq!(prune_entries_at(&mut conn, 30, NOW).unwrap(), 1);
+        assert_eq!(prune(&mut conn, 30), 1);
         assert_eq!(remaining(&conn), vec!["at-cutoff", "future"]);
     }
 
@@ -416,8 +394,8 @@ mod tests {
             );
         }
 
-        assert_eq!(prune_entries_at(&mut conn, 30, NOW).unwrap(), 5);
-        assert_eq!(prune_entries_at(&mut conn, 30, NOW).unwrap(), 0);
+        assert_eq!(prune(&mut conn, 30), 5);
+        assert_eq!(prune(&mut conn, 30), 0);
     }
 
     #[test]
@@ -427,31 +405,7 @@ mod tests {
         insert_entry(&conn, feed, "8-days", Some(NOW - 8 * DAY), Some(NOW), false);
         insert_entry(&conn, feed, "3-days", Some(NOW - 3 * DAY), Some(NOW), false);
 
-        assert_eq!(prune_entries_at(&mut conn, 7, NOW).unwrap(), 1);
+        assert_eq!(prune(&mut conn, 7), 1);
         assert_eq!(remaining(&conn), vec!["3-days"]);
-    }
-
-    #[test]
-    fn test_prune_entries_uses_the_current_time() {
-        let mut conn = test_utils::test_conn();
-        let feed = new_feed(&mut conn);
-        let now = Timestamp::now().as_second();
-        insert_entry(&conn, feed, "old", Some(now - 31 * DAY), Some(now), false);
-        insert_entry(&conn, feed, "new", Some(now - DAY), Some(now), false);
-
-        assert_eq!(prune_entries(&mut conn, DEFAULT_WINDOW_DAYS).unwrap(), 1);
-        assert_eq!(remaining(&conn), vec!["new"]);
-    }
-
-    #[test]
-    fn test_zero_window_deletes_nothing() {
-        let mut conn = test_utils::test_conn();
-        let feed = new_feed(&mut conn);
-        insert_entry(&conn, feed, "old", Some(NOW - 60 * DAY), Some(NOW), false);
-
-        let error = prune_entries_at(&mut conn, 0, NOW).unwrap_err();
-
-        assert!(matches!(error, MetroError::Usage(_)));
-        assert_eq!(remaining(&conn), vec!["old"]);
     }
 }

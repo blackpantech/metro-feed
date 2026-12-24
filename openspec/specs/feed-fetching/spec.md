@@ -10,19 +10,19 @@ Fetches feed content from remote URLs using HTTP with conditional GET support, p
 The system SHALL fetch a feed URL using `ureq`, sending `If-None-Match` when a cached ETag is available and `If-Modified-Since` when a cached Last-Modified value is available. Only absolute `http(s)` URLs SHALL be accepted; anything else is a usage error.
 
 #### Scenario: Full fetch with no cached values
-- **WHEN** `fetch_feed(url, None, None)` is called
+- **WHEN** a feed is fetched without a cached ETag or Last-Modified
 - **THEN** a full GET request is made and the parsed feed is returned with the ETag and Last-Modified from the response
 
 #### Scenario: 304 Not Modified returns empty entries
-- **WHEN** `fetch_feed(url, Some(etag), Some(last_modified))` is called and the server returns 304
+- **WHEN** a feed is fetched with a cached ETag and Last-Modified and the server returns 304
 - **THEN** a not-modified result with no feed metadata and an empty entry list is returned, and the cached ETag/Last-Modified are preserved unless the 304 response repeats a validator, which then takes precedence
 
 #### Scenario: New content returns updated entries
-- **WHEN** `fetch_feed(url, Some(etag), Some(last_modified))` is called and the server returns 200 with new content
+- **WHEN** a feed is fetched with a cached ETag and Last-Modified and the server returns 200 with new content
 - **THEN** the entries are returned and the validators are replaced by those of the response (absent when the server no longer sends them)
 
 #### Scenario: Invalid URL is a usage error
-- **WHEN** `fetch_feed` is called with an empty, malformed, or non-`http(s)` URL
+- **WHEN** a feed is fetched with an empty, malformed, or non-`http(s)` URL
 - **THEN** a usage error (exit code 2) is returned without any request
 
 ### Requirement: Fetch timeouts and limits
