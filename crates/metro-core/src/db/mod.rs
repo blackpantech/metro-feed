@@ -26,6 +26,10 @@ pub(crate) mod rows;
 /// File name of the database inside the data directory.
 pub const DB_FILE_NAME: &str = "metro.db";
 
+/// What `SQLite` adds to the name of a database for the files it keeps next to
+/// it: the write-ahead log, its index, and the rollback journal.
+pub(crate) const SIDE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
 /// Default database path: `<data dir>/metro.db`.
 ///
 /// Returns `None` when the platform home directory cannot be determined.

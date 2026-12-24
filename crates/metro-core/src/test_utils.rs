@@ -26,14 +26,10 @@ use std::{
 
 use rusqlite::Connection;
 
-use crate::db::{self, migrations};
+use crate::db::{self, SIDE_FILE_SUFFIXES, migrations};
 
 /// Name of the repository-level directory holding shared test fixtures.
 const FIXTURES_DIR_NAME: &str = "test-fixtures";
-
-/// What `SQLite` adds to the name of a database for the files it keeps next to
-/// it, after the database itself.
-const DATABASE_SUFFIXES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 
 /// Open a migrated in-memory database.
 ///
@@ -84,7 +80,8 @@ impl Default for TempPath {
 
 impl Drop for TempPath {
     fn drop(&mut self) {
-        for suffix in DATABASE_SUFFIXES {
+        let _ = fs::remove_file(&self.0);
+        for suffix in SIDE_FILE_SUFFIXES {
             let _ = fs::remove_file(append(&self.0, OsStr::new(suffix)));
         }
     }
@@ -239,7 +236,8 @@ mod tests {
     #[test]
     fn test_temp_path_is_removed_with_the_side_files_of_a_database() {
         let temporary = TempPath::new();
-        let files = DATABASE_SUFFIXES.map(|suffix| append(temporary.path(), OsStr::new(suffix)));
+        let mut files = vec![temporary.path().to_path_buf()];
+        files.extend(SIDE_FILE_SUFFIXES.map(|suffix| append(temporary.path(), OsStr::new(suffix))));
         for file in &files {
             fs::write(file, "x").unwrap();
         }

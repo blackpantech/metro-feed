@@ -72,6 +72,7 @@ Modules are grouped by concern, with one-way dependencies `interchange/` → `fe
   - **`detect.rs`** — `detect_format` (by content, never by file name) and `parse_import`.
   - **`import.rs`** — `import_feeds`: plan (reads), fetch every new feed with no lock held, then write in one `IMMEDIATE` transaction, rolled back for a dry run. The file's title wins; unfetchable feeds are rejected.
   - **`export.rs`** — `export_feeds_opml`: read-only, deterministic order.
+  - **`export_file.rs`** — `export_feeds_to_file`: atomic replacement of the target file, which is never the database or one of its side files.
 
 Module-level `//!` docs in each file document semantics and design decisions in detail; read them before modifying a module.
 

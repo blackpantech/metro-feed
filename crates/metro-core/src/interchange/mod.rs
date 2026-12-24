@@ -16,18 +16,22 @@
 //!   [`FeedFetcher`](crate::feed_sync::FeedFetcher) it is given.
 //! - `export`: [`export_feeds_opml`], which only reads the database and hands
 //!   the subscriptions to the writer.
+//! - `export_file`: [`export_feeds_to_file`] puts that document in a file, which
+//!   is replaced as a whole or not at all, and is never the database.
 //!
 //! This module builds on [`crate::feed_sync`] and [`crate::store`], which do
 //! not depend on it.
 
 mod detect;
 mod export;
+mod export_file;
 mod formats;
 mod import;
 mod model;
 
 pub use detect::{detect_format, parse_import};
 pub use export::export_feeds_opml;
+pub use export_file::export_feeds_to_file;
 pub use import::import_feeds;
 pub use model::{
     AddedFeed, ExportSummary, ImportFormat, ImportItem, ImportOptions, ImportProgress,
