@@ -31,7 +31,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core youtube::`.
 - **Done when**: the table test covers every input form and negative case.
 
-- [ ] 3.1 Implement `YoutubeInput` (`ChannelId`, `Handle`, `LegacyName`, `Unsupported { reason }`, `NotYoutube`) and `classify_input`: bare `UC…`, `/channel/UC…` on `youtube.com` / `www.` / `m.` over http(s) with optional suffix, channel feed URLs → `ChannelId`; `@name` and `/@name` → `Handle` (lenient validation: non-empty, no `/ ? #` or whitespace); `/c/` and `/user/` → `LegacyName`; watch, `youtu.be`, `/shorts/`, `playlist?list=` → `Unsupported`; playlist feed URLs and other hosts → `NotYoutube`; malformed YouTube input → `Usage` — verify a table test including Unicode handles, trailing slashes, fragments, tracking params, id case preservation, `@` alone, `/channel/` without id, and a non-http scheme
+- [x] 3.1 Implement `YoutubeInput` (`ChannelId`, `Handle`, `LegacyName`, `Unsupported { reason }`, `NotYoutube`) and `classify_input`: bare `UC…`, `/channel/UC…` on `youtube.com` / `www.` / `m.` over http(s) with optional suffix, channel feed URLs → `ChannelId`; `@name` and `/@name` → `Handle` (lenient validation: non-empty, no `/ ? #` or whitespace); `/c/` and `/user/` → `LegacyName`; watch, `youtu.be`, `/shorts/`, `playlist?list=` → `Unsupported`; playlist feed URLs and other hosts → `NotYoutube`; malformed YouTube input → `Usage` — verify a table test including Unicode handles, trailing slashes, fragments, tracking params, id case preservation, `@` alone, `/channel/` without id, and a non-http scheme
 
 ## 4. `feat: adding canonical YouTube feed URLs`
 
