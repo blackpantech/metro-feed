@@ -293,16 +293,16 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 
 ## 28. Integrated verification (no commit)
 
-- [ ] 28.1 Build, format and lint: `cargo build --workspace`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy --workspace --all-targets --features test-utils -- -D warnings`, `cargo clippy -- -W clippy::pedantic` — verify all pass; report any pre-existing failure separately
-- [ ] 28.2 Tests: `cargo test --workspace`, `cargo test --workspace --features test-utils`, `cargo test --workspace --release --features test-utils` — verify all pass
-- [ ] 28.3 Supply chain: `cargo deny check` — verify it passes with `quick-xml` and `csv` added
-- [ ] 28.4 Contracts and errors: no `MetroError` variant added, the schema still at v001 (`user_version = 1`), exit codes 0/1/2/3/4/5 exercised by the CLI tests of sections 14, 24 and 25 — verify by review and test names
-- [ ] 28.5 Specs: `openspec validate m2-youtube-and-import --strict` — verify it passes
-- [ ] 28.6 Live checks (network): run the `youtube_live` test with `-- --ignored`, and `metro feeds add @<small channel handle>` once — record the result, or record "environment limitation" when no network is available
-- [ ] 28.7 Exit criterion (manual): `metro import <real NewPipe or Takeout export>` adds every channel in one command, with entries and kind `youtube` — record the counts and duration in the PR, or record "environment limitation" when no real export is available
-- [ ] 28.8 Interoperability (manual): import an OPML exported from a real reader (Feedly, Inoreader or NetNewsWire), and open a `metro export` file in another reader — record the result, or "environment limitation"
-- [ ] 28.9 Security and observability: OPML entity-bomb and control-character tests pass; no new logging is introduced (the `--log` / `-v` flags are still inert, so observability is not applicable) — verify by test names and review
-- [ ] 28.10 Performance: the import duration reported by `import_integration` is noted in the PR; no threshold is asserted (none is specified for imports) — verify by the test output
+- [x] 28.1 Build, format and lint: `cargo build --workspace`, `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo clippy --workspace --all-targets --features test-utils -- -D warnings`, `cargo clippy -- -W clippy::pedantic` — verify all pass; report any pre-existing failure separately **Result**: passed on 2026-12-24.
+- [x] 28.2 Tests: `cargo test --workspace`, `cargo test --workspace --features test-utils`, `cargo test --workspace --release --features test-utils` — verify all pass **Result**: 736 passed, 0 failed, 2 ignored with `test-utils`, debug and release.
+- [x] 28.3 Supply chain: `cargo deny check` — verify it passes with `quick-xml` and `csv` added **Result**: passed.
+- [x] 28.4 Contracts and errors: no `MetroError` variant added, the schema still at v001 (`user_version = 1`), exit codes 0/1/2/3/4/5 exercised by the CLI tests of sections 14, 24 and 25 — verify by review and test names **Result**: no variant added, schema still at v001.
+- [x] 28.5 Specs: `openspec validate m2-youtube-and-import --strict` — verify it passes **Result**: valid, no warning.
+- [x] 28.6 Live checks (network): run the `youtube_live` test with `-- --ignored`, and `metro feeds add @<small channel handle>` once — record the result, or record "environment limitation" when no network is available **Result**: both passed with the official YouTube channel; adding it took 0.75 s and stored 15 entries.
+- [x] 28.7 Exit criterion (manual): `metro import <real NewPipe or Takeout export>` adds every channel in one command, with entries and kind `youtube` — record the counts and duration in the PR, or record "environment limitation" when no real export is available **Result**: a real NewPipe export imported 57 of 57 channels with kind `youtube` and 199 entries, in 0.25 s (median of 3).
+- [ ] 28.8 Interoperability (manual): import an OPML exported from a real reader (Feedly, Inoreader or NetNewsWire), and open a `metro export` file in another reader — record the result, or "environment limitation" **Result**: not run yet.
+- [x] 28.9 Security and observability: OPML entity-bomb and control-character tests pass; no new logging is introduced (the `--log` / `-v` flags are still inert, so observability is not applicable) — verify by test names and review **Result**: covered by the import, export and CLI tests; no logging added.
+- [x] 28.10 Performance: the import duration reported by `import_integration` is noted in the PR; no threshold is asserted (none is specified for imports) — verify by the test output **Result**: 200 channels in about 0.05 s in release, with a mock fetcher (no network).
 
 ## Workflow follow-up
 

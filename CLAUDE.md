@@ -120,7 +120,7 @@ This project uses the **spec-driven** OpenSpec schema. Change artifacts live in 
 
 - `docs/metro-feed-mvp-spec.md` — product spec (milestones M0–M7, performance budgets referenced as "spec §N").
 - `docs/tickets/T-*.md` — per-task tickets for the current milestone. **Temporary and never pushed**; see the rule under Code cleanliness.
-- `openspec/changes/<change>/` — the active change, if any (`proposal.md`, `design.md` with decisions `D<N>`, `tasks.md`). Each numbered section in `tasks.md` is one planned commit; mark tasks `- [x]` as they are completed. `m2-youtube-and-import` is implemented, its deltas are synced to the main specs, and it waits to be archived; completed ones are archived under `openspec/changes/archive/` (`2026-11-11-m0-foundations`, `2026-11-18-m1-feeds-core`).
+- `openspec/changes/<change>/` — the active change, if any (`proposal.md`, `design.md` with decisions `D<N>`, `tasks.md`). Each numbered section in `tasks.md` is one planned commit; mark tasks `- [x]` as they are completed. No change is active right now; completed ones are archived under `openspec/changes/archive/` (`2026-11-11-m0-foundations`, `2026-11-18-m1-feeds-core`, `2026-12-24-m2-youtube-and-import`).
 - `openspec/config.yaml` holds per-artifact authoring rules and `operations.apply.guidance`. When implementing tasks: work on one task section at a time and stop after each; annotate not-yet-used code with `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]`; finish each commit with fmt → clippy `-D warnings` → `cargo test --workspace`, and each feature with the release `test-utils` run plus `clippy::pedantic`, fixing issues before running the next command.
 
 Commit messages follow the `feat: adding <thing>` style seen in history.
