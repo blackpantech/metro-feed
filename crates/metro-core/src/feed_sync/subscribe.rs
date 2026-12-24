@@ -176,25 +176,62 @@ pub fn subscribe_feed<F: FeedFetcher>(
     folder_id: Option<FolderId>,
     dry_run: bool,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let normalized = feeds::normalize_feed_url(url)?;
-    let explicit_title = feeds::validate_explicit_title(title)?;
+    let subscription = match check_subscription(conn, url, title, folder_id)? {
+        Checked::New(subscription) => subscription,
+        Checked::Duplicate(id) => return Ok(SubscribeOutcome::Duplicate { id }),
+    };
+    let result = fetcher.fetch(&subscription.url, None, None)?;
+    store_subscription(conn, subscription, dry_run, &result)
+}
 
-    if let Some(id) = feeds::find_feed_by_url(conn, &normalized)? {
-        return Ok(SubscribeOutcome::Duplicate { id });
+/// A subscription that passed the checks of [`check_subscription`].
+struct NewSubscription<'a> {
+    /// Normalized URL the feed is stored under.
+    url: String,
+    /// Title given by the user, trimmed and not blank.
+    explicit_title: Option<&'a str>,
+    /// Existing feed folder; `None` for the default one.
+    folder_id: Option<FolderId>,
+}
+
+/// Result of [`check_subscription`].
+enum Checked<'a> {
+    /// The feed can be fetched.
+    New(NewSubscription<'a>),
+    /// The feed is already subscribed, with this ID.
+    Duplicate(FeedId),
+}
+
+/// Steps 1–3 of the [flow](self#flow): everything that can be checked before
+/// any network access.
+///
+/// A duplicate wins over an invalid folder, which would not be used.
+///
+/// # Errors
+///
+/// - [`MetroError::Usage`] for an invalid URL, a blank explicit title, or a
+///   folder that is not a feed folder.
+/// - [`MetroError::NotFound`] when the given folder does not exist.
+/// - [`MetroError::Generic`] when a database query fails.
+fn check_subscription<'a>(
+    conn: &Connection,
+    url: &str,
+    title: Option<&'a str>,
+    folder_id: Option<FolderId>,
+) -> Result<Checked<'a>, MetroError> {
+    let url = feeds::normalize_feed_url(url)?;
+    let explicit_title = feeds::validate_explicit_title(title)?;
+    if let Some(id) = feeds::find_feed_by_url(conn, &url)? {
+        return Ok(Checked::Duplicate(id));
     }
     if let Some(folder_id) = folder_id {
         feeds::ensure_feed_folder(conn, folder_id)?;
     }
-
-    let result = fetcher.fetch(&normalized, None, None)?;
-    store_subscription(
-        conn,
-        normalized,
+    Ok(Checked::New(NewSubscription {
+        url,
         explicit_title,
         folder_id,
-        dry_run,
-        &result,
-    )
+    }))
 }
 
 /// Steps 5–7 of the [flow](self#flow): turn an already fetched feed into the
@@ -202,8 +239,6 @@ pub fn subscribe_feed<F: FeedFetcher>(
 ///
 /// Shared by [`subscribe_feed`] (after its own fetch) and
 /// [`subscribe_discovered`] (with the first response of a direct feed URL).
-/// `normalized_url` is the URL the feed is stored under, `explicit_title` an
-/// already validated title, and `folder_id` an already validated feed folder.
 ///
 /// # Errors
 ///
@@ -212,13 +247,16 @@ pub fn subscribe_feed<F: FeedFetcher>(
 /// operation fails. Nothing is written on error.
 fn store_subscription(
     conn: &mut Connection,
-    normalized_url: String,
-    explicit_title: Option<&str>,
-    folder_id: Option<FolderId>,
+    subscription: NewSubscription<'_>,
     dry_run: bool,
     result: &FetchResult,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let feed = writer::new_feed_metadata(normalized_url, explicit_title, result)?;
+    let NewSubscription {
+        url,
+        explicit_title,
+        folder_id,
+    } = subscription;
+    let feed = writer::new_feed_metadata(url, explicit_title, result)?;
 
     if dry_run {
         return Ok(SubscribeOutcome::DryRun { feed });
@@ -351,28 +389,15 @@ fn subscribe_discovered<D: FeedDiscoverer, F: FeedFetcher>(
     folder_id: Option<FolderId>,
     dry_run: bool,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let normalized = feeds::normalize_feed_url(url)?;
-    let explicit_title = feeds::validate_explicit_title(title)?;
-    // Same order of checks as `subscribe_feed`: a duplicate wins over folder
-    // validation.
-    if let Some(id) = feeds::find_feed_by_url(conn, &normalized)? {
-        return Ok(SubscribeOutcome::Duplicate { id });
-    }
-    if let Some(folder_id) = folder_id {
-        feeds::ensure_feed_folder(conn, folder_id)?;
-    }
+    let subscription = match check_subscription(conn, url, title, folder_id)? {
+        Checked::New(subscription) => subscription,
+        Checked::Duplicate(id) => return Ok(SubscribeOutcome::Duplicate { id }),
+    };
 
     // The normalized URL is requested so a direct feed's response is the one
     // of the URL it is stored under (and later refreshed from).
-    match discoverer.discover(&normalized)? {
-        Discovery::Feed(result) => store_subscription(
-            conn,
-            normalized,
-            explicit_title,
-            folder_id,
-            dry_run,
-            &result,
-        ),
+    match discoverer.discover(&subscription.url)? {
+        Discovery::Feed(result) => store_subscription(conn, subscription, dry_run, &result),
         Discovery::Link(feed_url) => {
             subscribe_feed(conn, fetcher, &feed_url, title, folder_id, dry_run)
         }
@@ -770,9 +795,11 @@ mod tests {
 
         let outcome = store_subscription(
             &mut conn,
-            CHANNEL_FEED.to_string(),
-            None,
-            None,
+            NewSubscription {
+                url: CHANNEL_FEED.to_string(),
+                explicit_title: None,
+                folder_id: None,
+            },
             false,
             &channel_result(None),
         )
