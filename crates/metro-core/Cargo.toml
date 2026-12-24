@@ -20,6 +20,7 @@ directories = { workspace = true }
 jiff = { workspace = true }
 ureq = { workspace = true }
 feed-rs = { workspace = true }
+quick-xml = { workspace = true }
 scraper = { workspace = true }
 url = { workspace = true }
 

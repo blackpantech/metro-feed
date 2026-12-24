@@ -789,6 +789,7 @@ dependencies = [
  "directories",
  "feed-rs",
  "jiff",
+ "quick-xml",
  "rusqlite",
  "scraper",
  "serde",

@@ -200,8 +200,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils interchange::`; `cargo deny check`.
 - **Done when**: every OPML scenario passes and `parse_opml` → `import_feeds` works on an in-memory DB.
 
-- [ ] 19.1 Add `quick-xml` as a direct workspace dependency at the version already in `Cargo.lock` — verify `cargo build` adds no new crate to `Cargo.lock` and `cargo deny check` passes
-- [ ] 19.2 Implement `parse_opml` (streaming reader, UTF-8 assumed and documented, case-insensitive `xmlUrl`, outermost folder, `title` else `text`, ignored empty outlines, predefined entities only, `Generic` errors with position) with the synthetic fixtures — verify tests: 2 top-level + 3 in `Tech`, nested `A > B`, attribute spellings and missing `type`, escaped titles, empty `xmlUrl`, BOM, empty file, a prolog declaring a non-UTF-8 encoding with non-UTF-8 bytes (parse error), malformed XML and non-OPML root, an entity-bomb document that finishes quickly, a non-http(s) `xmlUrl` passed through and then failed by `import_feeds` with a reason, and `parse_opml` → `import_feeds` with `MockFetcher`
+- [x] 19.1 Add `quick-xml` as a direct workspace dependency at the version already in `Cargo.lock` — verify `cargo build` adds no new crate to `Cargo.lock` and `cargo deny check` passes
+- [x] 19.2 Implement `parse_opml` (streaming reader, UTF-8 assumed and documented, case-insensitive `xmlUrl`, outermost folder, `title` else `text`, ignored empty outlines, predefined entities only, `Generic` errors with position) with the synthetic fixtures — verify tests: 2 top-level + 3 in `Tech`, nested `A > B`, attribute spellings and missing `type`, escaped titles, empty `xmlUrl`, BOM, empty file, a prolog declaring a non-UTF-8 encoding with non-UTF-8 bytes (parse error), malformed XML and non-OPML root, an entity-bomb document that finishes quickly, a non-http(s) `xmlUrl` passed through and then failed by `import_feeds` with a reason, and `parse_opml` → `import_feeds` with `MockFetcher`
 
 ## 20. `feat: adding the OPML export`
 

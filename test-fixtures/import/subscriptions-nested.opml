@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<!-- Synthetic OPML 1.0 export: nested folders, attribute spellings, no types. -->
+<opml version="1.0">
+  <head>
+    <title>Nested subscriptions</title>
+  </head>
+  <body>
+    <outline text="A">
+      <outline text="B">
+        <outline text="Deep" xmlUrl="https://deep.example.com/rss"/>
+        <outline text="C">
+          <outline text="Deeper" xmlurl="https://deeper.example.com/rss"/>
+        </outline>
+      </outline>
+      <outline text="Shallow" XMLURL="https://shallow.example.com/rss"/>
+    </outline>
+    <outline text="Empty folder"></outline>
+    <outline text="Only empty folders">
+      <outline text="Also empty"/>
+    </outline>
+    <outline text="After" xmlUrl="https://after.example.com/rss"/>
+  </body>
+</opml>

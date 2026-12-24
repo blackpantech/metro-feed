@@ -9,3 +9,18 @@
 //!   the file, and the other entries are still returned;
 //! - URL normalization, deduplication and folder rules belong to the import
 //!   engine.
+//!
+//! The formats:
+//!
+//! - `opml`: [`parse_opml`], OPML 1.0 and 2.0.
+//!
+//! `text` is not a format: it holds the text handling the parsers share.
+
+mod opml;
+mod text;
+
+#[expect(
+    unused_imports,
+    reason = "used once imports detect the format of the file they are given"
+)]
+pub use opml::parse_opml;

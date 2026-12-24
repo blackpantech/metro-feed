@@ -34,6 +34,7 @@ jiff = "1.1"
 directories = "6.0"
 ureq = "3.5"
 feed-rs = "3.1"
+quick-xml = "0.42"
 scraper = "0.29"
 url = "2.5"
 
