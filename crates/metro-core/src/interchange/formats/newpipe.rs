@@ -124,6 +124,23 @@ enum Entry {
     Other(IgnoredAny),
 }
 
+/// Whether the text is a JSON object with a `subscriptions` list.
+///
+/// For the detection of the format, which gives the text up to the first byte
+/// that is not UTF-8, without byte order marks.
+pub(in crate::interchange) fn is_newpipe(content: &str) -> bool {
+    /// The entries take no memory, as their type has no size.
+    #[derive(Deserialize)]
+    struct Outline {
+        #[serde(rename = "subscriptions")]
+        _subscriptions: Vec<IgnoredAny>,
+    }
+
+    // Derived code also reads a struct from the list of its field values, so
+    // `[[]]` would pass for an export.
+    content.trim_start().starts_with('{') && serde_json::from_str::<Outline>(content).is_ok()
+}
+
 /// Read the subscriptions of a `NewPipe` export.
 ///
 /// The module documentation describes the accepted format. `YouTube` channels

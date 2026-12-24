@@ -77,6 +77,50 @@ use crate::{
 /// The characters that end a line, alone or as CRLF.
 const LINE_BREAKS: [char; 2] = ['\r', '\n'];
 
+/// Whether the text is CSV whose first row, or second one if the first is a
+/// header, starts with a channel id.
+///
+/// For the detection of the format, which gives the text up to the first byte
+/// that is not UTF-8, without byte order marks.
+///
+/// The other cells are not checked: the parser has a precise message for a
+/// file with other columns.
+pub(in crate::interchange) fn is_takeout(content: &str) -> bool {
+    let mut reader = csv_reader(content);
+    // One record for all rows: the iterator of the reader would copy each one,
+    // and a row can be as large as the file.
+    let mut row = StringRecord::new();
+    let mut rows_left = 2;
+    while rows_left > 0 && matches!(reader.read_record(&mut row), Ok(true)) {
+        if is_blank(&row) {
+            continue;
+        }
+        if row.get(0).is_some_and(|cell| parse_id(cell).is_some()) {
+            return true;
+        }
+        rows_left -= 1;
+    }
+    false
+}
+
+/// A reader of every row of a CSV text, whatever their number of cells.
+fn csv_reader(content: &str) -> Reader<&[u8]> {
+    ReaderBuilder::new()
+        // By default the first row is dropped as a header.
+        .has_headers(false)
+        // The number of cells is checked by the parser. The reader would only
+        // compare it with that of the first row, and refuse blank lines that
+        // hold spaces.
+        .flexible(true)
+        .from_reader(content.as_bytes())
+}
+
+/// Whether a row is a blank line. The CSV reader itself skips those that are
+/// empty, but not those that hold spaces.
+fn is_blank(row: &StringRecord) -> bool {
+    row.len() == 1 && row[0].trim().is_empty()
+}
+
 /// Read the subscriptions of a Google Takeout `subscriptions.csv`.
 ///
 /// The module documentation describes the accepted format. Channels are
@@ -184,17 +228,9 @@ impl<'a> RowReader<'a> {
     /// `content` must not start with a byte order mark: the CSV reader would
     /// skip it of its own accord, and the check of the quotes would not.
     fn new(content: &'a str) -> Self {
-        let reader = ReaderBuilder::new()
-            // By default the first row is dropped as a header.
-            .has_headers(false)
-            // The number of cells is checked here. The reader would only
-            // compare it with that of the first row, and refuse blank lines
-            // that hold spaces.
-            .flexible(true)
-            .from_reader(content.as_bytes());
         Self {
             content,
-            reader,
+            reader: csv_reader(content),
             record: StringRecord::new(),
             number: 1,
             end: 0,
@@ -209,8 +245,7 @@ impl<'a> RowReader<'a> {
     /// exactly three cells.
     fn next_row(&mut self) -> Result<Option<Row<'_>>, MetroError> {
         while self.advance()? {
-            let is_blank = self.record.len() == 1 && self.record[0].trim().is_empty();
-            if !is_blank {
+            if !is_blank(&self.record) {
                 return self.row().map(Some);
             }
         }

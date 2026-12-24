@@ -7,6 +7,9 @@
 //!
 //! # What identifies a format
 //!
+//! Each check is next to the parser of its format, in `formats`, so that both
+//! read a file the same way.
+//!
 //! - OPML: the root element is `<opml>`, spelled in lower case as the parser
 //!   requires. An XML declaration, comments, processing instructions and a
 //!   DOCTYPE may come first.
@@ -42,17 +45,12 @@
 
 use std::str;
 
-use csv::{ReaderBuilder, StringRecord};
-use quick_xml::{events::Event, reader::Reader};
-use serde::{Deserialize, de::IgnoredAny};
-
 use crate::{
     MetroError,
     interchange::{
         formats::{self, text},
         model::{ImportFormat, ParsedImport},
     },
-    youtube::ChannelId,
 };
 
 /// Find out the format of an import file from its content.
@@ -67,11 +65,11 @@ use crate::{
 /// UTF-16, which no parser reads.
 pub fn detect_format(bytes: &[u8]) -> Result<ImportFormat, MetroError> {
     let content = text::strip_byte_order_marks(valid_text(bytes));
-    if is_opml(content) {
+    if formats::is_opml(content) {
         Ok(ImportFormat::Opml)
-    } else if is_newpipe(content) {
+    } else if formats::is_newpipe(content) {
         Ok(ImportFormat::NewPipe)
-    } else if is_takeout(content) {
+    } else if formats::is_takeout(content) {
         Ok(ImportFormat::Takeout)
     } else if text::is_utf16(bytes) {
         Err(MetroError::Usage(format!(
@@ -105,69 +103,6 @@ fn valid_text(bytes: &[u8]) -> &str {
         Ok(text) => text,
         Err(error) => str::from_utf8(&bytes[..error.valid_up_to()]).unwrap_or_default(),
     }
-}
-
-/// Whether the text is XML whose root element is `<opml>`.
-fn is_opml(content: &str) -> bool {
-    let mut reader = Reader::from_str(content);
-    loop {
-        match reader.read_event() {
-            Ok(Event::Start(element) | Event::Empty(element)) => {
-                return element.name().as_ref() == "opml";
-            }
-            Ok(Event::Decl(_) | Event::Comment(_) | Event::PI(_) | Event::DocType(_)) => {}
-            Ok(Event::Text(text)) if text.trim().is_empty() => {}
-            // Text before the root element, no element at all, or not XML.
-            _ => return false,
-        }
-    }
-}
-
-/// Whether the text is a JSON object with a `subscriptions` list.
-fn is_newpipe(content: &str) -> bool {
-    /// The entries take no memory, as their type has no size.
-    #[derive(Deserialize)]
-    struct Export {
-        #[serde(rename = "subscriptions")]
-        _subscriptions: Vec<IgnoredAny>,
-    }
-
-    // Derived code also reads a struct from the list of its field values, so
-    // `[[]]` would pass for an export.
-    content.trim_start().starts_with('{') && serde_json::from_str::<Export>(content).is_ok()
-}
-
-/// Whether the text is CSV whose first row, or second one if the first is a
-/// header, starts with a channel id.
-///
-/// The other cells are not checked: the parser has a precise message for a
-/// file with other columns.
-fn is_takeout(content: &str) -> bool {
-    let mut reader = ReaderBuilder::new()
-        // By default the first row is dropped as a header.
-        .has_headers(false)
-        // Do not refuse blank lines that hold spaces, nor a header with another
-        // number of cells.
-        .flexible(true)
-        .from_reader(content.as_bytes());
-    // One record for all rows: the iterator of the reader would copy each one,
-    // and a row can be as large as the file.
-    let mut row = StringRecord::new();
-    let mut rows_left = 2;
-    while rows_left > 0 && matches!(reader.read_record(&mut row), Ok(true)) {
-        // The reader itself skips the lines that are empty.
-        if row.len() == 1 && row[0].trim().is_empty() {
-            continue;
-        }
-        if row
-            .get(0)
-            .is_some_and(|cell| cell.trim().parse::<ChannelId>().is_ok())
-        {
-            return true;
-        }
-        rows_left -= 1;
-    }
-    false
 }
 
 #[cfg(test)]

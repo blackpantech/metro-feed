@@ -12,6 +12,9 @@
 //! - URL normalization, deduplication and folder rules belong to the import
 //!   engine.
 //!
+//! Next to each parser, an `is_…` function recognizes its format, for
+//! [`detect_format`](crate::interchange::detect_format).
+//!
 //! A writer turns an [`ExportTree`](crate::interchange::model::ExportTree) into
 //! a document, sent to the [`Write`](std::io::Write) it is given. Which
 //! subscriptions are exported, and in which order, is decided by the caller.
@@ -30,6 +33,9 @@ mod opml;
 mod takeout;
 pub(super) mod text;
 
+pub(super) use newpipe::is_newpipe;
 pub use newpipe::parse_newpipe;
+pub(super) use opml::is_opml;
 pub use opml::{parse_opml, write_opml};
+pub(super) use takeout::is_takeout;
 pub use takeout::parse_takeout;

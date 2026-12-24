@@ -126,6 +126,9 @@ use crate::{
     },
 };
 
+/// Name of the root element. XML names are case-sensitive.
+const ROOT_ELEMENT: &str = "opml";
+
 /// Longest folder name accepted, in bytes of UTF-8.
 ///
 /// Every feed gets its own copy of its folder's name, so without a limit a
@@ -145,6 +148,25 @@ const DOCUMENT_TITLE: &str = "Metro subscriptions";
 /// Name written for a folder whose own name holds only spaces and control
 /// characters, which an import reads as spaces.
 const UNNAMED_FOLDER: &str = "Unnamed folder";
+
+/// Whether the text is XML whose root element is `<opml>`.
+///
+/// For the detection of the format, which gives the text up to the first byte
+/// that is not UTF-8, without byte order marks.
+pub(in crate::interchange) fn is_opml(content: &str) -> bool {
+    let mut reader = Reader::from_str(content);
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(element) | Event::Empty(element)) => {
+                return element.name().as_ref() == ROOT_ELEMENT;
+            }
+            Ok(Event::Decl(_) | Event::Comment(_) | Event::PI(_) | Event::DocType(_)) => {}
+            Ok(Event::Text(text)) if text.trim().is_empty() => {}
+            // Text before the root element, no element at all, or not XML.
+            _ => return false,
+        }
+    }
+}
 
 /// Read the subscriptions of an OPML file.
 ///
@@ -398,7 +420,7 @@ impl OutlineCollector {
             if self.has_root {
                 return Err(invalid(position, "more than one root element"));
             }
-            if name != "opml" {
+            if name != ROOT_ELEMENT {
                 return Err(invalid(
                     position,
                     format!("the root element is `<{name}>`, not `<opml>`"),
@@ -672,7 +694,7 @@ pub fn write_opml(tree: &ExportTree, out: &mut dyn Write) -> Result<(), MetroErr
 fn render_document(tree: &ExportTree, created: &str) -> io::Result<Vec<u8>> {
     let mut xml = Writer::new_with_indent(Vec::new(), b' ', 2);
     xml.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
-    xml.create_element("opml")
+    xml.create_element(ROOT_ELEMENT)
         .with_attribute(("version", "2.0"))
         .write_inner_content(|xml| {
             xml.create_element("head").write_inner_content(|xml| {
