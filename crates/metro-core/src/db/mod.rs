@@ -82,18 +82,7 @@ pub fn open_migrated(path: &Path) -> Result<Connection, MetroError> {
 ///
 /// Returns an error if the database cannot be opened or configured.
 pub fn open<P: AsRef<Path>>(path: P) -> Result<Connection, MetroError> {
-    let conn = Connection::open(path)?;
-
-    // Enable WAL mode
-    conn.execute_batch("PRAGMA journal_mode = WAL")?;
-
-    // Set busy timeout (5 seconds = 5000ms)
-    conn.execute_batch("PRAGMA busy_timeout = 5000")?;
-
-    // Enable foreign keys
-    conn.execute_batch("PRAGMA foreign_keys = ON")?;
-
-    Ok(conn)
+    configure(Connection::open(path)?)
 }
 
 /// Open an in-memory database connection for testing.
@@ -103,17 +92,20 @@ pub fn open<P: AsRef<Path>>(path: P) -> Result<Connection, MetroError> {
 /// Returns an error if the in-memory database cannot be opened or configured.
 #[cfg(feature = "test-utils")]
 pub fn open_in_memory() -> Result<Connection, MetroError> {
-    let conn = Connection::open(":memory:")?;
+    configure(Connection::open(":memory:")?)
+}
 
-    // Enable WAL mode (will be ignored for :memory:, but consistent)
+/// Apply the settings every connection needs, listed on [`open`].
+///
+/// # Errors
+///
+/// Returns an error if a setting is refused.
+fn configure(conn: Connection) -> Result<Connection, MetroError> {
+    // Ignored in memory, where there is no file to write ahead of.
     conn.execute_batch("PRAGMA journal_mode = WAL")?;
-
-    // Set busy timeout
+    // In milliseconds.
     conn.execute_batch("PRAGMA busy_timeout = 5000")?;
-
-    // Enable foreign keys
     conn.execute_batch("PRAGMA foreign_keys = ON")?;
-
     Ok(conn)
 }
 
