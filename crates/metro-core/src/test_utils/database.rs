@@ -4,8 +4,8 @@ use rusqlite::{Connection, params};
 
 use crate::{
     db::{self, migrations},
-    models::FeedId,
-    store::feeds,
+    models::{FeedId, FolderKind},
+    store::{feeds, folders},
     youtube::samples::{CHANNEL_FEED, LEGACY_CHANNEL_FEED},
 };
 
@@ -63,6 +63,20 @@ pub fn entry_count(conn: &Connection, feed_id: FeedId) -> i64 {
         |row| row.get(0),
     )
     .unwrap()
+}
+
+/// Names of the feed folders, sorted.
+///
+/// # Panics
+///
+/// If the database cannot be read, which fails the test.
+#[must_use]
+pub fn feed_folders(conn: &Connection) -> Vec<String> {
+    folders::list_folders(conn, FolderKind::Feeds)
+        .unwrap()
+        .into_iter()
+        .map(|folder| folder.name)
+        .collect()
 }
 
 #[cfg(test)]

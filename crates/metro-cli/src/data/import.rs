@@ -455,7 +455,7 @@ mod command_tests {
     use jiff::Timestamp;
     use metro_core::{
         http::client::FetchResult,
-        models::{FeedKind, Folder, FolderKind},
+        models::{FeedKind, FolderKind},
         parse::FetchedEntry,
         store::{feeds, folders},
         test_utils::{self, TempPath},
@@ -921,9 +921,7 @@ mod command_tests {
         );
 
         assert!(result.is_ok(), "{result:?}");
-        let feed_folders = folders::list_folders(&conn, FolderKind::Feeds).unwrap();
-        let names: Vec<&str> = feed_folders.iter().map(Folder::name).collect();
-        assert_eq!(names, ["Reading"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Reading"]);
         assert_eq!(subscriptions(&conn).len(), 5);
     }
 

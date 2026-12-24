@@ -855,12 +855,7 @@ mod tests {
         assert_eq!(fetcher.calls().len(), 1);
         let id = feeds::find_feed_by_url(&conn, ATOM_URL).unwrap().unwrap();
         assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
-        let folder_names: Vec<String> = folders::list_folders(&conn, FolderKind::Feeds)
-            .unwrap()
-            .into_iter()
-            .map(|folder| folder.name)
-            .collect();
-        assert_eq!(folder_names, ["Elsewhere"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Elsewhere"]);
         assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
         assert_eq!(test_utils::row_count(&conn, "entries"), 0);
     }

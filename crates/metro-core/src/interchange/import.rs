@@ -599,15 +599,6 @@ mod tests {
         .collect()
     }
 
-    /// Names of the stored feed folders, sorted.
-    fn feed_folders(conn: &Connection) -> Vec<String> {
-        folders::list_folders(conn, FolderKind::Feeds)
-            .unwrap()
-            .into_iter()
-            .map(|folder| folder.name)
-            .collect()
-    }
-
     fn stored_title(conn: &Connection, id: FeedId) -> String {
         feeds::get_feed_info(conn, id).unwrap().title
     }
@@ -1042,7 +1033,7 @@ mod tests {
         );
         assert_eq!(test_utils::row_count(&conn, "feeds"), 2);
         // The folder of the dead feed is not created either.
-        assert_eq!(feed_folders(&conn), ["Unsorted"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Unsorted"]);
         assert_eq!(report.exit_status().unwrap_err().exit_code(), 5);
     }
 
@@ -1149,7 +1140,7 @@ mod tests {
             ]
         );
         assert_eq!(test_utils::row_count(&conn, "feeds"), 2);
-        assert_eq!(feed_folders(&conn), ["Tech", "Videos"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Tech", "Videos"]);
     }
 
     /// The feed of a `YouTube` username is stored as the feed of its channel,
@@ -1281,7 +1272,7 @@ mod tests {
         };
         assert_eq!(report.skipped, [skipped(), skipped()]);
         // Neither the item's folder nor the default one is created for it.
-        assert_eq!(feed_folders(&conn), ["Atom", "Elsewhere"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Atom", "Elsewhere"]);
         assert_eq!(test_utils::entry_count(&conn, id), 0);
     }
 
@@ -1361,7 +1352,10 @@ mod tests {
             .map(|feed| feed.folder.as_str())
             .collect();
         assert_eq!(used, ["Tech", "News", "News", "unsorted"]);
-        assert_eq!(feed_folders(&conn), ["News", "Tech", "unsorted"]);
+        assert_eq!(
+            test_utils::feed_folders(&conn),
+            ["News", "Tech", "unsorted"]
+        );
         assert_eq!(feeds::list_feeds(&conn, Some(tech)).unwrap().len(), 1);
     }
 
@@ -1382,7 +1376,7 @@ mod tests {
             &ImportOptions::default(),
         );
 
-        assert_eq!(feed_folders(&conn), ["My News", "Tech Blogs"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["My News", "Tech Blogs"]);
         assert_eq!(feeds::list_feeds(&conn, Some(news)).unwrap().len(), 1);
         assert_eq!(report.failed, []);
     }
@@ -1411,7 +1405,7 @@ mod tests {
         assert_eq!(report.failed, []);
         assert_eq!(report.added.len(), 3);
         assert!(report.added.iter().all(|feed| feed.folder == "Imported"));
-        assert_eq!(feed_folders(&conn), ["Imported"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Imported"]);
     }
 
     #[test]
@@ -1454,7 +1448,7 @@ mod tests {
 
         assert_eq!(report.failed, []);
         assert_eq!(report.added.len(), 3);
-        assert_eq!(feed_folders(&conn), ["Unsorted"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Unsorted"]);
     }
 
     /// It is an error of the caller, even when there is nothing to import.
@@ -1523,7 +1517,10 @@ mod tests {
         assert_eq!(dry_fetcher.calls().len(), 4);
         assert_eq!(real_fetcher.calls().len(), 4);
         assert_eq!(test_utils::row_count(&conn, "feeds"), 4);
-        assert_eq!(feed_folders(&conn), ["News", "Tech", "Unsorted"]);
+        assert_eq!(
+            test_utils::feed_folders(&conn),
+            ["News", "Tech", "Unsorted"]
+        );
     }
 
     #[test]

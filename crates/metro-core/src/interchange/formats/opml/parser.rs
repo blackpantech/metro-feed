@@ -1273,8 +1273,7 @@ mod fixture_tests {
     use super::*;
     use crate::{
         interchange::{self, ImportOptions, ImportReport},
-        models::{FeedKind, FolderKind},
-        store::folders,
+        models::FeedKind,
         test_utils::{self, MockFetcher},
     };
 
@@ -1331,15 +1330,6 @@ mod fixture_tests {
             .added
             .iter()
             .map(|feed| (feed.title.as_str(), feed.folder.as_str()))
-            .collect()
-    }
-
-    /// Names of the stored feed folders, sorted.
-    fn feed_folders(conn: &Connection) -> Vec<String> {
-        folders::list_folders(conn, FolderKind::Feeds)
-            .unwrap()
-            .into_iter()
-            .map(|folder| folder.name)
             .collect()
     }
 
@@ -1424,7 +1414,7 @@ mod fixture_tests {
             ]
         );
         assert_eq!(test_utils::row_count(&conn, "feeds"), 5);
-        assert_eq!(feed_folders(&conn), ["Tech", "Unsorted"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["Tech", "Unsorted"]);
     }
 
     #[test]
@@ -1442,7 +1432,7 @@ mod fixture_tests {
                 ("After", "Unsorted"),
             ]
         );
-        assert_eq!(feed_folders(&conn), ["A", "Unsorted"]);
+        assert_eq!(test_utils::feed_folders(&conn), ["A", "Unsorted"]);
     }
 
     #[test]
