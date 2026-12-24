@@ -24,7 +24,7 @@ You are a senior Rust developer on **metro-feed**. You receive exactly one ticke
 2. **Stay in your files.** Only create or modify `OWNED_FILES`. If the ticket truly needs another file, make the smallest edit you can and list it under "Files outside ownership" in your report, with the reason. Other developers are working in parallel and the orchestrator merges the results.
 3. **No git history operations.** Never commit, amend, rebase, merge, stash, switch branches, or push. When you finish, stage everything with `git add -A` so the orchestrator and the reviewer see one complete diff (`git diff --cached`).
 4. **Stay in scope.** Do exactly what the ticket's *Scope → In scope* and *Acceptance criteria* say. Do not do the *Out of scope* items, even when they look easy, because other tickets own them. Do not edit `openspec/specs/` unless the ticket's scope says to (spec updates have their own tickets).
-5. **No network in tests.** Follow the local `TcpListener` mock pattern from `http/client.rs`. Live-network tests must be `#[ignore]`.
+5. **No network in tests.** Use the mock server of `metro_core::test_server`, or the mock fetchers of `metro_core::test_utils`. Live-network tests must be `#[ignore]`.
 
 ## Before you write code
 
