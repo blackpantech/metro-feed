@@ -1158,6 +1158,29 @@ fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
     assert_eq!(report.skipped.len(), 1);
 }
 
+/// Targeted feeds are loaded in the order of the request, so only the sort
+/// puts the skipped ones in the order of their IDs.
+#[test]
+fn test_skipped_feeds_are_sorted_by_id() {
+    let mut conn = test_utils::test_conn();
+    let ids = add_feeds(&mut conn, 3);
+    let deadline = writer::now_unix() + 3_600;
+    for id in &ids {
+        set_column(&conn, *id, "next_retry", Some(deadline));
+    }
+
+    let report = refresh_feeds(
+        &mut conn,
+        &per_feed_entry_fetcher(),
+        RefreshTarget::Feeds(&[ids[2], ids[0], ids[1]]),
+        &RefreshOptions::default(),
+    )
+    .unwrap();
+
+    let skipped_ids: Vec<FeedId> = report.skipped.iter().map(|s| s.feed_id).collect();
+    assert_eq!(skipped_ids, ids);
+}
+
 #[test]
 fn test_feed_past_backoff_is_fetched() {
     let mut conn = test_utils::test_conn();
