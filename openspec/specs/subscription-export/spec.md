@@ -29,7 +29,7 @@ YouTube channel feeds SHALL be exported with `type="rss"` and their canonical ch
 - **THEN** its outline has `type="rss"` and `xmlUrl` `https://www.youtube.com/feeds/videos.xml?channel_id=UC…`
 
 ### Requirement: Safe and deterministic output
-Titles and URLs SHALL be escaped as XML, and characters that XML 1.0 forbids (such as control characters from remote titles) SHALL be removed. The control characters U+007F to U+009F, which XML 1.0 allows, SHALL be written as character references, so that printing the document cannot drive a terminal. A folder name left without a visible character SHALL be replaced by a placeholder name, so its feeds can be imported again. Folders and feeds SHALL be ordered deterministically (folder, then title, then URL), so exporting the same database twice produces identical documents apart from `dateCreated`.
+Titles and URLs SHALL be escaped as XML, and characters that XML 1.0 forbids (such as control characters from remote titles) SHALL be removed. The control characters U+007F to U+009F, which XML 1.0 allows, SHALL be written as character references, so that printing the document cannot drive a terminal. A folder name left without a visible character SHALL be replaced by a placeholder name, so an import keeps its feeds together in a folder. Folders and feeds SHALL be ordered deterministically (folder, then title, then URL), so exporting the same database twice produces identical documents apart from `dateCreated`.
 
 #### Scenario: Special characters are escaped
 - **WHEN** a feed title contains `&`, `<`, quotes or a control character

@@ -52,7 +52,7 @@ Every outline with an `xmlUrl` attribute (name matched case-insensitively), what
 - **THEN** it is still imported as a feed
 
 #### Scenario: Blank or missing names
-- **WHEN** an outline has a blank `title` and a `text`, or a folder outline has neither attribute
+- **WHEN** an outline has a blank `title` and a `text`, or a folder outline has neither attribute or only blank ones
 - **THEN** the `text` is used for the first, and the feeds of the second go to the default folder
 
 #### Scenario: Empty feed URL
@@ -198,7 +198,7 @@ Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicali
 - **THEN** it is skipped and stays in its current folder
 
 ### Requirement: Import folders
-Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and, when missing, created with the first feed stored in them; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. Control characters in a per-item folder name SHALL be replaced by spaces, as listings show them, so the stored name can be typed back. A folder name that is blank after that and trimming SHALL make its item fail.
+Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and, when missing, created with the first feed stored in them; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. Control characters in a per-item folder name SHALL be replaced by spaces, as listings show them, so the stored name can be typed back. A per-item folder name that is blank after that and trimming SHALL count as no folder.
 
 #### Scenario: Folder reused case-insensitively
 - **WHEN** a file's folder is `tech` and a `Tech` feed folder exists
@@ -207,6 +207,10 @@ Items without a folder SHALL go to the default `Unsorted` feed folder. Folders S
 #### Scenario: Line break in a folder name
 - **WHEN** a file's folder is `My`, a line break, then `News`
 - **THEN** the items go into the feed folder `My News`, which is created if missing
+
+#### Scenario: Blank folder name
+- **WHEN** a file's folder name is empty or holds only spaces and control characters
+- **THEN** its items go into the default folder
 
 #### Scenario: Folder without a stored feed
 - **WHEN** every item of a missing folder is a duplicate or fails

@@ -18,8 +18,8 @@
 //! - Characters that XML forbids, even escaped, are removed. Two folder names
 //!   that only differ by such characters become the same folder.
 //! - A folder name with nothing visible in it is replaced by
-//!   [`UNNAMED_FOLDER`], because the feeds of a folder with a blank name
-//!   cannot be imported. A feed title left blank stays
+//!   [`UNNAMED_FOLDER`], because an import would put the feeds of a
+//!   folder with a blank name in the default one. A feed title left blank stays
 //!   so: an import then uses the title the feed declares.
 //! - A folder that predates [`MAX_FOLDER_NAME_BYTES`] can have a longer name. It
 //!   is written in full, so that other readers get it, but [`parse_opml`]
@@ -346,8 +346,8 @@ mod tests {
         }
     }
 
-    /// The feeds of a folder with a blank name could not be imported, while a
-    /// blank title is replaced by the one the feed declares.
+    /// The feeds of a folder with a blank name would leave it, while a blank
+    /// title is replaced by the one the feed declares.
     #[test]
     fn test_only_folder_names_left_blank_are_replaced() {
         for text in ["\u{1}\u{2}", "\u{1} \u{2}"] {

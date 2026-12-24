@@ -8,9 +8,8 @@
 //! # Phases
 //!
 //! 1. **Plan** (reads only). Each item's URL is normalized as a feed URL and
-//!    its folder name is picked. An invalid URL or a blank folder name fails
-//!    the item. A URL that is already subscribed, or repeats an earlier item,
-//!    is a duplicate.
+//!    its folder name is picked. An invalid URL fails the item. A URL that is
+//!    already subscribed, or repeats an earlier item, is a duplicate.
 //! 2. **Fetch** (no database access). The new feeds are requested
 //!    concurrently by the worker pool that refresh uses, without validators.
 //!    Duplicates and invalid items cost no request. A fetch that fails, for
@@ -44,7 +43,8 @@
 //!   with the first feed stored in it, so a folder whose feeds are all
 //!   duplicates or failures is not. Control characters in the item's folder,
 //!   such as a line break, are replaced by spaces: listings show them that way,
-//!   and the name must be one the user can type back.
+//!   and the name must be one the user can type back. A name left blank counts
+//!   as no folder, like a blank title.
 //! - **Duplicates** are skipped and reported with the feed they duplicate.
 //!   That feed is neither moved nor renamed. The database is always asked
 //!   through `store::feeds::find_feed_by_url`, which also recognizes a
@@ -195,14 +195,14 @@ fn plan_items<'a>(
 ///
 /// # Errors
 ///
-/// Returns [`MetroError::Usage`] for an invalid URL or a blank folder name.
+/// Returns [`MetroError::Usage`] for an invalid URL or folder name.
 fn validate_item<'a>(
     item: &'a ImportItem,
     folder_override: Option<&'a str>,
 ) -> Result<NewFeed<'a>, MetroError> {
     let folder = match (folder_override, item.folder.as_deref()) {
         (Some(name), _) => Some(Cow::Borrowed(folders::validated_name(name)?)),
-        (None, Some(name)) => Some(item_folder_name(name)?),
+        (None, Some(name)) => item_folder_name(name)?,
         (None, None) => None,
     };
     Ok(NewFeed {
@@ -213,17 +213,20 @@ fn validate_item<'a>(
 }
 
 /// The name of the folder that a file calls `name`, trimmed and with its
-/// control characters replaced by spaces.
+/// control characters replaced by spaces; `None` if nothing visible is left.
 ///
 /// # Errors
 ///
-/// Returns [`MetroError::Usage`] if nothing visible is left.
-fn item_folder_name(name: &str) -> Result<Cow<'_, str>, MetroError> {
+/// Returns [`MetroError::Usage`] if the name is too long.
+fn item_folder_name(name: &str) -> Result<Option<Cow<'_, str>>, MetroError> {
+    if name.chars().all(|c| c.is_whitespace() || c.is_control()) {
+        return Ok(None);
+    }
     if !name.contains(char::is_control) {
-        return folders::validated_name(name).map(Cow::Borrowed);
+        return folders::validated_name(name).map(|name| Some(Cow::Borrowed(name)));
     }
     let printable = name.replace(char::is_control, " ");
-    folders::validated_name(&printable).map(|name| Cow::Owned(name.to_string()))
+    folders::validated_name(&printable).map(|name| Some(Cow::Owned(name.to_string())))
 }
 
 /// Describe the subscribed feed an item duplicates.
@@ -1384,15 +1387,13 @@ mod tests {
             vec![
                 in_folder(RSS_URL, "My\nNews"),
                 in_folder(ATOM_URL, "\u{9b}Tech\tBlogs\r\n"),
-                in_folder(OTHER_URL, "\u{7f}\u{9b}"),
             ],
             &ImportOptions::default(),
         );
 
         assert_eq!(feed_folders(&conn), ["My News", "Tech Blogs"]);
         assert_eq!(feeds::list_feeds(&conn, Some(news)).unwrap().len(), 1);
-        assert_eq!(report.failed.len(), 1);
-        assert_eq!(report.failed[0].url.as_deref(), Some(OTHER_URL));
+        assert_eq!(report.failed, []);
     }
 
     #[test]
@@ -1445,7 +1446,7 @@ mod tests {
     }
 
     #[test]
-    fn test_blank_folder_name_fails_its_item() {
+    fn test_blank_folder_name_is_no_folder() {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(serve);
 
@@ -1453,19 +1454,16 @@ mod tests {
             &mut conn,
             &fetcher,
             vec![
-                in_folder(RSS_URL, " \t"),
-                item(ATOM_URL),
-                // Not a repeat: the first item was never a candidate.
-                item(RSS_URL),
+                in_folder(RSS_URL, ""),
+                in_folder(ATOM_URL, " \t"),
+                in_folder(OTHER_URL, "\u{9b}\n"),
             ],
             &ImportOptions::default(),
         );
 
-        assert_eq!(report.failed.len(), 1);
-        assert_eq!(report.failed[0].url.as_deref(), Some(RSS_URL));
-        assert!(report.failed[0].reason.contains("folder name"));
-        assert_eq!(report.added.len(), 2);
-        assert_eq!(fetcher.calls().len(), 2);
+        assert_eq!(report.failed, []);
+        assert_eq!(report.added.len(), 3);
+        assert_eq!(feed_folders(&conn), ["Unsorted"]);
     }
 
     #[test]

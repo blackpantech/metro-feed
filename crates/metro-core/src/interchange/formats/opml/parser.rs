@@ -14,7 +14,8 @@
 //!   feed is not a folder, so it does not count for the folder rule.
 //! - A feed's title and a folder's name are `title`, or `text` when `title` is
 //!   absent or blank. A folder with neither attribute has no name, and its
-//!   feeds are returned without a folder. The length of a folder name is
+//!   feeds are returned without a folder. Blank names are returned as they are:
+//!   what they mean is the engine's business. The length of a folder name is
 //!   limited, see [`MAX_FOLDER_NAME_BYTES`].
 //! - An attribute given twice in two spellings (`xmlUrl` and `xmlurl`) is an
 //!   error, as XML makes it for a single spelling: one of the two values would
@@ -805,7 +806,7 @@ mod tests {
         for (attributes, expected) in [
             (r#"title="Title" text="Text""#, owned(Some("Title"))),
             (r#"title="" text="R &amp; D""#, owned(Some("R & D"))),
-            // The engine rejects blank names.
+            // Blank names are the engine's business.
             (r#"text=" ""#, owned(Some(" "))),
             ("", None),
         ] {
