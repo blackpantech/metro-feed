@@ -32,6 +32,10 @@ The system SHALL classify YouTube input without network access as a channel id (
 - **WHEN** `@foo` or `https://www.youtube.com/@foo/featured` is classified
 - **THEN** it is a handle input for `foo`
 
+#### Scenario: Percent-encoded handle
+- **WHEN** `@caf%C3%A9`, `@café` or `https://www.youtube.com/@caf%C3%A9` is classified
+- **THEN** it is a handle input for `café`
+
 #### Scenario: Legacy names
 - **WHEN** `https://www.youtube.com/c/foo` or `https://www.youtube.com/user/foo` is classified
 - **THEN** it is a legacy name input for `foo`

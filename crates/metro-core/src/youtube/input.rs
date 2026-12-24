@@ -33,8 +33,8 @@
 //!   with an invalid id, or a `YouTube` URL whose scheme is not `http(s)`.
 //! - **Names are validated leniently** (not empty, no `/`, `?`, `#` or
 //!   whitespace), because handles can be Unicode and only `YouTube` knows
-//!   which ones exist. Names found in URLs are percent-decoded, so `@café`
-//!   and `/@caf%C3%A9` are the same handle.
+//!   which ones exist. Names are percent-decoded, so `@café`, `/@caf%C3%A9` and
+//!   `@caf%C3%A9`, copied from a URL, are the same handle.
 
 use ::url::{Url, form_urlencoded};
 
@@ -137,7 +137,7 @@ pub fn classify_input(raw: &str) -> Result<YoutubeInput, MetroError> {
         )));
     }
     if let Some(handle) = input.strip_prefix('@') {
-        return validate_name(handle.to_string(), input).map(YoutubeInput::Handle);
+        return validate_name(decode_segment(handle), input).map(YoutubeInput::Handle);
     }
     // No supported URL scheme starts with `UC`, so this can only be an id.
     if input.starts_with("UC") {
@@ -254,7 +254,7 @@ fn path_segments(url: &Url) -> impl Iterator<Item = &str> {
     url.path().split('/').filter(|segment| !segment.is_empty())
 }
 
-/// Percent-decode one path segment.
+/// Percent-decode one path segment, or a handle typed on its own.
 ///
 /// Reuses the form decoder of the `url` crate, which has no path decoder. The
 /// three characters that are special in a form but literal in a path are
@@ -372,6 +372,7 @@ mod tests {
         assert_all(
             &[
                 "@café",
+                "@caf%C3%A9",
                 "https://www.youtube.com/@café",
                 "https://www.youtube.com/@caf%C3%A9/videos",
             ],
@@ -381,6 +382,12 @@ mod tests {
             &["@日本語", "https://www.youtube.com/@日本語"],
             &handle("日本語"),
         );
+    }
+
+    /// What looks like an escape but is not one is a part of the name.
+    #[test]
+    fn test_classify_typed_handle_keeps_other_characters() {
+        assert_all(&["@a+b&c=d%", "@a%2Bb&c%3Dd%25"], &handle("a+b&c=d%"));
     }
 
     #[test]
@@ -522,6 +529,8 @@ mod tests {
             "@foo/videos",
             "@foo?si=x",
             "@foo#x",
+            "@foo%2Fvideos",
+            "@foo%20bar",
             "https://youtube.com/@",
             "https://youtube.com/@/videos",
             "https://youtube.com/@foo%2Fbar",
