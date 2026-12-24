@@ -1,0 +1,26 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Entry field normalization
+Each parsed entry SHALL carry: guid, url (the alternate link, else the first link, resolved against the final URL), title, author (first named author), published (Unix seconds of the published date, else the updated date), summary (the entry's summary, else its first non-blank `media:description`), and content. Blank text values SHALL be treated as absent.
+
+#### Scenario: Atom entry without published uses updated
+- **WHEN** an Atom entry carries only `<updated>`
+- **THEN** its published value is the updated date
+
+#### Scenario: Summary falls back to the media description
+- **WHEN** an entry has no summary and a non-blank `media:description`, as in a YouTube channel feed
+- **THEN** its summary is that description, trimmed, and its content stays absent
+
+#### Scenario: Blank media description stays absent
+- **WHEN** an entry has no summary and an empty `media:description`
+- **THEN** its summary is absent
+
+#### Scenario: Summary wins over the media description
+- **WHEN** an entry has both a summary and a `media:description`
+- **THEN** its summary is the entry's summary
+
+#### Scenario: Shorts links are kept
+- **WHEN** a YouTube feed entry's alternate link is `https://www.youtube.com/shorts/<id>`
+- **THEN** its url is kept as that `/shorts/` link
