@@ -5,21 +5,30 @@
 
 use std::str;
 
-/// UTF-8 encoding of the byte order mark some programs start files with.
-pub(super) const UTF8_BOM: &str = "\u{feff}";
+/// The byte order mark some programs start files with.
+const BYTE_ORDER_MARK: char = '\u{feff}';
 
-/// Decode a file as UTF-8, without its leading byte order mark if it has one.
+/// Remove the byte order marks that `text` starts with.
+///
+/// There can be several, when each program that rewrote the file added its own.
+/// Detection and every parser go through this, so that a detected file is not
+/// refused for its marks.
+pub(in crate::interchange) fn strip_byte_order_marks(text: &str) -> &str {
+    text.trim_start_matches(BYTE_ORDER_MARK)
+}
+
+/// Decode a file as UTF-8, without its leading byte order marks.
 ///
 /// Decoding is never lossy: a file in another encoding is refused rather than
 /// imported with garbled titles. Offsets in the returned text are behind those
-/// in the file by the length of the mark, `bytes.len() - text.len()`.
+/// in the file by the length of the marks, `bytes.len() - text.len()`.
 ///
 /// # Errors
 ///
 /// Returns the offset in `bytes` of the first byte that is not valid UTF-8.
 pub(super) fn decode_utf8(bytes: &[u8]) -> Result<&str, usize> {
     let text = str::from_utf8(bytes).map_err(|error| error.valid_up_to())?;
-    Ok(text.strip_prefix(UTF8_BOM).unwrap_or(text))
+    Ok(strip_byte_order_marks(text))
 }
 
 /// Escape the control characters of a text (`\u{1b}`), and nothing else.
@@ -43,14 +52,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_decoding_strips_one_leading_byte_order_mark() {
+    fn test_decoding_strips_leading_byte_order_marks() {
         assert_eq!(decode_utf8(b""), Ok(""));
         assert_eq!(decode_utf8("Café".as_bytes()), Ok("Café"));
         assert_eq!(decode_utf8(b"\xEF\xBB\xBF"), Ok(""));
         assert_eq!(decode_utf8(b"\xEF\xBB\xBFa"), Ok("a"));
         assert_eq!(
             decode_utf8("\u{feff}\u{feff}a\u{feff}".as_bytes()),
-            Ok("\u{feff}a\u{feff}")
+            Ok("a\u{feff}")
         );
     }
 

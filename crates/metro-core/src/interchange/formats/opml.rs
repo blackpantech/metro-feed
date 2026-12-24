@@ -166,7 +166,7 @@ pub fn parse_opml(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
             "the text is not UTF-8, the only supported encoding",
         )
     })?;
-    // The positions of the reader do not count a byte order mark.
+    // The positions of the reader do not count the byte order marks.
     let skipped = (bytes.len() - content.len()) as u64;
 
     let mut reader = Reader::from_str(content);
@@ -770,7 +770,6 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
-    use crate::interchange::formats::text::UTF8_BOM;
 
     /// Wrap outlines in a complete document.
     fn document(outlines: &str) -> String {
@@ -1106,12 +1105,15 @@ mod tests {
 
     #[test]
     fn test_byte_order_mark_is_accepted_and_counted_in_positions() {
-        let text = format!("{UTF8_BOM}<?xml version=\"1.0\"?>{}", document(""));
+        let text = format!("\u{feff}<?xml version=\"1.0\"?>{}", document(""));
         assert_eq!(parse(&text), ParsedImport::default());
 
+        assert_eq!(parse(&format!("\u{feff}{text}")), ParsedImport::default());
+
         assert_rejected("\u{feff}<rss/>".as_bytes(), 3, "`<rss>`");
+        assert_rejected("\u{feff}\u{feff}<rss/>".as_bytes(), 6, "`<rss>`");
         assert_rejected("\u{feff}<opml></body>".as_bytes(), 9, "</body>");
-        assert_rejected(UTF8_BOM.as_bytes(), 3, "no `<opml>` element");
+        assert_rejected("\u{feff}".as_bytes(), 3, "no `<opml>` element");
     }
 
     #[test]
@@ -1131,7 +1133,7 @@ mod tests {
         latin1[position] = 0xE9;
         assert_rejected(&latin1, position, "not UTF-8");
 
-        let utf16: Vec<u8> = UTF8_BOM
+        let utf16: Vec<u8> = "\u{feff}"
             .chars()
             .chain(document("").chars())
             .flat_map(|c| u16::try_from(u32::from(c)).unwrap().to_le_bytes())

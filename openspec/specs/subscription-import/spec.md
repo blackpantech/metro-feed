@@ -14,7 +14,7 @@ The system SHALL import OPML 1.0 and 2.0 documents, NewPipe subscription JSON ex
 - **THEN** a usage error says the format is not supported yet and nothing is written
 
 ### Requirement: Format detection by content
-In automatic mode the format SHALL be detected from the file content, never from its name: an `<opml>` XML root is OPML, a JSON object with a `subscriptions` array is NewPipe, and a CSV whose first data row starts with a channel id is Takeout. A leading UTF-8 BOM or XML comment SHALL not prevent detection. Undetectable content SHALL be a usage error suggesting an explicit format.
+In automatic mode the format SHALL be detected from the file content, never from its name: an `<opml>` XML root is OPML, a JSON object with a `subscriptions` array is NewPipe, and a CSV whose first data row starts with a channel id is Takeout. Leading UTF-8 BOMs or an XML comment SHALL not prevent detection, and every parser SHALL ignore the same BOMs. Undetectable content SHALL be a usage error suggesting an explicit format.
 
 #### Scenario: Each format is detected
 - **WHEN** an OPML file, a NewPipe export and a Takeout CSV (with or without a BOM or a localized header) are imported in automatic mode

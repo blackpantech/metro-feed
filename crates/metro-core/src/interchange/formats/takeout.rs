@@ -68,7 +68,7 @@ use csv::{Reader, ReaderBuilder, StringRecord};
 use crate::{
     MetroError,
     interchange::{
-        formats::text::{self, UTF8_BOM},
+        formats::text,
         model::{ImportItem, ItemFailure, ParsedImport},
     },
     youtube::{self, ChannelId, YoutubeInput},
@@ -185,11 +185,9 @@ struct RowReader<'a> {
 }
 
 impl<'a> RowReader<'a> {
+    /// `content` must not start with a byte order mark: the CSV reader would
+    /// skip it of its own accord, and the check of the quotes would not.
     fn new(content: &'a str) -> Self {
-        // The CSV reader skips a byte order mark of its own accord. A file
-        // with two of them would then have a first cell that starts with a
-        // quote for the reader, but not for the check of the quotes.
-        let content = content.trim_start_matches(UTF8_BOM);
         let reader = ReaderBuilder::new()
             // By default the first row is dropped as a header.
             .has_headers(false)
@@ -799,7 +797,7 @@ mod fixture_tests {
 
     #[test]
     fn test_english_and_localized_files_hold_the_same_channels() {
-        assert!(load("import/takeout-fr.csv").starts_with(UTF8_BOM.as_bytes()));
+        assert!(load("import/takeout-fr.csv").starts_with(b"\xEF\xBB\xBF"));
         for name in ["import/takeout.csv", "import/takeout-fr.csv"] {
             let parsed = parse_takeout(&load(name)).unwrap();
 

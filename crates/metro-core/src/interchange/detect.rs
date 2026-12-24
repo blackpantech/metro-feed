@@ -17,7 +17,7 @@
 //!   There are two because the header is optional, and it is not compared with
 //!   anything because Google translates it. Blank lines do not count.
 //!
-//! A leading byte order mark is ignored.
+//! Leading byte order marks are ignored, as they are by the parsers.
 //!
 //! # Damaged files
 //!
@@ -49,14 +49,11 @@ use serde::{Deserialize, de::IgnoredAny};
 use crate::{
     MetroError,
     interchange::{
-        formats,
+        formats::{self, text},
         model::{ImportFormat, ParsedImport},
     },
     youtube::ChannelId,
 };
-
-/// The byte order mark some programs start files with.
-const BYTE_ORDER_MARK: char = '\u{feff}';
 
 /// Find out the format of an import file from its content.
 ///
@@ -68,7 +65,7 @@ const BYTE_ORDER_MARK: char = '\u{feff}';
 /// Returns [`MetroError::Usage`], asking for an explicit `--format`, if the
 /// content is not recognized.
 pub fn detect_format(bytes: &[u8]) -> Result<ImportFormat, MetroError> {
-    let content = valid_text(bytes).trim_start_matches(BYTE_ORDER_MARK);
+    let content = text::strip_byte_order_marks(valid_text(bytes));
     if is_opml(content) {
         Ok(ImportFormat::Opml)
     } else if is_newpipe(content) {
@@ -324,9 +321,19 @@ mod tests {
     }
 
     #[test]
-    fn test_byte_order_marks_are_ignored_as_often_as_the_parser_does() {
-        let text = format!("\u{feff}\u{feff}\"{ID}\",,\n");
-        assert_detected(&[&text], ImportFormat::Takeout);
+    fn test_file_with_several_byte_order_marks_is_detected_and_parsed() {
+        for (content, format) in [
+            ("<opml/>", ImportFormat::Opml),
+            (r#"{"subscriptions": []}"#, ImportFormat::NewPipe),
+            (ROW, ImportFormat::Takeout),
+        ] {
+            for marks in ["\u{feff}", "\u{feff}\u{feff}"] {
+                let text = format!("{marks}{content}");
+                assert_eq!(detect_format(text.as_bytes()).unwrap(), format, "{text}");
+                let parsed = parse_import(text.as_bytes(), format);
+                assert!(parsed.is_ok(), "{text}: {parsed:?}");
+            }
+        }
     }
 
     #[test]

@@ -75,7 +75,7 @@ use serde_json::{Value, error::Category};
 use crate::{
     MetroError,
     interchange::{
-        formats::text::{self, UTF8_BOM},
+        formats::text,
         model::{ImportItem, ItemFailure, ParsedImport},
     },
     youtube::{self, YoutubeInput},
@@ -208,10 +208,10 @@ fn rejected(verdict: &str, line: usize, column: usize, problem: &str) -> MetroEr
 /// The error for a file that is not UTF-8, where `valid` is what comes before
 /// the first invalid byte.
 fn invalid_encoding(valid: &[u8]) -> MetroError {
-    let valid = valid.strip_prefix(UTF8_BOM.as_bytes()).unwrap_or(valid);
+    let valid = text::decode_utf8(valid).unwrap_or_default();
     // The invalid byte counts as read, as it does in the errors of serde_json.
     let (line, column) = valid
-        .split(|byte| *byte == b'\n')
+        .split('\n')
         .fold((0, 0), |(line, _), text| (line + 1, text.len() + 1));
     rejected(
         "invalid JSON",
@@ -385,6 +385,7 @@ mod tests {
         for text in [
             r#"{"subscriptions": []}"#,
             "\u{feff}{\"subscriptions\":[ ]}\r\n",
+            "\u{feff}\u{feff}{\"subscriptions\":[]}",
             &document(""),
         ] {
             assert_eq!(parse(text), ParsedImport::default(), "{text}");
@@ -648,6 +649,7 @@ mod tests {
             (&b"{\"name\": \"Caf\xE9\"}"[..], 1, 14),
             (b"{\n\n  \"\xE9\"}", 3, 4),
             (b"\xEF\xBB\xBF{\"\xE9\"}", 1, 3),
+            (b"\xEF\xBB\xBF\xEF\xBB\xBF{\"\xE9\"}", 1, 3),
             // UTF-16, as some editors write.
             (b"\xFF\xFE{\0}\0", 1, 1),
         ] {
