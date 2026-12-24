@@ -147,9 +147,9 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-cli --features test-utils`.
 - **Done when**: the YouTube scenarios pass and the help lists the new forms.
 
-- [ ] 14.1 Update the argument help ("Feed URL, blog homepage, YouTube channel URL, @handle or UC… id") and the module exit-code table; check `clap` accepts `@handle` as a positional value — verify a parse test and `test_feeds_help_works`
-- [ ] 14.2 Add CLI tests with mock resolver, fetcher and discoverer: `feeds add UC…` (exit 0, kind `youtube`, folder shown), `@handle --dry-run --json` (one `dry_run` object, `"kind":"youtube"`, nothing written), `https://youtu.be/xyz` (exit 2 with hint), unresolvable handle (exit 3, `UC…` hint on stderr), network failure (exit 4) — verify `cargo test -p metro-cli --features test-utils feeds::`
-- [ ] 14.3 Add `end_to_end_tests` in `lib.rs` for the YouTube exit codes reachable without network through `run()` (`feeds add https://youtu.be/xyz` and a watch URL → 2, a duplicate `UC…` → 0 with no request) — verify `cargo test -p metro-cli --features test-utils end_to_end`
+- [x] 14.1 Update the argument help ("Feed URL, blog homepage, YouTube channel URL, @handle or UC… id") and the module exit-code table; check `clap` accepts `@handle` as a positional value — verify a parse test and `test_feeds_help_works`
+- [x] 14.2 Add CLI tests with mock resolver, fetcher and discoverer: `feeds add UC…` (exit 0, kind `youtube`, folder shown), `@handle --dry-run --json` (one `dry_run` object, `"kind":"youtube"`, nothing written), `https://youtu.be/xyz` (exit 2 with hint), unresolvable handle (exit 3, `UC…` hint on stderr), network failure (exit 4) — verify `cargo test -p metro-cli --features test-utils feeds::`
+- [x] 14.3 Add `end_to_end_tests` in `lib.rs` for the YouTube exit codes reachable without network through `run()` (`feeds add https://youtu.be/xyz` and a watch URL → 2, a duplicate `UC…` → 0 with no request) — verify `cargo test -p metro-cli --features test-utils end_to_end`
 
 ## 15. `refactor: extracting the fetch worker pool`
 

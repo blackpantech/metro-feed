@@ -265,6 +265,15 @@ mod tests {
         for flag in ["--folder", "--title", "--dry-run"] {
             assert!(help.contains(flag), "missing {flag} in:\n{help}");
         }
+        for form in [
+            "Feed URL",
+            "blog homepage",
+            "YouTube channel URL",
+            "@handle",
+            "UC… id",
+        ] {
+            assert!(help.contains(form), "missing {form} in:\n{help}");
+        }
     }
 
     #[test]
@@ -612,6 +621,38 @@ mod end_to_end_tests {
             .code,
             3
         );
+    }
+
+    /// The `YouTube` outcomes that need no request, with the production
+    /// network implementations: links that are not channels, and a channel
+    /// that is already subscribed.
+    #[test]
+    fn test_feeds_add_youtube_exit_codes_without_network() {
+        let db = TempDb(test_utils::temp_db_path());
+
+        for url in [
+            "https://youtu.be/xyz",
+            "https://www.youtube.com/watch?v=xyz",
+        ] {
+            let run = metro(&db, &["feeds", "add", url]);
+            assert_eq!(run.code, 2, "{url}: {}", run.err);
+            assert_eq!(run.out, "", "{url}");
+            assert!(run.err.starts_with("metro: "), "{}", run.err);
+            for form in ["channel URL", "@handle", "UC…"] {
+                assert!(run.err.contains(form), "missing {form} in: {}", run.err);
+            }
+        }
+        assert_eq!(metro(&db, &["feeds", "list"]).out, "");
+
+        let feed_url =
+            "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+        add_feeds_offline(&db, &[feed_url.to_string()]);
+        // Any request would fail the command: no such channel exists.
+        let run = metro(&db, &["feeds", "add", "UCmetroFixtureChannel001"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert!(run.out.starts_with("Already subscribed: f1"), "{}", run.out);
+        assert!(run.out.contains(feed_url), "{}", run.out);
+        assert_eq!(run.err, "");
     }
 
     /// Subscribe to `urls` without network access (core `add_feed`), so a

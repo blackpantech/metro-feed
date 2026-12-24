@@ -1,7 +1,7 @@
 //! `metro feeds …` commands.
 //!
 //! ```text
-//! metro feeds add    <url> [--folder <name>] [--title <t>] [--dry-run]
+//! metro feeds add    <url|@handle|UC-id> [--folder <name>] [--title <t>] [--dry-run]
 //! metro feeds list         [--folder <name>]
 //! metro feeds remove <f-id>...
 //! metro feeds move   <f-id>... --folder <name>
@@ -20,24 +20,36 @@
 //! `metro-core` and errors are returned untouched, so their [`MetroError`]
 //! variant decides the exit code:
 //!
-//! | Situation                                    | Core error  | Exit |
-//! |----------------------------------------------|-------------|------|
-//! | invalid URL, blank `--title`                 | `Usage`     | 2    |
-//! | unknown feed ID or `--folder`                | `NotFound`  | 3    |
-//! | homepage advertises no feed (autodiscovery)  | `NotFound`  | 3    |
-//! | discovery / feed download failed             | `Network`   | 4    |
-//! | body is not a parsable feed                  | `Generic`   | 1    |
+//! | Situation                                                     | Core error | Exit |
+//! |---------------------------------------------------------------|------------|------|
+//! | invalid URL, blank `--title`                                  | `Usage`    | 2    |
+//! | malformed channel input, `YouTube` page that is not a channel | `Usage`    | 2    |
+//! | unknown feed ID or `--folder`                                 | `NotFound` | 3    |
+//! | homepage advertises no feed (autodiscovery)                   | `NotFound` | 3    |
+//! | `YouTube` handle or legacy name without a channel id          | `NotFound` | 3    |
+//! | channel page / discovery / feed download failed               | `Network`  | 4    |
+//! | body is not a parsable feed                                   | `Generic`  | 1    |
+//!
+//! The messages about `YouTube` input name what to type instead: the accepted
+//! channel forms for a page that is not a channel (such as a video link), the
+//! `UC…` id for a handle that cannot be resolved.
 //!
 //! # `feeds add`
 //!
-//! Delegates to `metro_core::feed_sync::subscribe_url`, which routes
-//! `YouTube` channel input to the channel's feed (its module docs describe
-//! that path). For any other input, it validates the input, reports an
-//! already-subscribed URL without network access, then requests the URL once
-//! and classifies the response by its body, whatever its `Content-Type`: a
-//! feed is stored from that very response (one request), a homepage's
-//! advertised feed is fetched next (two requests).
-//! Either way the feed is stored with its real kind, title, site URL,
+//! Delegates to `metro_core::feed_sync::subscribe_url`, which tells the kinds
+//! of input apart (this module never inspects the text):
+//!
+//! - **A `YouTube` channel**, given as a `UC…` id, a channel URL, an `@handle`
+//!   or a legacy `/c/` or `/user/` URL, is subscribed through its canonical
+//!   feed and stored with kind `youtube`. An id leads straight to the feed
+//!   (one request); a name needs the channel page first (two requests).
+//! - **Any other URL** is requested once and the response classified by its
+//!   body, whatever its `Content-Type`: a feed is stored from that very
+//!   response (one request), a homepage's advertised feed is fetched next
+//!   (two requests).
+//!
+//! An already-subscribed URL or channel id is reported without network access.
+//! In every case the feed is stored with its real kind, title, site URL,
 //! validators and initial entries in one transaction.
 //! Nothing is written when anything fails. `--dry-run` performs discovery and
 //! the fetch and shows the detected metadata, but writes nothing (not even
@@ -117,7 +129,12 @@ pub struct FeedsArgs {
 /// `metro feeds` subcommands.
 #[derive(Debug, Subcommand)]
 pub enum FeedsCommand {
-    /// Subscribe to a feed URL, or a blog homepage (autodiscovery)
+    /// Subscribe to a feed.
+    // Explicit text: the backticks clippy's doc_markdown wants around
+    // "YouTube" would show in the help.
+    #[command(
+        about = "Subscribe to a feed URL, a blog homepage (autodiscovery) or a YouTube channel"
+    )]
     Add(AddArgs),
     /// List feeds, grouped by folder (flat with --folder)
     List {
@@ -159,7 +176,13 @@ pub enum FeedsCommand {
 /// Arguments of `metro feeds add`.
 #[derive(Debug, Args)]
 pub struct AddArgs {
-    /// Feed URL or blog homepage URL
+    /// What to subscribe to, as typed by the user.
+    // Explicit text: the backticks clippy's doc_markdown wants around
+    // "YouTube" would show in the help.
+    #[arg(
+        value_name = "URL|@HANDLE|UC-ID",
+        help = "Feed URL, blog homepage, YouTube channel URL, @handle or UC… id"
+    )]
     pub url: String,
     /// Feed folder to subscribe into (default: Unsorted)
     #[arg(long, value_name = "NAME")]
@@ -518,6 +541,27 @@ mod tests {
         }
     }
 
+    /// `@handle` is a plain positional value for `clap`, wherever it stands
+    /// among the flags, and reaches the command unchanged.
+    #[test]
+    fn test_parse_add_accepts_youtube_handle_and_id() {
+        for input in ["@metrofixture", "UCmetroFixtureChannel001"] {
+            for args in [
+                &["add", input, "--folder", "Tech", "--dry-run"][..],
+                &["add", "--folder", "Tech", "--dry-run", input][..],
+            ] {
+                match parse(args) {
+                    FeedsCommand::Add(args) => {
+                        assert_eq!(args.url, input);
+                        assert_eq!(args.folder.as_deref(), Some("Tech"));
+                        assert!(args.dry_run);
+                    }
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+    }
+
     #[test]
     fn test_parse_list() {
         assert!(matches!(
@@ -607,7 +651,7 @@ mod command_tests {
         },
         models::FeedKind,
         parse::{FeedMetadata, FetchedEntry},
-        youtube::{ChannelId, ChannelPage},
+        youtube::{self, ChannelId, ChannelPage},
     };
     use serde_json::Value;
 
@@ -616,6 +660,10 @@ mod command_tests {
 
     const FEED_URL: &str = "https://atom.example.com/atom.xml";
     const HOMEPAGE: &str = "https://atom.example.com";
+    const CHANNEL_ID: &str = "UCmetroFixtureChannel001";
+    const CHANNEL_FEED: &str =
+        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+    const HANDLE: &str = "@metrofixture";
 
     fn test_conn() -> Connection {
         let mut conn = db::open_in_memory().unwrap();
@@ -680,6 +728,40 @@ mod command_tests {
         }
     }
 
+    /// Channel resolver answering every page with `respond`, recording the
+    /// page paths (`/@name`). Their number is the number of requests a real
+    /// resolver would have made.
+    struct MockResolver {
+        respond: fn() -> Result<ChannelId, MetroError>,
+        calls: Mutex<Vec<String>>,
+    }
+
+    impl MockResolver {
+        fn new(respond: fn() -> Result<ChannelId, MetroError>) -> Self {
+            Self {
+                respond,
+                calls: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    impl ChannelResolver for MockResolver {
+        fn resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
+            self.calls.lock().unwrap().push(youtube::page_url("", page));
+            (self.respond)()
+        }
+    }
+
+    /// Discoverer for `YouTube` input, which never needs autodiscovery: any
+    /// call fails the test.
+    struct UnusedDiscoverer;
+
+    impl FeedDiscoverer for UnusedDiscoverer {
+        fn discover(&self, url: &str) -> Result<Discovery, MetroError> {
+            panic!("unexpected autodiscovery: {url}")
+        }
+    }
+
     /// An Atom `200` result titled "Atom Blog" with two entries whose guids
     /// derive from the feed URL. Dedup is scoped per feed, so the URL prefix
     /// is not required; it only keeps entries of different feeds distinct.
@@ -736,6 +818,40 @@ mod command_tests {
             fetcher,
         )?;
         Ok(String::from_utf8(buf).unwrap())
+    }
+
+    /// Run `feeds add` with `YouTube` input and return the rendered stdout.
+    ///
+    /// Autodiscovery fails the test, so `resolver` and `fetcher` record every
+    /// request of the command.
+    fn exec_add_youtube<C, R>(
+        conn: &mut Connection,
+        format: OutputFormat,
+        args: &AddArgs,
+        resolver: &C,
+        fetcher: &MockFetcher<R>,
+    ) -> Result<String, MetroError>
+    where
+        C: ChannelResolver,
+        R: Fn(&str) -> Result<FetchResult, MetroError> + Sync,
+    {
+        let mut buf = Vec::new();
+        add(
+            args,
+            conn,
+            &mut Output::new(&mut buf, format),
+            &UnusedDiscoverer,
+            resolver,
+            fetcher,
+        )?;
+        Ok(String::from_utf8(buf).unwrap())
+    }
+
+    /// Assert that a failed or dry-run `feeds add` left the database empty,
+    /// without even the default folder.
+    fn assert_nothing_written(conn: &Connection) {
+        assert_eq!(feeds::list_feeds(conn, None).unwrap(), []);
+        assert_eq!(folders::list_folders(conn, FolderKind::Feeds).unwrap(), []);
     }
 
     /// Run any non-network command and return the rendered stdout.
@@ -928,6 +1044,195 @@ mod command_tests {
         args.title = Some("  ".to_string());
         let blank = exec_add(&mut conn, OutputFormat::Human, &args, &fetcher);
         assert_eq!(blank.unwrap_err().exit_code(), 2);
+
+        assert_eq!(fetcher.calls(), 0);
+    }
+
+    /// The channel feed is an Atom document, but the kind shown and stored is
+    /// `youtube`. Knowing the id, the only request is the canonical feed.
+    #[test]
+    fn test_add_youtube_channel_by_id() {
+        let mut conn = test_conn();
+        let fetcher = MockFetcher::new(atom_result);
+
+        let text = exec_add_youtube(
+            &mut conn,
+            OutputFormat::Human,
+            &add_args(CHANNEL_ID),
+            &UnusedResolver,
+            &fetcher,
+        )
+        .unwrap();
+
+        assert_eq!(
+            text,
+            "Subscribed to f1 \"Atom Blog\" (youtube, 2 new entries) in folder \"Unsorted\"\n"
+        );
+        assert_eq!(*fetcher.calls.lock().unwrap(), [CHANNEL_FEED]);
+        let info = feeds::get_feed_info(&conn, FeedId(1)).unwrap();
+        assert_eq!(info.kind, FeedKind::Youtube);
+        assert_eq!(info.url, CHANNEL_FEED);
+        assert_eq!(info.entry_count, 2);
+    }
+
+    #[test]
+    fn test_add_youtube_handle_dry_run_json_writes_nothing() {
+        let mut conn = test_conn();
+        let resolver = MockResolver::new(|| CHANNEL_ID.parse());
+        let fetcher = MockFetcher::new(atom_result);
+        let mut args = add_args(HANDLE);
+        args.dry_run = true;
+
+        let json =
+            exec_add_youtube(&mut conn, OutputFormat::Json, &args, &resolver, &fetcher).unwrap();
+
+        assert_eq!(json.lines().count(), 1, "{json}");
+        let value: Value = serde_json::from_str(json.trim_end()).unwrap();
+        assert_eq!(value["status"], "dry_run");
+        assert_eq!(value["kind"], "youtube");
+        assert_eq!(value["url"], CHANNEL_FEED);
+        assert_eq!(value["entry_count"], 2);
+        assert_eq!(value["folder_name"], "Unsorted");
+        // The channel page, then the feed.
+        assert_eq!(*resolver.calls.lock().unwrap(), ["/@metrofixture"]);
+        assert_eq!(*fetcher.calls.lock().unwrap(), [CHANNEL_FEED]);
+        assert_nothing_written(&conn);
+    }
+
+    #[test]
+    fn test_add_youtube_video_link_is_a_usage_error_without_request() {
+        let mut conn = test_conn();
+        let fetcher = MockFetcher::new(atom_result);
+
+        for url in [
+            "https://youtu.be/xyz",
+            "https://www.youtube.com/watch?v=xyz",
+        ] {
+            let err = exec_add_youtube(
+                &mut conn,
+                OutputFormat::Human,
+                &add_args(url),
+                &UnusedResolver,
+                &fetcher,
+            )
+            .unwrap_err();
+
+            assert_eq!(err.exit_code(), 2, "{url}: {err}");
+            let message = err.to_string();
+            for form in ["channel URL", "@handle", "UC…"] {
+                assert!(message.contains(form), "missing {form} in: {message}");
+            }
+        }
+
+        assert_eq!(fetcher.calls(), 0);
+        assert_nothing_written(&conn);
+    }
+
+    /// The resolver's error reaches the caller unchanged, so its exit code and
+    /// its hint do too. The channel feed is not requested.
+    #[test]
+    fn test_add_youtube_resolution_failures_keep_their_exit_code_and_hint() {
+        let mut conn = test_conn();
+        let unknown = MockResolver::new(|| {
+            Err(MetroError::NotFound(
+                "no such channel: pass the channel's UC… id instead".to_string(),
+            ))
+        });
+        let offline = MockResolver::new(|| Err(MetroError::Network("refused".to_string())));
+
+        for (resolver, exit_code, detail) in [
+            (&unknown, 3, "pass the channel's UC… id instead"),
+            (&offline, 4, "refused"),
+        ] {
+            let fetcher = MockFetcher::new(atom_result);
+            let err = exec_add_youtube(
+                &mut conn,
+                OutputFormat::Human,
+                &add_args("@unknown"),
+                resolver,
+                &fetcher,
+            )
+            .unwrap_err();
+
+            assert_eq!(err.exit_code(), exit_code, "{err}");
+            assert!(err.to_string().contains(detail), "{err}");
+            assert_eq!(*resolver.calls.lock().unwrap(), ["/@unknown"]);
+            assert_eq!(fetcher.calls(), 0);
+        }
+        assert_nothing_written(&conn);
+    }
+
+    #[test]
+    fn test_add_youtube_feed_download_failure_is_a_network_error() {
+        let mut conn = test_conn();
+        let fetcher = MockFetcher::new(|_: &str| Err(MetroError::Network("refused".to_string())));
+
+        let err = exec_add_youtube(
+            &mut conn,
+            OutputFormat::Human,
+            &add_args(CHANNEL_ID),
+            &UnusedResolver,
+            &fetcher,
+        )
+        .unwrap_err();
+
+        assert_eq!(err.exit_code(), 4, "{err}");
+        assert_eq!(fetcher.calls(), 1);
+        assert_nothing_written(&conn);
+    }
+
+    /// A subscribed channel is recognized from its id alone. A handle must be
+    /// resolved first, because it does not tell which channel it is; the feed
+    /// is not requested either way.
+    #[test]
+    fn test_add_youtube_duplicate_does_not_request_the_feed() {
+        let mut conn = test_conn();
+        let id = feeds::add_feed(&mut conn, CHANNEL_FEED, Some("Channel feed"), None)
+            .unwrap()
+            .id;
+        let resolver = MockResolver::new(|| CHANNEL_ID.parse());
+        let fetcher = MockFetcher::new(atom_result);
+        let expected = format!(
+            "Already subscribed: {id} \"Channel feed\" in folder \"Unsorted\" ({CHANNEL_FEED})\n"
+        );
+
+        for (input, pages) in [(CHANNEL_ID, 0), (HANDLE, 1)] {
+            let text = exec_add_youtube(
+                &mut conn,
+                OutputFormat::Human,
+                &add_args(input),
+                &resolver,
+                &fetcher,
+            )
+            .unwrap();
+
+            assert_eq!(text, expected, "{input}");
+            assert_eq!(resolver.calls.lock().unwrap().len(), pages, "{input}");
+            assert_eq!(fetcher.calls(), 0, "{input}");
+        }
+        assert_eq!(feeds::list_feeds(&conn, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_add_youtube_handle_checks_folder_and_title_before_network() {
+        let mut conn = test_conn();
+        let fetcher = MockFetcher::new(atom_result);
+        let mut unknown_folder = add_args(HANDLE);
+        unknown_folder.folder = Some("Ghost".to_string());
+        let mut blank_title = add_args(HANDLE);
+        blank_title.title = Some("  ".to_string());
+
+        for (args, exit_code) in [(&unknown_folder, 3), (&blank_title, 2)] {
+            let err = exec_add_youtube(
+                &mut conn,
+                OutputFormat::Human,
+                args,
+                &UnusedResolver,
+                &fetcher,
+            )
+            .unwrap_err();
+            assert_eq!(err.exit_code(), exit_code, "{err}");
+        }
 
         assert_eq!(fetcher.calls(), 0);
     }
