@@ -325,12 +325,22 @@ pub(crate) fn url_placeholders(normalized_url: &str) -> Result<UrlPlaceholders, 
 ///
 /// Returns [`MetroError::Usage`] if `title` is `Some` but blank.
 pub(crate) fn validate_explicit_title(title: Option<&str>) -> Result<Option<&str>, MetroError> {
-    match title.map(str::trim) {
-        Some("") => Err(MetroError::Usage(
+    title.map(validated_title).transpose()
+}
+
+/// Check and trim the title a user gives to a feed.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Usage`] if nothing is left once trimmed.
+fn validated_title(title: &str) -> Result<&str, MetroError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(MetroError::Usage(
             "feed title must not be empty".to_string(),
-        )),
-        other => Ok(other),
+        ));
     }
+    Ok(title)
 }
 
 /// Look up a subscription by its URL, already normalized with
@@ -692,12 +702,7 @@ fn unique_ids(ids: &[FeedId]) -> Vec<FeedId> {
 /// - [`MetroError::NotFound`] if no feed exists with the given ID.
 /// - [`MetroError::Generic`] if the database update fails.
 pub fn rename_feed(conn: &mut Connection, id: FeedId, title: &str) -> Result<(), MetroError> {
-    let title = title.trim();
-    if title.is_empty() {
-        return Err(MetroError::Usage(
-            "feed title must not be empty".to_string(),
-        ));
-    }
+    let title = validated_title(title)?;
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
