@@ -42,14 +42,17 @@ use quick_xml::{
 use super::syntax::{self, ROOT_ELEMENT};
 use crate::{
     MetroError,
-    interchange::model::{ExportFeed, ExportFolder, ExportTree},
+    interchange::{
+        formats::text,
+        model::{ExportFeed, ExportFolder, ExportTree},
+    },
 };
 
 /// Title of the written documents.
 const DOCUMENT_TITLE: &str = "Metro subscriptions";
 
-/// Name written for a folder whose own name holds only spaces and control
-/// characters, which an import reads as spaces.
+/// Name written for a folder whose own name is blank
+/// ([`text::is_blank_name`]).
 const UNNAMED_FOLDER: &str = "Unnamed folder";
 
 /// Write subscriptions as an OPML 2.0 document.
@@ -130,8 +133,7 @@ fn reference_controls(document: &str) -> String {
 /// Write the outline of a folder, with its feeds inside.
 fn write_folder(xml: &mut Writer<Vec<u8>>, folder: &ExportFolder) -> io::Result<()> {
     let name = remove_forbidden(&folder.name);
-    let is_blank = |c: char| c.is_whitespace() || c.is_control();
-    let name = if name.chars().all(is_blank) {
+    let name = if text::is_blank_name(&name) {
         UNNAMED_FOLDER
     } else {
         &name

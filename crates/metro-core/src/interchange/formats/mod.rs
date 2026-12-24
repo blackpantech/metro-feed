@@ -25,8 +25,8 @@
 //! - `opml`: [`parse_opml`], OPML 1.0 and 2.0, and [`write_opml`], OPML 2.0.
 //! - `takeout`: [`parse_takeout`], the `subscriptions.csv` of Google Takeout.
 //!
-//! `text` is not a format: it holds the text handling that detection and
-//! the parsers share.
+//! `text` is not a format: it holds the text handling that detection, the
+//! parsers, the writer and the import engine share.
 
 mod newpipe;
 mod opml;

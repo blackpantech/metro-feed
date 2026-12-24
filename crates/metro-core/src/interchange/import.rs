@@ -64,9 +64,12 @@ use crate::{
     MetroError,
     feed_sync::{self, DEFAULT_CONCURRENCY, FeedFetcher, FeedPreview, FetchRequest, InsertedFeed},
     http::client::FetchResult,
-    interchange::model::{
-        AddedFeed, ImportItem, ImportOptions, ImportProgress, ImportReport, ItemFailure,
-        ParsedImport, SkippedItem,
+    interchange::{
+        formats::text,
+        model::{
+            AddedFeed, ImportItem, ImportOptions, ImportProgress, ImportReport, ItemFailure,
+            ParsedImport, SkippedItem,
+        },
     },
     models::FeedId,
     parse,
@@ -231,7 +234,7 @@ fn validate_item<'a>(
 ///
 /// Returns [`MetroError::Usage`] if the name is too long.
 fn item_folder_name(name: &str) -> Result<Option<Cow<'_, str>>, MetroError> {
-    if name.chars().all(|c| c.is_whitespace() || c.is_control()) {
+    if text::is_blank_name(name) {
         return Ok(None);
     }
     if !name.contains(char::is_control) {

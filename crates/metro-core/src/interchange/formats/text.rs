@@ -1,5 +1,6 @@
 //! Text handling shared by the format parsers: decoding the bytes of a file,
-//! and quoting the file in messages. No I/O.
+//! and quoting the file in messages. Also the rule on blank folder names, which
+//! the OPML writer and the import engine have to agree on. No I/O.
 //!
 //! Errors carry no message here, as each parser words its own.
 
@@ -47,6 +48,18 @@ pub(in crate::interchange) fn encoding_problem(bytes: &[u8]) -> &'static str {
     } else {
         "the text is not UTF-8, the only supported encoding"
     }
+}
+
+/// Whether the name of a folder has nothing visible in it: it is empty, or
+/// holds only spaces and control characters.
+///
+/// The import engine replaces control characters by spaces, so it reads such a
+/// name as no folder at all. The OPML writer writes another name instead, or
+/// the feeds would come back in the default folder. The store is less strict
+/// (`folders::trimmed_name`): it accepts a name made of control characters, so
+/// such folders can exist.
+pub(in crate::interchange) fn is_blank_name(name: &str) -> bool {
+    name.chars().all(|c| c.is_whitespace() || c.is_control())
 }
 
 /// Escape the control characters of a text (`\u{1b}`), and nothing else.
