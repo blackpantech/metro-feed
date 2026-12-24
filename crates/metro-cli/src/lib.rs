@@ -350,6 +350,10 @@ mod tests {
 
 /// End-to-end tests: argv → exit code + captured stdout/stderr, against a
 /// temporary on-disk database passed with `--db`.
+///
+/// A test that exports to a file does it in its own [`TempDir`]: the export
+/// first writes a temporary file next to its target, under a name that is the
+/// same for the whole process, so tests sharing a directory would collide.
 #[cfg(all(test, feature = "test-utils"))]
 mod end_to_end_tests {
     #[cfg(unix)]
@@ -361,7 +365,7 @@ mod end_to_end_tests {
         interchange::{self, ImportFormat},
         store::feeds,
         test_server::{self, Reply},
-        test_utils::{self, TempPath},
+        test_utils::{self, TempDir, TempPath},
     };
     use serde_json::Value;
 
@@ -1099,28 +1103,24 @@ mod end_to_end_tests {
     #[test]
     fn test_paths_that_are_not_unicode_work_end_to_end() {
         let db = path_that_is_not_unicode();
-        // Not a database, but removed the same way.
-        let file = path_that_is_not_unicode();
+        let dir = TempDir::new();
+        let file = dir.join(OsStr::from_bytes(b"subs-\xff.opml"));
         let url = "https://news.example.com/rss.xml";
         add_feeds_offline(&db, &[url.to_string()]);
         assert!(db.path().exists());
-        let shown = file.path().display().to_string();
+        let shown = file.display().to_string();
         assert!(shown.contains('\u{fffd}'), "{shown}");
 
-        let export = [
-            OsStr::new("export"),
-            OsStr::new("-o"),
-            file.path().as_os_str(),
-        ];
+        let export = [OsStr::new("export"), OsStr::new("-o"), file.as_os_str()];
         let run = metro(&db, &export);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(
             run.out,
             format!("Wrote {shown} with 1 feed and 0 folders\n")
         );
-        assert!(fs::read_to_string(file.path()).unwrap().contains(url));
+        assert!(fs::read_to_string(&file).unwrap().contains(url));
 
-        let run = metro(&db, &[OsStr::new("import"), file.path().as_os_str()]);
+        let run = metro(&db, &[OsStr::new("import"), file.as_os_str()]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(
             run.out,
@@ -1134,12 +1134,13 @@ mod end_to_end_tests {
     #[test]
     fn test_export_json_with_a_path_that_is_not_unicode_end_to_end() {
         let db = TempPath::new();
-        let file = path_that_is_not_unicode();
+        let dir = TempDir::new();
+        let file = dir.join(OsStr::from_bytes(b"subs-\xff.opml"));
         let args = [
             OsStr::new("--json"),
             OsStr::new("export"),
             OsStr::new("-o"),
-            file.path().as_os_str(),
+            file.as_os_str(),
         ];
         // The second run replaces the file of the first.
         for _ in 0..2 {
@@ -1147,8 +1148,8 @@ mod end_to_end_tests {
             assert_eq!(run.code, 0, "{}", run.err);
             assert_eq!(run.err, "");
             let written: Value = serde_json::from_str(run.out.trim_end()).unwrap();
-            assert_eq!(written["path"], file.path().display().to_string());
-            assert!(file.path().exists());
+            assert_eq!(written["path"], file.display().to_string());
+            assert!(file.exists());
         }
     }
 
@@ -1216,8 +1217,9 @@ mod end_to_end_tests {
             assert_eq!(metro(&source, args).code, 0, "{args:?}");
         }
 
-        let file = TempPath::new();
-        let file = file.path().to_string_lossy();
+        let dir = TempDir::new();
+        let file = dir.join("subs.opml");
+        let file = file.to_string_lossy();
         let run = metro(&source, &["export", "-o", &file]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(run.out, format!("Wrote {file} with 2 feeds and 1 folder\n"));
