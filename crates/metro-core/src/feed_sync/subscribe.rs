@@ -12,9 +12,10 @@
 //!   first response instead of placeholders;
 //! - the initial entries, validators (`etag` / `last_modified`), and
 //!   `last_fetch` are stored together with the feed row in **one**
-//!   transaction, through the same writer path as a refresh
-//!   (`writer::apply_fetch_success`). Storing validators without entries
-//!   would make the next refresh receive a `304` and never insert them.
+//!   transaction, through the write path every newly fetched feed takes
+//!   (`writer::insert_fetched_feed`), which ends like a refresh. Storing
+//!   validators without entries would make the next refresh receive a `304`
+//!   and never insert them.
 //!   Like a refresh, entries already outside the **default** pruning window
 //!   ([`DEFAULT_WINDOW_DAYS`]) are not inserted, so a feed with an old
 //!   archive does not start with entries the next prune would delete; an
@@ -36,11 +37,9 @@
 //! 4. Fetch unconditionally. A fetch error is returned as is
 //!    ([`MetroError::Network`] → exit 4, [`MetroError::Generic`] for a parse
 //!    error → exit 1) and nothing is written.
-//! 5. Compute the final metadata ([`FeedPreview`]): title = explicit title,
-//!    else the feed's declared title, else the URL host; site URL = the
-//!    feed's alternate link, else the channel page for a `YouTube` channel
-//!    feed, else the URL origin; kind = `youtube` for a `YouTube` channel
-//!    feed, else the parsed kind (the same rule as a refresh).
+//! 5. Compute the final metadata ([`FeedPreview`]) with
+//!    `writer::new_feed_metadata`: the explicit title, else the declared one,
+//!    else the URL host; the real kind and site URL.
 //! 6. With `dry_run`, return [`SubscribeOutcome::DryRun`] without writing
 //!    (not even the default `Unsorted` folder).
 //! 7. Otherwise resolve the folder (default `Unsorted`), then in one
@@ -101,44 +100,25 @@
 //!    before fetching it.
 
 use rusqlite::{Connection, TransactionBehavior};
-use serde::Serialize;
 
 use crate::{
     MetroError,
-    feed_sync::{FeedFetcher, writer},
+    feed_sync::{
+        FeedFetcher,
+        writer::{self, FeedPreview, InsertedFeed},
+    },
     http::{
         client::FetchResult,
         discovery::{Discovery, FeedDiscoverer},
         youtube::ChannelResolver,
     },
-    models::{FeedId, FeedKind, FolderId},
+    models::{FeedId, FolderId},
     store::{
-        feeds::{self, NewFeed},
-        folders,
+        feeds, folders,
         prune::{self, DEFAULT_WINDOW_DAYS},
     },
     youtube::{self, ChannelId, ChannelPage, YoutubeInput},
 };
-
-/// Metadata [`subscribe_feed`] stores (or, in dry-run mode, would store).
-///
-/// Serializable so frontends can emit it as is (`metro feeds add --dry-run
-/// --json`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct FeedPreview {
-    /// Normalized feed URL.
-    pub url: String,
-    /// Final display title.
-    pub title: String,
-    /// Site URL declared by the feed, else the `YouTube` channel page or the
-    /// URL origin.
-    pub site_url: String,
-    /// Feed format inferred from the parsed document, or
-    /// [`FeedKind::Youtube`] for a `YouTube` channel feed.
-    pub kind: FeedKind,
-    /// Number of entries in the fetched document (before deduplication).
-    pub entry_count: usize,
-}
 
 /// Result of [`subscribe_feed`] and [`subscribe_url`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,8 +206,8 @@ pub fn subscribe_feed<F: FeedFetcher>(
 /// # Errors
 ///
 /// [`MetroError::Network`] when `result` carries no feed content (see
-/// `preview`), [`MetroError::Generic`] when a database operation fails.
-/// Nothing is written on error.
+/// [`writer::new_feed_metadata`]), [`MetroError::Generic`] when a database
+/// operation fails. Nothing is written on error.
 fn store_subscription(
     conn: &mut Connection,
     normalized_url: String,
@@ -236,7 +216,7 @@ fn store_subscription(
     dry_run: bool,
     result: &FetchResult,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let feed = preview(normalized_url, explicit_title, result)?;
+    let feed = writer::new_feed_metadata(normalized_url, explicit_title, result)?;
 
     if dry_run {
         return Ok(SubscribeOutcome::DryRun { feed });
@@ -256,21 +236,10 @@ fn store_subscription(
         return Ok(SubscribeOutcome::Duplicate { id });
     }
 
-    let id = feeds::insert_feed(
-        &tx,
-        &NewFeed {
-            url: &feed.url,
-            title: &feed.title,
-            site_url: &feed.site_url,
-            kind: feed.kind,
-            folder_id: target_folder,
-        },
-    )?;
-    // The final title is already stored, so no title candidate is offered.
-    // Entries outside the default window are skipped, as a refresh would.
     let now = writer::now_unix();
     let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
-    let new_entries = writer::apply_fetch_success(&tx, id, &feed.url, result, None, now, cutoff)?;
+    let InsertedFeed { id, new_entries } =
+        writer::insert_fetched_feed(&tx, &feed, target_folder, result, now, cutoff)?;
     tx.commit()?;
 
     Ok(SubscribeOutcome::Subscribed {
@@ -409,51 +378,6 @@ fn subscribe_discovered<D: FeedDiscoverer, F: FeedFetcher>(
     }
 }
 
-/// Compute the metadata to store from the fetch result.
-///
-/// # Errors
-///
-/// Returns [`MetroError::Network`] when the server answered `304` (or a
-/// response without feed metadata) to a request that carried no validators,
-/// which leaves nothing to subscribe to.
-fn preview(
-    normalized_url: String,
-    explicit_title: Option<&str>,
-    result: &FetchResult,
-) -> Result<FeedPreview, MetroError> {
-    let Some(metadata) = result.feed.as_ref().filter(|_| !result.is_not_modified()) else {
-        return Err(MetroError::Network(format!(
-            "failed to fetch {normalized_url}: server returned no feed content"
-        )));
-    };
-
-    let placeholders = feeds::url_placeholders(&normalized_url)?;
-    let declared_title = metadata
-        .title
-        .as_deref()
-        .map(str::trim)
-        .filter(|title| !title.is_empty());
-    let declared_site_url = metadata
-        .site_url
-        .as_deref()
-        .map(str::trim)
-        .filter(|site_url| !site_url.is_empty());
-
-    let title = explicit_title
-        .or(declared_title)
-        .map_or(placeholders.title, str::to_owned);
-    let kind = feeds::feed_kind(&normalized_url, metadata.kind);
-    let site_url = declared_site_url.map_or(placeholders.site_url, str::to_owned);
-
-    Ok(FeedPreview {
-        url: normalized_url,
-        title,
-        site_url,
-        kind,
-        entry_count: result.entries.len(),
-    })
-}
-
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use std::sync::Mutex;
@@ -463,7 +387,7 @@ mod tests {
     use super::*;
     use crate::{
         feed_sync::test_support::{self, MockFetcher, MockResolver},
-        models::FolderKind,
+        models::{FeedKind, FolderKind},
     };
 
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";

@@ -7,6 +7,23 @@
 //! one `IMMEDIATE` transaction, so a crash or a concurrent `metro` process
 //! never observes half-applied entries and validators.
 //!
+//! # Storing a newly fetched feed
+//!
+//! Every path that subscribes to a feed it has just fetched takes the same
+//! two steps, so a feed is stored the same way wherever it comes from:
+//!
+//! 1. [`new_feed_metadata`] decides what the feed will be stored as, without
+//!    touching the database:
+//!    - title: the explicit one, else the one the feed declares, else the URL
+//!      host;
+//!    - site URL: the feed's alternate link, else the channel page for a
+//!      `YouTube` channel feed, else the URL origin;
+//!    - kind: `youtube` for a `YouTube` channel feed, else the parsed kind
+//!      (the same rule as a refresh).
+//! 2. [`insert_fetched_feed`] inserts the row and applies the fetch result
+//!    exactly as a refresh would, inside the caller's transaction. The caller
+//!    also looks for a duplicate in that transaction.
+//!
 //! # What a successful fetch records
 //!
 //! | Column | `200` (modified) | `304` (not modified) |
@@ -67,13 +84,17 @@
 
 use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::Serialize;
 
 use crate::{
     MetroError,
     feed_sync::{backoff, dedup},
     http::client::{FetchResult, FetchStatus},
-    models::FeedId,
-    store::{feeds, prune},
+    models::{FeedId, FeedKind, FolderId},
+    store::{
+        feeds::{self, NewFeed},
+        prune,
+    },
 };
 
 /// Insert one entry unless its key or (non-empty) URL is already stored for
@@ -89,9 +110,124 @@ const INSERT_ENTRY_SQL: &str = "INSERT OR IGNORE INTO entries \
      WHERE ?3 = '' \
         OR NOT EXISTS (SELECT 1 FROM entries WHERE feed_id = ?1 AND url = ?3)";
 
+/// Metadata a newly fetched feed is stored with (or, in a dry run, would be),
+/// computed by `new_feed_metadata`.
+///
+/// Serializable so frontends can emit it as is (`metro feeds add --dry-run
+/// --json`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct FeedPreview {
+    /// Normalized feed URL.
+    pub url: String,
+    /// Final display title.
+    pub title: String,
+    /// Site URL declared by the feed, else the `YouTube` channel page or the
+    /// URL origin.
+    pub site_url: String,
+    /// Feed format inferred from the parsed document, or
+    /// [`FeedKind::Youtube`] for a `YouTube` channel feed.
+    pub kind: FeedKind,
+    /// Number of entries in the fetched document (before deduplication).
+    pub entry_count: usize,
+}
+
+/// A feed row created by [`insert_fetched_feed`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InsertedFeed {
+    /// ID of the new feed.
+    pub(crate) id: FeedId,
+    /// Entries inserted with it (after deduplication, without the
+    /// out-of-window ones).
+    pub(crate) new_entries: usize,
+}
+
 /// Current time as Unix seconds, the unit of every timestamp column.
 pub(crate) fn now_unix() -> i64 {
     Timestamp::now().as_second()
+}
+
+/// Compute the metadata a newly fetched feed is stored with.
+///
+/// `normalized_url` is the URL the feed is stored under and `explicit_title`
+/// an already validated title, which wins over the declared one. See the
+/// [module documentation](self) for the rules.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Network`] when the server answered `304` (or a
+/// response without feed metadata) to a request that carried no validators,
+/// which leaves nothing to subscribe to.
+pub(crate) fn new_feed_metadata(
+    normalized_url: String,
+    explicit_title: Option<&str>,
+    result: &FetchResult,
+) -> Result<FeedPreview, MetroError> {
+    let Some(metadata) = result.feed.as_ref().filter(|_| !result.is_not_modified()) else {
+        return Err(MetroError::Network(format!(
+            "failed to fetch {normalized_url}: server returned no feed content"
+        )));
+    };
+
+    let placeholders = feeds::url_placeholders(&normalized_url)?;
+    let declared_title = metadata
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty());
+    let declared_site_url = metadata
+        .site_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|site_url| !site_url.is_empty());
+
+    let title = explicit_title
+        .or(declared_title)
+        .map_or(placeholders.title, str::to_owned);
+    let kind = feeds::feed_kind(&normalized_url, metadata.kind);
+    let site_url = declared_site_url.map_or(placeholders.site_url, str::to_owned);
+
+    Ok(FeedPreview {
+        url: normalized_url,
+        title,
+        site_url,
+        kind,
+        entry_count: result.entries.len(),
+    })
+}
+
+/// Insert a newly fetched feed and its entries inside `tx`.
+///
+/// `metadata` comes from [`new_feed_metadata`] for the same `result`. `now`
+/// and `cutoff` have the same meaning as for [`apply_fetch_success`], which
+/// stores the validators, `last_fetch` and the entries. The caller has
+/// checked in `tx` that the feed is not subscribed yet, and commits.
+///
+/// # Errors
+///
+/// - [`MetroError::NotFound`] / [`MetroError::Usage`] if `folder_id` is not
+///   an existing feed folder.
+/// - [`MetroError::Generic`] if a database operation fails.
+pub(crate) fn insert_fetched_feed(
+    tx: &Transaction<'_>,
+    metadata: &FeedPreview,
+    folder_id: FolderId,
+    result: &FetchResult,
+    now: i64,
+    cutoff: i64,
+) -> Result<InsertedFeed, MetroError> {
+    let id = feeds::insert_feed(
+        tx,
+        &NewFeed {
+            url: &metadata.url,
+            title: &metadata.title,
+            site_url: &metadata.site_url,
+            kind: metadata.kind,
+            folder_id,
+        },
+    )?;
+    // The final title is already stored, so no title candidate is offered.
+    let new_entries = apply_fetch_success(tx, id, &metadata.url, result, None, now, cutoff)?;
+    Ok(InsertedFeed { id, new_entries })
 }
 
 /// Persist a successful refresh fetch in its own `IMMEDIATE` transaction.
@@ -136,7 +272,7 @@ pub(crate) fn store_refresh_success(
 
 /// Apply a successful fetch to an existing feed row inside `tx`.
 ///
-/// Shared by the refresh writer and `subscribe_feed`, so both store
+/// Shared by the refresh writer and [`insert_fetched_feed`], so both store
 /// metadata, validators, `last_fetch`, and entries identically. See the
 /// module documentation for the exact column updates.
 ///
@@ -145,8 +281,8 @@ pub(crate) fn store_refresh_success(
 /// saves reading it back for every feed.
 ///
 /// `title_candidate` is written to `title` only while `last_fetch IS NULL`
-/// and only when it is not blank. `subscribe_feed` passes `None` because it
-/// already inserted the final title.
+/// and only when it is not blank. [`insert_fetched_feed`] passes `None`
+/// because it already inserted the final title.
 ///
 /// `now` (Unix seconds) is written to `last_fetch` and to the new entries'
 /// `first_seen`, and is the effective date of undated entries. Entries whose

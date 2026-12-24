@@ -169,7 +169,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils feed_sync::`.
 - **Done when**: subscribe behaves exactly as before through the shared functions.
 
-- [ ] 16.1 Move `preview` and the insert half of `store_subscription` into `writer.rs` as `pub(crate) new_feed_metadata(normalized_url, explicit_title, result)` and `insert_fetched_feed(tx, metadata, folder_id, result, now, cutoff)`, and make `subscribe_feed` / `subscribe_url` use them; update both module docs — verify all subscribe tests unchanged (direct feed, homepage link, duplicates, dry run, YouTube kind)
+- [x] 16.1 Move `preview` and the insert half of `store_subscription` into `writer.rs` as `pub(crate) new_feed_metadata(normalized_url, explicit_title, result)` and `insert_fetched_feed(tx, metadata, folder_id, result, now, cutoff)`, and make `subscribe_feed` / `subscribe_url` use them; update both module docs — verify all subscribe tests unchanged (direct feed, homepage link, duplicates, dry run, YouTube kind)
 
 ## 17. `feat: adding transaction-scoped folder helpers`
 

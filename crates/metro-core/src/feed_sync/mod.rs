@@ -89,7 +89,8 @@ use std::{collections::HashSet, sync::mpsc::Sender};
 
 use pool::FetchRequest;
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
-pub use subscribe::{FeedPreview, SubscribeOutcome, subscribe_feed, subscribe_url};
+pub use subscribe::{SubscribeOutcome, subscribe_feed, subscribe_url};
+pub use writer::FeedPreview;
 
 use crate::{
     MetroError,
