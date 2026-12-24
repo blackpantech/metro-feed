@@ -454,6 +454,10 @@ The system SHALL expose `metro export [feeds] [--format opml] [-o <file>]` to ex
 - **WHEN** the `-o` target is the database Metro is using, directly or through a symbolic link, or an existing file that cannot be told apart from it
 - **THEN** the command exits with code 1 and the database is left intact
 
+#### Scenario: Target is a side file of the database in use
+- **WHEN** the `-o` target has the name of the write-ahead log (`-wal`), its index (`-shm`) or the rollback journal (`-journal`) of the database Metro is using, whether that file exists or not
+- **THEN** the command exits with code 1, nothing is written, and changes that are only in the log are kept
+
 #### Scenario: Export path that is not Unicode
 - **WHEN** `metro export -o <file>` is run on Linux with a path whose bytes are not valid UTF-8
 - **THEN** the file is written there, and the status line and the JSON object show U+FFFD in place of the invalid bytes

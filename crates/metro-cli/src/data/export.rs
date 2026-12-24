@@ -40,6 +40,11 @@
 //!   existing file is the database, it refuses too: the path of the database is
 //!   not Unicode, or one of the two paths cannot be resolved. A new file is
 //!   still accepted then.
+//! - **The side files of that database** (`metro.db-wal`, `metro.db-shm`,
+//!   `metro.db-journal`): refused, whether they exist or not. `SQLite` keeps
+//!   committed changes in the write-ahead log until it copies them to the
+//!   database, so replacing the log can lose them. It would also take a new file
+//!   with one of these names for its own.
 //! - **Read-only file**: refused. The rename would succeed, since it only needs
 //!   access to the directory, but the user protected that file.
 //! - **Symbolic link**: followed. The file it points to is replaced and the link
@@ -77,6 +82,10 @@ use rusqlite::Connection;
 use serde::Serialize;
 
 use crate::output::{self, Output};
+
+/// What `SQLite` adds to the name of a database for the files it keeps next to
+/// it: the write-ahead log, its index, and the rollback journal.
+const SIDE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// Arguments of `metro export`.
 #[derive(Debug, Args)]
@@ -163,41 +172,79 @@ fn written_message(written: &WrittenFile) -> String {
     )
 }
 
-/// Check that writing to `path` cannot replace the database file of `conn`.
+/// Check that writing to `path` cannot damage the database of `conn`: neither
+/// its file nor the [`SIDE_FILE_SUFFIXES`] files next to it.
 ///
 /// Both paths are resolved first, so a relative path or a symbolic link is
-/// recognized. Only an existing regular file can be the database: anything else
-/// passes, and [`replace_file`] creates it or refuses it for its own reason.
+/// recognized. Any other path passes, and [`replace_file`] creates the file or
+/// refuses it for its own reason.
 ///
 /// # Errors
 ///
-/// [`MetroError::Generic`] if `path` is the database, or if it exists and the
-/// comparison cannot be made, since a wrong guess would destroy the database.
-/// That is the case when the path of the database is not Unicode, as
-/// [`Connection::path`] then returns `None`, or when a path does not resolve.
+/// [`MetroError::Generic`] if `path` is the database or one of its side files,
+/// or if it is an existing file and the comparison cannot be made, since a wrong
+/// guess would destroy the database. That is the case when the path of the
+/// database is not Unicode, as [`Connection::path`] then returns `None`, or when
+/// a path does not resolve.
 fn check_not_database(conn: &Connection, path: &Path) -> Result<(), MetroError> {
-    if !fs::metadata(path).is_ok_and(|target| target.is_file()) {
-        return Ok(());
-    }
+    // Only an existing regular file can be the database.
+    let may_be_database = fs::metadata(path).is_ok_and(|target| target.is_file());
     let reason = match conn.path() {
         // An in-memory database, which has no file.
         Some("") => return Ok(()),
-        Some(database) => match (fs::canonicalize(database), fs::canonicalize(path)) {
-            (Ok(database), Ok(target)) if database != target => return Ok(()),
-            (Ok(_), Ok(_)) => "it is the database Metro is using".to_string(),
-            (Err(error), _) | (_, Err(error)) => format!(
+        Some(database) => match (fs::canonicalize(database), resolve_target(path)) {
+            (Ok(database), Ok(target)) if database == target => {
+                "it is the database Metro is using".to_string()
+            }
+            (Ok(database), Ok(target)) if is_side_file(&database, &target) => {
+                "SQLite keeps a part of the database Metro is using under that name".to_string()
+            }
+            (Err(error), _) | (_, Err(error)) if may_be_database => format!(
                 "it may be the database Metro is using, as their paths cannot be compared \
                  ({error}); choose a new file or use stdout"
             ),
+            _ => return Ok(()),
         },
-        None => "it may be the database Metro is using, whose path is not valid Unicode; \
-                 choose a new file or use stdout"
-            .to_string(),
+        None if may_be_database => {
+            "it may be the database Metro is using, whose path is not valid Unicode; \
+             choose a new file or use stdout"
+                .to_string()
+        }
+        None => return Ok(()),
     };
     Err(MetroError::Generic(format!(
         "cannot write {}: {reason}",
         path.display()
     )))
+}
+
+/// The absolute path of an export target, without symbolic links. The file
+/// itself may not exist yet, but its directory must.
+///
+/// # Errors
+///
+/// Any I/O error, or a path that does not end with a file name.
+fn resolve_target(path: &Path) -> io::Result<PathBuf> {
+    match (fs::canonicalize(path), path.file_name()) {
+        (Err(error), Some(name)) if error.kind() == ErrorKind::NotFound => {
+            let directory = path
+                .parent()
+                .filter(|directory| !directory.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            Ok(fs::canonicalize(directory)?.join(name))
+        }
+        (resolved, _) => resolved,
+    }
+}
+
+/// Whether `target` has the name of a file `SQLite` keeps next to `database`.
+/// Both paths are resolved.
+fn is_side_file(database: &Path, target: &Path) -> bool {
+    SIDE_FILE_SUFFIXES.iter().any(|suffix| {
+        let mut side_file = database.as_os_str().to_owned();
+        side_file.push(suffix);
+        target.as_os_str() == side_file
+    })
 }
 
 /// Create the file `path` with `content`, or replace it as a whole.
@@ -407,6 +454,7 @@ mod tests {
 /// test reaches the network).
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
+    use std::env;
     #[cfg(unix)]
     use std::os::unix::{self, fs::PermissionsExt};
     #[cfg(target_os = "linux")]
@@ -908,6 +956,66 @@ mod command_tests {
         fs::rename(&database, &moved).unwrap();
 
         assert_database_is_spared(&mut conn, &moved, "as their paths cannot be compared");
+    }
+
+    /// The log holds a committed change that is not in the database file yet.
+    #[test]
+    fn test_side_files_of_the_database_are_spared() {
+        let dir = TempDir::new();
+        let database = dir.join("metro.db");
+        let mut conn = db::open_migrated(&database).unwrap();
+        folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        let log = fs::read(dir.join("metro.db-wal")).unwrap();
+        assert!(!log.is_empty());
+        let names = dir.names();
+        assert_eq!(names, ["metro.db", "metro.db-shm", "metro.db-wal"]);
+
+        // The journal does not exist: such a name is refused for a new file too.
+        for name in ["metro.db-wal", "metro.db-shm", "metro.db-journal"] {
+            let file = dir.join(name);
+            let (out, result) = exec(&mut conn, OutputFormat::Tabular, Some(&file));
+
+            assert_eq!(out, "", "{name}");
+            let error = result.unwrap_err();
+            assert_eq!(error.exit_code(), 1, "{error}");
+            assert!(error.to_string().contains("under that name"), "{error}");
+        }
+
+        assert_eq!(dir.names(), names);
+        assert_eq!(fs::read(dir.join("metro.db-wal")).unwrap(), log);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_side_file_is_recognized_through_a_link() {
+        let dir = TempDir::new();
+        let mut conn = db::open_migrated(&dir.join("metro.db")).unwrap();
+        folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        let log = fs::read(dir.join("metro.db-wal")).unwrap();
+        let file_link = dir.join("subs.opml");
+        unix::fs::symlink(dir.join("metro.db-wal"), &file_link).unwrap();
+        let directory_link = dir.join("data");
+        unix::fs::symlink(&dir.0, &directory_link).unwrap();
+
+        for file in [file_link, directory_link.join("metro.db-journal")] {
+            let (_, result) = exec(&mut conn, OutputFormat::Tabular, Some(&file));
+            let error = result.unwrap_err();
+            assert!(error.to_string().contains("under that name"), "{error}");
+        }
+
+        assert_eq!(fs::read(dir.join("metro.db-wal")).unwrap(), log);
+    }
+
+    #[test]
+    fn test_target_in_the_current_directory_is_resolved() {
+        let expected = env::current_dir().unwrap().canonicalize().unwrap();
+        for path in ["new-file.opml", "./new-file.opml"] {
+            assert_eq!(
+                resolve_target(Path::new(path)).unwrap(),
+                expected.join("new-file.opml")
+            );
+        }
+        assert!(resolve_target(Path::new("missing/new-file.opml")).is_err());
     }
 
     /// The comparison refuses the database only, not every existing file.
