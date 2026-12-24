@@ -417,17 +417,13 @@ fn summary_message(record: &RefreshRecord<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::iter;
-
-    use clap::Parser;
     use metro_core::feed_sync::FeedStatus;
 
     use super::*;
-    use crate::{Cli, Commands, command_line};
+    use crate::{Commands, command_line};
 
     fn parse(args: &[&str]) -> Commands {
-        let command_line = iter::once("metro").chain(args.iter().copied());
-        Cli::try_parse_from(command_line).unwrap().command.unwrap()
+        command_line::try_parse(args).unwrap().command.unwrap()
     }
 
     fn parse_refresh(args: &[&str]) -> RefreshArgs {

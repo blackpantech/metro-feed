@@ -507,15 +507,15 @@ fn info(conn: &Connection, output: &mut Output<'_>, id: FeedId) -> Result<(), Me
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
-
     use super::*;
-    use crate::{Cli, Commands, command_line};
+    use crate::{Commands, command_line};
 
     /// Parse `metro feeds …` and return the feeds subcommand.
     fn parse(args: &[&str]) -> FeedsCommand {
-        let command_line = ["metro", "feeds"].iter().chain(args).copied();
-        match Cli::try_parse_from(command_line).unwrap().command {
+        match command_line::try_parse(&[&["feeds"], args].concat())
+            .unwrap()
+            .command
+        {
             Some(Commands::Feeds(feeds)) => feeds.command,
             other => panic!("expected feeds command, got {other:?}"),
         }
@@ -619,11 +619,11 @@ mod tests {
 
     #[test]
     fn test_parse_rejects_bare_or_wrong_ids_with_hint() {
-        let err = Cli::try_parse_from(["metro", "feeds", "info", "12"]).unwrap_err();
+        let err = command_line::try_parse(&["feeds", "info", "12"]).unwrap_err();
         assert_eq!(err.exit_code(), 2);
         assert!(err.to_string().contains("f<number>"), "{err}");
         // A folder ID (`fo<N>`) is never misread as a feed ID.
-        let err = Cli::try_parse_from(["metro", "feeds", "info", "fo1"]).unwrap_err();
+        let err = command_line::try_parse(&["feeds", "info", "fo1"]).unwrap_err();
         assert_eq!(err.exit_code(), 2);
         assert!(err.to_string().contains("f<number>"), "{err}");
         for args in [

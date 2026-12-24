@@ -195,17 +195,15 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use std::iter;
-
-    use clap::Parser;
-
     use super::*;
-    use crate::{Cli, Commands};
+    use crate::{Commands, command_line};
 
     /// Parse `metro folders …` and return the folders subcommand.
     fn parse(args: &[&str]) -> FoldersCommand {
-        let command_line = ["metro", "folders"].iter().chain(args).copied();
-        match Cli::try_parse_from(command_line).unwrap().command {
+        match command_line::try_parse(&[&["folders"], args].concat())
+            .unwrap()
+            .command
+        {
             Some(Commands::Folders(folders)) => folders.command,
             other => panic!("expected folders command, got {other:?}"),
         }
@@ -281,9 +279,7 @@ mod tests {
             &["folders", "rename", "OnlyOne"][..],
             &["folders"][..],
         ] {
-            let command_line = iter::once("metro").chain(args.iter().copied());
-            let err = Cli::try_parse_from(command_line).unwrap_err();
-            assert_eq!(err.exit_code(), 2, "args {args:?}");
+            assert_eq!(command_line::parse_error_code(args), 2, "args {args:?}");
         }
     }
 

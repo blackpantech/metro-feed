@@ -129,19 +129,18 @@ fn written_message(written: &WrittenFile) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::{iter, path::Path};
+    use std::path::Path;
 
-    use clap::{Parser, error::ErrorKind as ClapErrorKind};
+    use clap::error::ErrorKind as ClapErrorKind;
 
     use super::*;
-    use crate::{Cli, Commands};
-
-    fn try_parse(args: &[&str]) -> Result<Cli, clap::Error> {
-        Cli::try_parse_from(iter::once("metro").chain(args.iter().copied()))
-    }
+    use crate::{Commands, command_line};
 
     fn parse_export(args: &[&str]) -> ExportArgs {
-        match try_parse(&[&["export"], args].concat()).unwrap().command {
+        match command_line::try_parse(&[&["export"], args].concat())
+            .unwrap()
+            .command
+        {
             Some(Commands::Export(args)) => args,
             other => panic!("expected export, got {other:?}"),
         }
@@ -176,7 +175,7 @@ mod tests {
             (&["export", "-o"][..], "-o <FILE>"),
             (&["export", "-o", ""][..], "-o <FILE>"),
         ] {
-            let error = try_parse(args).unwrap_err();
+            let error = command_line::try_parse(args).unwrap_err();
             assert_eq!(error.exit_code(), 2, "{args:?}");
             assert!(error.to_string().contains(message), "{args:?}: {error}");
         }
@@ -185,7 +184,7 @@ mod tests {
     /// The help shows the flags, and no scope or format that is refused.
     #[test]
     fn test_export_help_describes_the_flags() {
-        let error = try_parse(&["export", "--help"]).unwrap_err();
+        let error = command_line::try_parse(&["export", "--help"]).unwrap_err();
         assert_eq!(error.kind(), ClapErrorKind::DisplayHelp);
         assert_eq!(error.exit_code(), 0);
         let help = error.to_string();

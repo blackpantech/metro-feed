@@ -338,19 +338,16 @@ fn quiet_feeds_note(report: &ImportReport) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::iter;
-
-    use clap::{Parser, error::ErrorKind as ClapErrorKind};
+    use clap::error::ErrorKind as ClapErrorKind;
 
     use super::*;
-    use crate::{Cli, Commands};
-
-    fn try_parse(args: &[&str]) -> Result<Cli, clap::Error> {
-        Cli::try_parse_from(iter::once("metro").chain(args.iter().copied()))
-    }
+    use crate::{Commands, command_line};
 
     fn parse_import(args: &[&str]) -> ImportArgs {
-        match try_parse(&[&["import"], args].concat()).unwrap().command {
+        match command_line::try_parse(&[&["import"], args].concat())
+            .unwrap()
+            .command
+        {
             Some(Commands::Import(args)) => args,
             other => panic!("expected import, got {other:?}"),
         }
@@ -417,7 +414,7 @@ mod tests {
                 "'--folder <NAME>': folder name must not be empty",
             ),
         ] {
-            let error = try_parse(args).unwrap_err();
+            let error = command_line::try_parse(args).unwrap_err();
             assert_eq!(error.exit_code(), 2, "{args:?}");
             assert!(error.to_string().contains(message), "{args:?}: {error}");
             // Clap already says "error: invalid value".
@@ -427,7 +424,7 @@ mod tests {
 
     #[test]
     fn test_import_help_describes_the_flags() {
-        let error = try_parse(&["import", "--help"]).unwrap_err();
+        let error = command_line::try_parse(&["import", "--help"]).unwrap_err();
         assert_eq!(error.kind(), ClapErrorKind::DisplayHelp);
         assert_eq!(error.exit_code(), 0);
         let help = error.to_string();

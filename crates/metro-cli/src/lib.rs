@@ -252,34 +252,33 @@ mod tests {
 
     #[test]
     fn test_version_exits_successfully() {
-        let err = Cli::try_parse_from(["metro", "--version"]).unwrap_err();
+        let err = command_line::try_parse(&["--version"]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::DisplayVersion);
         assert_eq!(err.exit_code(), MetroError::Ok.exit_code());
     }
 
     #[test]
     fn test_verbose_flag_accepted() {
-        let cli = Cli::try_parse_from(["metro", "-v", "folders", "list"]).unwrap();
+        let cli = command_line::try_parse(&["-v", "folders", "list"]).unwrap();
         assert_eq!(cli.verbose, 1);
     }
 
     #[test]
     fn test_log_flag_accepted() {
-        let cli = Cli::try_parse_from(["metro", "--log", "debug", "folders", "list"]).unwrap();
+        let cli = command_line::try_parse(&["--log", "debug", "folders", "list"]).unwrap();
         assert_eq!(cli.log.as_deref(), Some("debug"));
     }
 
     #[test]
     fn test_global_flags_accepted_after_subcommand() {
-        let cli =
-            Cli::try_parse_from(["metro", "folders", "list", "--json", "--db", "x.db"]).unwrap();
+        let cli = command_line::try_parse(&["folders", "list", "--json", "--db", "x.db"]).unwrap();
         assert!(cli.json);
         assert_eq!(cli.db.as_deref(), Some(Path::new("x.db")));
     }
 
     #[test]
     fn test_usage_error_exit_code_matches_core_contract() {
-        let err = Cli::try_parse_from(["metro", "nope"]).unwrap_err();
+        let err = command_line::try_parse(&["nope"]).unwrap_err();
         assert_eq!(
             err.exit_code(),
             MetroError::Usage(String::new()).exit_code()
@@ -288,7 +287,7 @@ mod tests {
 
     #[test]
     fn test_folders_help_works() {
-        let err = Cli::try_parse_from(["metro", "folders", "--help"]).unwrap_err();
+        let err = command_line::try_parse(&["folders", "--help"]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         assert_eq!(err.exit_code(), 0);
         let help = err.to_string();
@@ -299,7 +298,7 @@ mod tests {
 
     #[test]
     fn test_feeds_help_works() {
-        let err = Cli::try_parse_from(["metro", "feeds", "--help"]).unwrap_err();
+        let err = command_line::try_parse(&["feeds", "--help"]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         assert_eq!(err.exit_code(), 0);
         let help = err.to_string();
@@ -307,7 +306,7 @@ mod tests {
             assert!(help.contains(sub), "missing {sub} in:\n{help}");
         }
 
-        let err = Cli::try_parse_from(["metro", "feeds", "add", "--help"]).unwrap_err();
+        let err = command_line::try_parse(&["feeds", "add", "--help"]).unwrap_err();
         assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         let help = err.to_string();
         for flag in ["--folder", "--title", "--dry-run"] {
@@ -330,7 +329,7 @@ mod tests {
             ("refresh", &["--folder", "--jobs", "FEED_ID"][..]),
             ("view", &["--all", "--unread", "--limit", "FEED_ID"][..]),
         ] {
-            let err = Cli::try_parse_from(["metro", command, "--help"]).unwrap_err();
+            let err = command_line::try_parse(&[command, "--help"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::DisplayHelp);
             assert_eq!(err.exit_code(), 0);
             let help = err.to_string();
@@ -342,7 +341,7 @@ mod tests {
 
     #[test]
     fn test_no_subcommand_prints_help() {
-        let cli = Cli::try_parse_from(["metro", "-v"]).unwrap();
+        let cli = command_line::try_parse(&["-v"]).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         assert_eq!(execute(&cli, &mut out, &mut err, false, None), 0);
         let out = String::from_utf8(out).unwrap();
