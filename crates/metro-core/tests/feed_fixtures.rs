@@ -153,6 +153,68 @@ fn json_feed_fixture_parses() {
 }
 
 #[test]
+fn youtube_fixture_parses() {
+    let (feed, entries) = parse_fixture(
+        "youtube/videos.xml",
+        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
+    );
+
+    // The parser only sees an Atom document; the `youtube` kind comes from
+    // the feed URL when the feed is stored.
+    assert_eq!(feed.kind, FeedKind::Atom);
+    assert_eq!(feed.title.as_deref(), Some("Metro Fixture Channel"));
+    assert_eq!(
+        feed.site_url.as_deref(),
+        Some("https://www.youtube.com/channel/UCmetroFixtureChannel001")
+    );
+    assert_eq!(entries.len(), 3);
+    // The description becomes the summary, never the content.
+    assert!(entries.iter().all(|entry| entry.content.is_none()));
+
+    let short = &entries[0];
+    assert_eq!(short.guid, "yt:video:mfShort0001");
+    // The link is not rewritten to `watch?v=`.
+    assert_eq!(
+        short.url.as_deref(),
+        Some("https://www.youtube.com/shorts/mfShort0001")
+    );
+    assert_eq!(short.author.as_deref(), Some("Metro Fixture Channel"));
+    // <published> 2026-12-23T18:00:30Z takes precedence over <updated>.
+    assert_eq!(short.published, Some(1_798_048_830));
+    // Empty <media:description>.
+    assert_eq!(short.summary, None);
+
+    let video = &entries[1];
+    assert_eq!(video.guid, "yt:video:mfVideo0001");
+    assert_eq!(
+        video.url.as_deref(),
+        Some("https://www.youtube.com/watch?v=mfVideo0001")
+    );
+    assert_eq!(
+        video.summary.as_deref(),
+        Some(
+            "In this first episode we parse RSS, Atom and JSON Feed.\n\n\
+             Chapters:\n00:00 Intro\n02:10 Parsing"
+        )
+    );
+
+    let escaped = &entries[2];
+    assert_eq!(escaped.guid, "yt:video:mfVideo0002");
+    assert_eq!(escaped.title.as_deref(), Some("Q&A: feeds <3 terminals"));
+    assert_eq!(
+        escaped.url.as_deref(),
+        Some("https://www.youtube.com/watch?v=mfVideo0002")
+    );
+    assert_eq!(
+        escaped.summary.as_deref(),
+        Some(
+            "Your questions & our answers. \
+             Notes: https://example.com/notes?a=1&b=2 (5 > 3)"
+        )
+    );
+}
+
+#[test]
 fn non_feed_fixture_is_a_parse_error() {
     let bytes = test_utils::load_fixture("not-a-feed.html").unwrap();
     let error = parse::parse_feed(&bytes, None).unwrap_err();

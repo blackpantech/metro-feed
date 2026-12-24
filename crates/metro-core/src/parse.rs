@@ -14,9 +14,19 @@
 //!   when the feed omits one, so this is never empty in practice.
 //! - `url`: the `alternate` link (or the link without a `rel`), falling back
 //!   to the first link. Relative links are resolved against the final URL.
+//!   The link is otherwise kept as published. In particular, a `YouTube` Short
+//!   keeps its `/shorts/<id>` link and is not rewritten to `watch?v=<id>`: the
+//!   link is the only sign in the feed that a video is a Short. Deduplication
+//!   does not need the rewrite, since it looks at the guid first.
 //! - `title`, `author`, `summary`, `content`: trimmed text, with blank values
 //!   mapped to `None`. The author is the first named author; the RSS
 //!   `email (Name)` convention yields `Name` without the parentheses.
+//! - `summary` falls back to the entry's first non-blank media description
+//!   when the entry has no summary of its own. Video feeds often carry their
+//!   only text there (Media RSS `media:description`), and so do some podcasts
+//!   (`feed-rs` reads `itunes:summary` into the same field). `content` has no
+//!   such fallback. `feed-rs` only reports a `media:description` that comes
+//!   with a media content or thumbnail; a lone one is lost before this module.
 //! - `published`: Unix seconds of the published date, falling back to the
 //!   updated date (Atom feeds often only carry `<updated>`). Dates before the
 //!   Unix epoch are dropped.
@@ -24,6 +34,8 @@
 //! The feed kind is inferred from the parsed format, not
 //! from the URL or the response `Content-Type`: the content is authoritative,
 //! which avoids misclassifying feeds that claim one type but deliver another.
+//! `YouTube` channel feeds are plain Atom here; the store gives them their own
+//! kind.
 //!
 //!
 //! # Errors
@@ -65,7 +77,7 @@ pub struct FetchedEntry {
     pub author: Option<String>,
     /// Unix timestamp of publication (or last update as a fallback).
     pub published: Option<u64>,
-    /// Summary or excerpt.
+    /// Summary or excerpt, or the media description when there is none.
     pub summary: Option<String>,
     /// Full content body.
     pub content: Option<String>,
@@ -131,13 +143,20 @@ fn fetched_entry(entry: ParsedEntry) -> FetchedEntry {
         // Whole Unix seconds; pre-1970 dates do not fit in `u64` and become `None`.
         .and_then(|date| u64::try_from(date.timestamp().as_second()).ok());
 
+    let summary = text_content(entry.summary.as_ref()).or_else(|| {
+        entry
+            .media
+            .iter()
+            .find_map(|media| text_content(media.description.as_ref()))
+    });
+
     FetchedEntry {
         guid: entry.id,
         url,
         title: text_content(entry.title.as_ref()),
         author,
         published,
-        summary: text_content(entry.summary.as_ref()),
+        summary,
         content: entry.content.and_then(|content| non_blank(content.body)),
     }
 }
@@ -324,6 +343,115 @@ mod tests {
         assert_eq!(entry.published, Some(JAN_1_2026));
         assert_eq!(entry.summary.as_deref(), Some("JSON summary"));
         assert_eq!(entry.content.as_deref(), Some("JSON content"));
+    }
+
+    /// Parse an Atom feed whose single entry holds `entry_xml`.
+    fn parse_atom_entry(entry_xml: &str) -> FetchedEntry {
+        let atom = format!(
+            r#"<feed xmlns="http://www.w3.org/2005/Atom"
+                    xmlns:media="http://search.yahoo.com/mrss/">
+                <title>Channel</title><id>feed</id>
+                <entry><id>entry</id><title>Video</title>{entry_xml}</entry>
+            </feed>"#
+        );
+        let (_, mut entries) = parse_feed(atom.as_bytes(), None).unwrap();
+        assert_eq!(entries.len(), 1);
+        entries.remove(0)
+    }
+
+    /// A `media:group` as in a `YouTube` entry, holding `description_xml`.
+    ///
+    /// The `media:content` matters: `feed-rs` drops a group without media.
+    fn media_group(description_xml: &str) -> String {
+        format!(
+            r#"<media:group>
+                <media:content url="https://example.com/v.mp4" type="video/mp4"/>
+                {description_xml}
+            </media:group>"#
+        )
+    }
+
+    #[test]
+    fn test_summary_falls_back_to_media_description() {
+        let entry = parse_atom_entry(&media_group(
+            "<media:description>\n  About the video \n</media:description>",
+        ));
+        assert_eq!(entry.summary.as_deref(), Some("About the video"));
+        assert_eq!(entry.content, None);
+    }
+
+    #[test]
+    fn test_blank_media_description_stays_absent() {
+        for description in [
+            "<media:description/>",
+            "<media:description></media:description>",
+            "<media:description>  \n </media:description>",
+        ] {
+            let entry = parse_atom_entry(&media_group(description));
+            assert_eq!(entry.summary, None, "{description}");
+            assert_eq!(entry.content, None, "{description}");
+        }
+    }
+
+    #[test]
+    fn test_first_non_blank_media_description_is_used() {
+        let groups = [" ", "Second", "Third"]
+            .map(|text| media_group(&format!("<media:description>{text}</media:description>")));
+        let entry = parse_atom_entry(&groups.concat());
+        assert_eq!(entry.summary.as_deref(), Some("Second"));
+    }
+
+    #[test]
+    fn test_summary_wins_over_media_description() {
+        let group = media_group("<media:description>Media text</media:description>");
+        let entry = parse_atom_entry(&format!("{group}<summary>Entry text</summary>"));
+        assert_eq!(entry.summary.as_deref(), Some("Entry text"));
+    }
+
+    /// The fallback belongs to entry normalization, not to one feed format.
+    #[test]
+    fn test_media_description_fallback_in_rss() {
+        let rss = r#"<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"
+                 xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+            <channel><title>Videos</title>
+            <item><guid>media</guid>
+              <media:content url="https://example.com/a.mp4" type="video/mp4"/>
+              <media:description>From media</media:description></item>
+            <item><guid>blank</guid><description>  </description>
+              <media:content url="https://example.com/b.mp4" type="video/mp4"/>
+              <media:description>From media too</media:description></item>
+            <item><guid>both</guid><description>From item</description>
+              <media:content url="https://example.com/c.mp4" type="video/mp4"/>
+              <media:description>From media</media:description></item>
+            <item><guid>podcast</guid><itunes:summary>From iTunes</itunes:summary></item>
+            </channel></rss>"#;
+        let (feed, entries) = parse_feed(rss.as_bytes(), None).unwrap();
+
+        assert_eq!(feed.kind, FeedKind::Rss);
+        let summaries: Vec<Option<&str>> = entries
+            .iter()
+            .map(|entry| entry.summary.as_deref())
+            .collect();
+        assert_eq!(
+            summaries,
+            [
+                Some("From media"),
+                Some("From media too"),
+                Some("From item"),
+                Some("From iTunes")
+            ]
+        );
+    }
+
+    #[test]
+    fn test_shorts_link_is_kept() {
+        let entry = parse_atom_entry(
+            r#"<link rel="alternate" href="https://www.youtube.com/shorts/mfShort0001"/>"#,
+        );
+        assert_eq!(
+            entry.url.as_deref(),
+            Some("https://www.youtube.com/shorts/mfShort0001")
+        );
     }
 
     #[test]

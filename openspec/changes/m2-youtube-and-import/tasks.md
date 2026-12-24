@@ -51,8 +51,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core parse::`; `cargo test -p metro-core --features test-utils --test feed_fixtures`.
 - **Done when**: the new scenarios pass and existing summaries are unchanged.
 
-- [ ] 5.1 In `fetched_entry`, fall back to the first non-blank `media:description` (through `text_content`) when the entry has no summary; document the fallback and the "Shorts links are kept" rule in the `parse.rs` module docs — verify unit tests: fallback used, blank description absent, summary wins, RSS 2.0 item with Media RSS
-- [ ] 5.2 Add a `youtube/videos.xml` case to `tests/feed_fixtures.rs` asserting kind `atom`, 3 entries, guids `yt:video:…`, the `/shorts/` and `watch?v=` links, the regular videos' summaries and the Short's absent summary — verify the `feed_fixtures` target passes
+- [x] 5.1 In `fetched_entry`, fall back to the first non-blank `media:description` (through `text_content`) when the entry has no summary; document the fallback and the "Shorts links are kept" rule in the `parse.rs` module docs — verify unit tests: fallback used, blank description absent, summary wins, RSS 2.0 item with Media RSS
+- [x] 5.2 Add a `youtube/videos.xml` case to `tests/feed_fixtures.rs` asserting kind `atom`, 3 entries, guids `yt:video:…`, the `/shorts/` and `watch?v=` links, the regular videos' summaries and the Short's absent summary — verify the `feed_fixtures` target passes
 
 ## 6. `feat: adding feed URL canonicalization for YouTube feeds`
 
