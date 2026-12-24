@@ -68,7 +68,7 @@
 
 use std::{collections::HashSet, sync::mpsc::Sender};
 
-use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
+use rusqlite::{Connection, Row, ToSql, params};
 
 use crate::{
     MetroError,
@@ -367,6 +367,22 @@ struct FeedJob {
 }
 
 impl FeedJob {
+    /// Read a job from a row selecting [`JOB_COLUMNS`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MetroError::Generic`] if a column cannot be read or the row id
+    /// is out of range.
+    fn from_row(row: &Row<'_>) -> Result<Self, MetroError> {
+        Ok(Self {
+            id: rows::feed_id_from_row_id(row.get(0)?)?,
+            url: row.get(1)?,
+            etag: row.get(2)?,
+            last_modified: row.get(3)?,
+            next_retry: row.get(4)?,
+        })
+    }
+
     /// The conditional request that fetches this feed.
     fn request(&self) -> FetchRequest<'_> {
         FetchRequest {
@@ -377,41 +393,8 @@ impl FeedJob {
     }
 }
 
-/// Columns selected for a [`FeedJob`], in [`StoredJob::from_row`] order.
+/// Columns selected for a [`FeedJob`], in [`FeedJob::from_row`] order.
 const JOB_COLUMNS: &str = "id, url, etag, last_modified, next_retry";
-
-/// Raw [`JOB_COLUMNS`] values, before the row id is validated.
-struct StoredJob {
-    id: i64,
-    url: String,
-    etag: Option<String>,
-    last_modified: Option<String>,
-    next_retry: Option<i64>,
-}
-
-impl StoredJob {
-    /// Read the job columns from a row selecting [`JOB_COLUMNS`].
-    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
-        Ok(Self {
-            id: row.get(0)?,
-            url: row.get(1)?,
-            etag: row.get(2)?,
-            last_modified: row.get(3)?,
-            next_retry: row.get(4)?,
-        })
-    }
-
-    /// Validate the row id and build a [`FeedJob`].
-    fn into_job(self) -> Result<FeedJob, MetroError> {
-        Ok(FeedJob {
-            id: rows::feed_id_from_row_id(self.id)?,
-            url: self.url,
-            etag: self.etag,
-            last_modified: self.last_modified,
-            next_retry: self.next_retry,
-        })
-    }
-}
 
 /// Load the feeds selected by `target`, ordered by ID.
 fn load_candidates(
@@ -441,11 +424,11 @@ fn load_candidates(
                 if !seen.insert(id.inner()) {
                     continue;
                 }
-                let stored = statement
-                    .query_row(params![id.inner()], StoredJob::from_row)
-                    .optional()?
-                    .ok_or_else(|| MetroError::NotFound(format!("feed {id} not found")))?;
-                jobs.push(stored.into_job()?);
+                let job = statement
+                    .query_and_then(params![id.inner()], FeedJob::from_row)?
+                    .next()
+                    .ok_or_else(|| MetroError::NotFound(format!("feed {id} not found")))??;
+                jobs.push(job);
             }
             Ok(jobs)
         }
@@ -459,12 +442,9 @@ fn query_jobs(
     params: &[&dyn ToSql],
 ) -> Result<Vec<FeedJob>, MetroError> {
     let mut statement = conn.prepare(sql)?;
-    let rows = statement.query_map(params, StoredJob::from_row)?;
-    let mut jobs = Vec::new();
-    for row in rows {
-        jobs.push(row?.into_job()?);
-    }
-    Ok(jobs)
+    statement
+        .query_and_then(params, FeedJob::from_row)?
+        .collect()
 }
 
 /// Split candidates into due jobs and feeds still in backoff at `now`.
