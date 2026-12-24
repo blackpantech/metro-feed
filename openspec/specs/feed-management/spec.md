@@ -217,6 +217,21 @@ The system SHALL normalize feed URLs before storage and comparison: lowercase th
 - **WHEN** `https://www.youtube.com/feeds/videos.xml?playlist_id=PL…` is normalized
 - **THEN** only the generic normalization applies
 
+### Requirement: YouTube feeds identified by their document
+When a fetched YouTube feed (`/feeds/videos.xml`) has a URL without a channel id, such as `?user=<name>`, and declares a `/channel/UC…` page as its alternate link, a new subscription SHALL be stored under the canonical feed URL of that channel, with kind `youtube`, and checked for a duplicate under that URL, also in a dry run. Playlist feeds (`playlist_id=`) and feeds served by other hosts SHALL keep their URL and parsed kind.
+
+#### Scenario: Username feed is stored as its channel
+- **WHEN** `https://www.youtube.com/feeds/videos.xml?user=<name>` is subscribed
+- **THEN** the feed is stored under `https://www.youtube.com/feeds/videos.xml?channel_id=UC…` with kind `youtube`
+
+#### Scenario: Username feed of a subscribed channel
+- **WHEN** the `?user=<name>` feed URL of an already-subscribed channel is given, with or without a dry run
+- **THEN** the feed is fetched, the existing feed is returned as a duplicate, and nothing is written
+
+#### Scenario: Playlist feed linking to a channel
+- **WHEN** a `?playlist_id=` feed whose alternate link is a channel page is subscribed
+- **THEN** it is stored under its own URL with its parsed kind
+
 ### Requirement: Subscribe from YouTube channel input
 `subscribe_url` SHALL route YouTube channel input to the channel's canonical feed. A channel id input SHALL be checked for a duplicate before any network access. A handle or legacy name SHALL be resolved with one channel page request, then checked for a duplicate. The canonical feed is then subscribed with the initial fetch. Unsupported YouTube pages SHALL be usage errors with no request.
 

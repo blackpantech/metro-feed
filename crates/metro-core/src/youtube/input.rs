@@ -22,7 +22,9 @@
 //! - **`NotYoutube` is not an error**: it hands the input to the regular feed
 //!   path, which also reports text that is not an `http(s)` URL. Playlist
 //!   feeds take that path because they are plain Atom feeds without a channel
-//!   identity.
+//!   identity. So do the feeds of a username (`?user=name`), whose channel is
+//!   only known once they are fetched
+//!   ([`super::channel_id_from_fetched_feed`]).
 //! - **`/name`** is the oldest form of a channel URL. Pages that are not channels
 //!   look the same, so it is only taken for a name when nothing follows it but
 //!   one of the [`CHANNEL_TABS`], and when it is none of the [`SITE_PAGES`]. The
@@ -226,16 +228,23 @@ fn validate_name(name: String, input: &str) -> Result<String, MetroError> {
 /// The raw `channel_id` parameter of a channel feed URL.
 ///
 /// Returns `None` when `url` is not a feed on one of the [`CHANNEL_HOSTS`] or
-/// has no such parameter (a playlist feed). The value is not validated, so
+/// has no such parameter (a playlist feed, or a channel feed that names the
+/// channel by its username, `?user=`). The value is not validated, so
 /// callers choose between rejecting and ignoring an invalid id. The scheme is
 /// not checked either; see [`has_http_scheme`].
 pub(super) fn feed_channel_param(url: &Url) -> Option<String> {
-    if !has_channel_host(url) || !path_segments(url).eq(["feeds", "videos.xml"]) {
+    if !is_video_feed(url) {
         return None;
     }
     url.query_pairs()
         .find(|(key, _)| key == "channel_id")
         .map(|(_, value)| value.into_owned())
+}
+
+/// Whether `url` is a video feed (of a channel or a playlist) on one of the
+/// [`CHANNEL_HOSTS`]. The scheme is not checked; see [`has_http_scheme`].
+pub(super) fn is_video_feed(url: &Url) -> bool {
+    has_channel_host(url) && path_segments(url).eq(["feeds", "videos.xml"])
 }
 
 /// Return `true` when `url` uses `http` or `https`.

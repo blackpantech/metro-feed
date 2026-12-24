@@ -22,7 +22,8 @@
 //! All requests are made before the write lock is taken, so a slow server
 //! never blocks another `metro` process. The price is that another process
 //! can subscribe to one of the feeds in the meantime, so the write phase
-//! checks for duplicates again. When no feed was fetched, there is nothing to
+//! checks for duplicates again. That check also finds the `YouTube` channels
+//! that only the fetched document identifies (`?user=name` feeds). When no feed was fetched, there is nothing to
 //! write and the lock is not taken at all.
 //!
 //! # Dry run
@@ -320,7 +321,8 @@ fn fetched_feed(
 enum NewFeedOutcome {
     /// It was stored.
     Added(AddedFeed),
-    /// Another process subscribed to it during the fetch phase.
+    /// It turned out to be subscribed: by another process during the fetch
+    /// phase, or as a `YouTube` channel that only its document identifies.
     Existing(ExistingFeed),
     /// It could not be fetched.
     Failed(String),
@@ -1146,6 +1148,40 @@ mod tests {
         );
         assert_eq!(test_support::row_count(&conn, "feeds"), 2);
         assert_eq!(feed_folders(&conn), ["Tech", "Videos"]);
+    }
+
+    /// The feed of a `YouTube` username is stored as the feed of its channel,
+    /// so it is a duplicate of the channel, in the file or in the database.
+    #[test]
+    fn test_username_feed_is_the_feed_of_its_channel() {
+        let mut conn = test_utils::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| {
+            Ok(test_support::modified(
+                FeedKind::Atom,
+                Some("Feed Name"),
+                Some("https://www.youtube.com/channel/UCmetroFixtureChannel001"),
+                vec![test_support::entry("yt:video:1", None)],
+            ))
+        });
+        let username_feed = "https://www.youtube.com/feeds/videos.xml?user=metro";
+        let items = || vec![item(username_feed), item(CHANNEL_FEED)];
+
+        let preview = import(&mut conn, &fetcher, items(), &DRY_RUN);
+        let first = import(&mut conn, &fetcher, items(), &ImportOptions::default());
+        assert_eq!(preview, first);
+        assert_eq!(first.failed, []);
+        assert_eq!(first.added.len(), 1);
+        assert_eq!(first.added[0].url, CHANNEL_FEED);
+        assert_eq!(first.added[0].kind, FeedKind::Youtube);
+        assert_eq!(first.skipped.len(), 1);
+        assert_eq!(first.skipped[0].id, first.added[0].id);
+        let before = contents(&conn);
+
+        let second = import(&mut conn, &fetcher, items(), &ImportOptions::default());
+        assert_eq!(second.added, []);
+        assert_eq!(second.failed, []);
+        assert_eq!(second.skipped.len(), 2);
+        assert_eq!(contents(&conn), before);
     }
 
     #[test]

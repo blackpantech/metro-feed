@@ -39,11 +39,14 @@
 //!    error → exit 1) and nothing is written.
 //! 5. Compute the final metadata ([`FeedPreview`]) with
 //!    `writer::new_feed_metadata`: the explicit title, else the declared one,
-//!    else the URL host; the real kind and site URL.
+//!    else the URL host; the real kind and site URL. The feed of a `YouTube`
+//!    username (`?user=name`) gets the canonical URL of its channel here,
+//!    since only the document names the channel.
 //! 6. With `dry_run`, return [`SubscribeOutcome::DryRun`] without writing
-//!    (not even the default `Unsorted` folder).
-//! 7. Otherwise, in one `IMMEDIATE` transaction, re-check for a concurrent
-//!    duplicate, resolve the folder (creating the default `Unsorted` if
+//!    (not even the default `Unsorted` folder), or
+//!    [`SubscribeOutcome::Duplicate`] when the final URL is subscribed.
+//! 7. Otherwise, in one `IMMEDIATE` transaction, re-check for a duplicate
+//!    (a concurrent one, or one that only the final URL reveals), resolve the folder (creating the default `Unsorted` if
 //!    needed), insert the feed row, and apply the fetch result exactly as a
 //!    refresh would. A duplicate found here or a database error rolls all of
 //!    it back, the default folder included.
@@ -60,7 +63,7 @@
 //! | `UC…` id, `/channel/UC…` URL, channel feed URL | [channel](self#youtube-channels) | the feed |
 //! | `@handle`, `/c/`, `/user/` or `/` name | [channel](self#youtube-channels) | the channel page, then the feed |
 //! | any other `YouTube` page (video, playlist, …) | [`MetroError::Usage`] | none |
-//! | anything else, including a playlist feed | [autodiscovery](self#autodiscovery) | the URL, then the feed it advertises, if any |
+//! | anything else, including a playlist feed or a `?user=` channel feed | [autodiscovery](self#autodiscovery) | the URL, then the feed it advertises, if any |
 //!
 //! Malformed channel input (such as `@` alone) is a usage error too, without
 //! any request.
@@ -138,7 +141,8 @@ pub enum SubscribeOutcome {
     /// The feed was already subscribed; nothing was written.
     ///
     /// The feed itself was not fetched, unless another process subscribed to
-    /// it during the fetch. [`subscribe_url`] may still have requested the
+    /// it during the fetch, or only its document told which `YouTube` channel
+    /// it belongs to. [`subscribe_url`] may still have requested the
     /// page that led to it (a channel page or a homepage).
     Duplicate {
         /// ID of the existing feed.
@@ -259,12 +263,16 @@ fn store_subscription(
     let feed = writer::new_feed_metadata(url, explicit_title, result)?;
 
     if dry_run {
-        return Ok(SubscribeOutcome::DryRun { feed });
+        return Ok(match feeds::find_feed_by_url(conn, &feed.url)? {
+            Some(id) => SubscribeOutcome::Duplicate { id },
+            None => SubscribeOutcome::DryRun { feed },
+        });
     }
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(id) = feeds::find_feed_by_url(&tx, &feed.url)? {
-        // Another process subscribed the same URL while we were fetching.
+        // Another process subscribed the same URL while we were fetching, or
+        // the document revealed an already subscribed channel.
         tx.rollback()?;
         return Ok(SubscribeOutcome::Duplicate { id });
     }
@@ -427,6 +435,8 @@ mod tests {
     /// The channel's feed under a URL that Metro 0.1.0 stored as is.
     const LEGACY_CHANNEL_FEED: &str =
         "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+    /// The channel's feed under its username, which does not tell the id.
+    const USERNAME_FEED: &str = "https://www.youtube.com/feeds/videos.xml?user=metro";
     const CHANNEL_PAGE: &str = "https://www.youtube.com/channel/UCmetroFixtureChannel001";
     const SHORT_URL: &str = "https://www.youtube.com/shorts/mfShort0001";
 
@@ -872,6 +882,83 @@ mod tests {
         assert_eq!(feed.kind, FeedKind::Youtube);
         assert_eq!(feed.site_url, CHANNEL_PAGE);
         assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+    }
+
+    /// Subscribe with [`subscribe_url`] to a URL that serves the channel's
+    /// feed, declaring the channel page.
+    fn subscribe_direct_channel_feed(
+        conn: &mut Connection,
+        url: &str,
+        dry_run: bool,
+    ) -> SubscribeOutcome {
+        let discoverer =
+            MockDiscoverer::new(|_| Ok(Discovery::Feed(channel_result(Some(CHANNEL_PAGE)))));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(Some(CHANNEL_PAGE))));
+        subscribe_url(
+            conn,
+            &discoverer,
+            &unused_resolver(),
+            &fetcher,
+            url,
+            None,
+            None,
+            dry_run,
+        )
+        .unwrap()
+    }
+
+    /// The feed of a username is the feed of a channel: whichever comes first,
+    /// the other one is a duplicate.
+    #[test]
+    fn test_subscribe_url_username_feed_is_stored_as_its_channel() {
+        let mut conn = test_utils::test_conn();
+
+        let preview = subscribe_direct_channel_feed(&mut conn, USERNAME_FEED, true);
+        let SubscribeOutcome::DryRun { feed } = preview else {
+            panic!("expected DryRun, got {preview:?}");
+        };
+        assert_eq!(feed.url, CHANNEL_FEED);
+        assert_eq!(feed.kind, FeedKind::Youtube);
+
+        let outcome = subscribe_direct_channel_feed(&mut conn, USERNAME_FEED, false);
+        let SubscribeOutcome::Subscribed { id, .. } = outcome else {
+            panic!("expected Subscribed, got {outcome:?}");
+        };
+        assert_eq!(
+            stored_feed(&conn, id),
+            (
+                CHANNEL_FEED.to_string(),
+                "youtube".to_string(),
+                CHANNEL_PAGE.to_string()
+            )
+        );
+
+        for url in [CHANNEL_ID, USERNAME_FEED] {
+            for dry_run in [true, false] {
+                assert_eq!(
+                    subscribe_direct_channel_feed(&mut conn, url, dry_run),
+                    SubscribeOutcome::Duplicate { id },
+                    "{url} {dry_run}"
+                );
+            }
+        }
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_support::entry_count(&conn, id), 1);
+    }
+
+    /// A playlist feed is not the feed of the channel it may link to.
+    #[test]
+    fn test_subscribe_url_playlist_linking_a_channel_stays_a_regular_feed() {
+        let mut conn = test_utils::test_conn();
+        let playlist = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01";
+
+        let outcome = subscribe_direct_channel_feed(&mut conn, playlist, false);
+
+        let SubscribeOutcome::Subscribed { feed, .. } = outcome else {
+            panic!("expected Subscribed, got {outcome:?}");
+        };
+        assert_eq!(feed.url, playlist);
+        assert_eq!(feed.kind, FeedKind::Atom);
     }
 
     /// A playlist feed has no channel: it is a regular feed.

@@ -179,7 +179,7 @@ An item whose fetch fails (network error, HTTP error, timeout, or a body that is
 - **THEN** one request is made, and both items are reported as failed with the same reason
 
 ### Requirement: Import deduplication
-Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicalized) and compared with existing feeds and with earlier items of the same file. A duplicate SHALL be skipped and reported with the existing feed and its folder, and SHALL NOT be moved.
+Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicalized) and compared with existing feeds and with earlier items of the same file. A YouTube feed URL whose channel only the fetched document identifies (see feed-management) SHALL be compared again under its canonical URL once fetched. A duplicate SHALL be skipped and reported with the existing feed and its folder, and SHALL NOT be moved.
 
 #### Scenario: Re-import is idempotent
 - **WHEN** the same file is imported twice
@@ -188,6 +188,10 @@ Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicali
 #### Scenario: Duplicate within one file
 - **WHEN** a file holds two URLs that normalize to the same feed, such as two YouTube URL variants of one channel
 - **THEN** one is added and the other is skipped as a duplicate
+
+#### Scenario: Username feed of a channel
+- **WHEN** a file holds `https://www.youtube.com/feeds/videos.xml?user=<name>` and the `channel_id=` feed URL of the same new channel
+- **THEN** one feed is added under the canonical URL with kind `youtube`, and the other item is skipped as its duplicate
 
 #### Scenario: Existing feed in another folder is not moved
 - **WHEN** an imported feed is already subscribed in a different folder

@@ -9,6 +9,10 @@
 //! Playlist feeds share the `/feeds/videos.xml` path but have no channel id.
 //! They are not recognized here and stay regular feeds.
 //!
+//! `YouTube` still serves channel feeds under a username
+//! (`/feeds/videos.xml?user=name`). Only the fetched document tells which
+//! channel that is: see [`channel_id_from_fetched_feed`].
+//!
 //! Page URLs come in two sorts: [`channel_url`] is the stable page of a known
 //! channel, used as its site URL, while [`page_url`] is the page to read when
 //! only a handle or legacy name is known.
@@ -17,7 +21,7 @@ use ::url::{Url, form_urlencoded};
 
 use super::{
     channel::ChannelId,
-    input::{self, LegacyKind},
+    input::{self, LegacyKind, YoutubeInput},
 };
 
 /// Origin of every canonical `YouTube` URL, and the site that serves the channel
@@ -60,6 +64,33 @@ pub fn channel_id_from_feed_url(feed_url: &str) -> Option<ChannelId> {
     input::feed_channel_param(&url)?.parse().ok()
 }
 
+/// The channel a fetched feed belongs to, when its URL does not hold the id.
+///
+/// `site_url` is the alternate link the document declares: the page of the
+/// channel, for the feed of a username (`?user=name`).
+///
+/// Returns `None` for a URL that holds a valid id, which is the identity of the
+/// feed whatever the document says ([`channel_id_from_feed_url`]).
+///
+/// Also returns `None` for a playlist feed, whatever it links to, since it does not
+/// hold the videos of a channel, and for a feed that `YouTube` does not serve:
+/// a third-party feed about a channel is a subscription of its own.
+#[must_use]
+pub fn channel_id_from_fetched_feed(feed_url: &str, site_url: &str) -> Option<ChannelId> {
+    let url = Url::parse(feed_url).ok()?;
+    if !input::has_http_scheme(&url) || !input::is_video_feed(&url) {
+        return None;
+    }
+    let is_playlist = url.query_pairs().any(|(key, _)| key == "playlist_id");
+    if is_playlist || channel_id_from_feed_url(feed_url).is_some() {
+        return None;
+    }
+    match input::classify_input(site_url) {
+        Ok(YoutubeInput::ChannelId(id)) => Some(id),
+        _ => None,
+    }
+}
+
 /// The public page of a channel, used as the site URL of its feed.
 #[must_use]
 pub fn channel_url(id: &ChannelId) -> String {
@@ -96,7 +127,6 @@ fn encode_segment(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::youtube::YoutubeInput;
 
     const ID: &str = "UCmetroFixtureChannel001";
     const CANONICAL: &str =
@@ -140,6 +170,45 @@ mod tests {
             "ftp://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
         ] {
             assert_eq!(channel_id_from_feed_url(url), None, "{url:?}");
+        }
+    }
+
+    #[test]
+    fn test_channel_id_from_fetched_feed() {
+        let page = channel_url(&id());
+        for feed_url in [
+            "https://www.youtube.com/feeds/videos.xml?user=metro",
+            "http://youtube.com/feeds/videos.xml?foo=1&user=metro",
+        ] {
+            assert_eq!(
+                channel_id_from_fetched_feed(feed_url, &page),
+                Some(id()),
+                "{feed_url}"
+            );
+            // Pages that do not hold the id of a channel.
+            for other in ["", "https://www.youtube.com/@metro", "https://example.com/"] {
+                assert_eq!(
+                    channel_id_from_fetched_feed(feed_url, other),
+                    None,
+                    "{other:?}"
+                );
+            }
+        }
+        for feed_url in [
+            "https://www.youtube.com/feeds/videos.xml?playlist_id=PL1",
+            "https://www.youtube.com/feeds/videos.xml?user=metro&playlist_id=PL1",
+            // The URL already tells the channel, be it another one.
+            "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel002",
+            "https://www.youtube.com/feeds/other.xml?user=metro",
+            "https://bridge.example.com/feeds/videos.xml?user=metro",
+            "ftp://www.youtube.com/feeds/videos.xml?user=metro",
+            "not a URL",
+        ] {
+            assert_eq!(
+                channel_id_from_fetched_feed(feed_url, &page),
+                None,
+                "{feed_url}"
+            );
         }
     }
 

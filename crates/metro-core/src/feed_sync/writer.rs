@@ -14,6 +14,11 @@
 //!
 //! 1. [`new_feed_metadata`] decides what the feed will be stored as, without
 //!    touching the database:
+//!    - URL: the one it was fetched from, except for a `YouTube` feed whose
+//!      URL does not hold the channel id (`?user=name`) but whose alternate
+//!      link does. It is stored under the channel's canonical URL, so that
+//!      one channel is never two subscriptions. As that URL was not known
+//!      before the fetch, the duplicate check must be made on the result;
 //!    - title: the explicit one, else the one the feed declares, else the URL
 //!      host;
 //!    - site URL: the feed's alternate link, else the channel page for a
@@ -96,6 +101,7 @@ use crate::{
         feeds::{self, NewFeed},
         prune,
     },
+    youtube,
 };
 
 /// Insert one entry unless its key or (non-empty) URL is already stored for
@@ -118,7 +124,8 @@ const INSERT_ENTRY_SQL: &str = "INSERT OR IGNORE INTO entries \
 /// --json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct FeedPreview {
-    /// Normalized feed URL.
+    /// Normalized feed URL. It differs from the fetched one when only the
+    /// document told which `YouTube` channel the feed belongs to.
     pub url: String,
     /// Final display title.
     pub title: String,
@@ -149,9 +156,10 @@ pub(crate) fn now_unix() -> i64 {
 
 /// Compute the metadata a newly fetched feed is stored with.
 ///
-/// `normalized_url` is the URL the feed is stored under and `explicit_title`
+/// `normalized_url` is the URL the feed was fetched from and `explicit_title`
 /// an already validated title, which wins over the declared one. See the
-/// [module documentation](self) for the rules.
+/// [module documentation](self) for the rules. The feed may have to be stored
+/// under another URL, so callers look for a duplicate of [`FeedPreview::url`].
 ///
 /// # Errors
 ///
@@ -170,18 +178,21 @@ pub(crate) fn new_feed_metadata(
         )));
     };
 
-    let placeholders = feeds::url_placeholders(&normalized_url)?;
     let declared_title = parse::non_blank(metadata.title.as_deref());
     let declared_site_url = parse::non_blank(metadata.site_url.as_deref());
+    let url = declared_site_url
+        .and_then(|site_url| youtube::channel_id_from_fetched_feed(&normalized_url, site_url))
+        .map_or(normalized_url, |id| youtube::canonical_feed_url(&id));
+    let placeholders = feeds::url_placeholders(&url)?;
 
     let title = explicit_title
         .or(declared_title)
         .map_or(placeholders.title, str::to_owned);
-    let kind = feeds::feed_kind(&normalized_url, metadata.kind);
+    let kind = feeds::feed_kind(&url, metadata.kind);
     let site_url = declared_site_url.map_or(placeholders.site_url, str::to_owned);
 
     Ok(FeedPreview {
-        url: normalized_url,
+        url,
         title,
         site_url,
         kind,
