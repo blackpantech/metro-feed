@@ -33,9 +33,14 @@ case $action in
     mkdir -p "$repo/.claude/worktrees"
     git -C "$repo" worktree add -q -b "$branch" "$wt" develop
     if [[ -d $repo/target ]]; then
-      # On btrfs/XFS this is a near-free reflink clone; elsewhere it falls back to a full copy.
+      # With GNU cp on btrfs/XFS this is a near-free reflink clone; elsewhere it is a full copy.
       # Registry dependencies are reused as-is; workspace crates rebuild because their path changed.
-      cp -a --reflink=auto "$repo/target" "$wt/target"
+      # The cp of macOS has no --reflink option.
+      if [[ $(cp --help 2>&1 || true) == *--reflink* ]]; then
+        cp -a --reflink=auto "$repo/target" "$wt/target"
+      else
+        cp -a "$repo/target" "$wt/target"
+      fi
     fi
     echo "$wt"
     ;;
