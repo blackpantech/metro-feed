@@ -104,7 +104,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core http::client::`.
 - **Done when**: the new tests pass and every existing client test (status mapping, headers, limits, redirects) is unchanged.
 
-- [ ] 10.1 Add `HttpResponse { status, final_url, content_type, body }` and `Fetcher::get_with(url, headers)`, sharing the private `request` (now taking a header list) with `fetch` and `get`, whose mapping is unchanged; document it in the module docs — verify local `TcpListener` tests: a header reaches the server, a 404 returns its status and body, a redirect reports the final URL, the body cap and timeouts still apply
+- [x] 10.1 Add `HttpResponse { status, final_url, content_type, body }` and `Fetcher::get_with(url, headers)`, sharing the private `request` (now taking a header list) with `fetch` and `get`, whose mapping is unchanged; document it in the module docs — verify local `TcpListener` tests: a header reaches the server, a 404 returns its status and body, a redirect reports the final URL, the body cap and timeouts still apply
 
 ## 11. `feat: adding YouTube channel id extraction from channel pages`
 
