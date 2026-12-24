@@ -335,7 +335,6 @@ mod tests {
         let response = HttpResponse {
             status: 200,
             final_url: "https://www.youtube.com/@foo".to_string(),
-            content_type: None,
             body: [b"\xff\xfe", PAGE.as_bytes()].concat(),
         };
 
@@ -351,7 +350,6 @@ mod tests {
         let response = HttpResponse {
             status: 200,
             final_url: "https://consent.youtube.com/m?continue=x".to_string(),
-            content_type: Some("text/html".to_string()),
             body: PAGE.as_bytes().to_vec(),
         };
 
@@ -368,7 +366,6 @@ mod tests {
         let response = HttpResponse {
             status: 503,
             final_url: "https://consent.youtube.com/m?continue=x".to_string(),
-            content_type: Some("text/html".to_string()),
             body: PAGE.as_bytes().to_vec(),
         };
 

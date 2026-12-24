@@ -236,8 +236,6 @@ pub struct HttpResponse {
     pub status: u16,
     /// URL of the response after redirects.
     pub final_url: String,
-    /// Response `Content-Type` header, if present and non-empty.
-    pub content_type: Option<String>,
     /// Raw response body.
     pub body: Vec<u8>,
 }
@@ -380,7 +378,6 @@ impl Fetcher {
         Ok(HttpResponse {
             status: response.status().as_u16(),
             final_url: response.get_uri().to_string(),
-            content_type: header_value(&response, "content-type"),
             body: self.read_body(&target, &mut response)?,
         })
     }
@@ -870,7 +867,6 @@ mod tests {
             HttpResponse {
                 status: 200,
                 final_url: format!("{base}/page"),
-                content_type: Some("text/html".to_string()),
                 body: b"<html></html>".to_vec(),
             }
         );
