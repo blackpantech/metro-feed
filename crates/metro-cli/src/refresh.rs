@@ -23,7 +23,7 @@
 //!   skipped (and reported), and old entries are pruned after the refresh.
 //! - **Progress** goes to **stderr**, and only when stderr is a terminal and
 //!   `--json` is not set: a single `Refreshing feeds: 10/50` line rewritten
-//!   in place (`\r`) from the core's progress channel by a helper thread.
+//!   in place (`\r`) from the core's progress channel (see `progress`).
 //!   stdout carries only the report, so pipes and `--json` stay clean.
 //!   Progress is advisory: a write failure on stderr stops the progress
 //!   line, never the refresh.
@@ -70,13 +70,7 @@
 //! entries read. Titles and URLs come from remote feeds and are sanitized by
 //! the shared [`Output`].
 
-use std::{
-    collections::HashMap,
-    fmt::Display,
-    io::Write,
-    sync::mpsc::{self, Receiver},
-    thread,
-};
+use std::{collections::HashMap, fmt::Display, io::Write};
 
 use clap::Args;
 use metro_core::{
@@ -94,7 +88,13 @@ use metro_core::{
 use rusqlite::Connection;
 use serde::{Serialize, Serializer};
 
-use crate::output::{self, Output};
+use crate::{
+    output::{self, Output},
+    progress::{self, Step},
+};
+
+/// Start of the progress line.
+const PROGRESS_LABEL: &str = "Refreshing feeds";
 
 /// Arguments of `metro refresh`.
 #[derive(Debug, Args)]
@@ -211,74 +211,28 @@ fn refresh<F: FeedFetcher>(
         None => RefreshTarget::Feeds(&args.ids),
     };
 
-    let report = refresh_with_progress(conn, fetcher, target, args.jobs, progress)?;
+    let report = progress::run_with_line(PROGRESS_LABEL, progress, refresh_step, |events| {
+        let options = RefreshOptions {
+            concurrency: args.jobs,
+            progress: events,
+            ..RefreshOptions::default()
+        };
+        feed_sync::refresh_feeds(conn, fetcher, target, &options)
+    })?;
     render_report(conn, output, &report)?;
     report.exit_status()
 }
 
-/// Run the core refresh, rendering its progress events to `progress` (when
-/// set) from a scoped helper thread while the calling thread does the work.
-fn refresh_with_progress<F: FeedFetcher>(
-    conn: &mut Connection,
-    fetcher: &F,
-    target: RefreshTarget<'_>,
-    jobs: Option<usize>,
-    progress: Option<&mut (dyn Write + Send)>,
-) -> Result<RefreshReport, MetroError> {
-    let Some(sink) = progress else {
-        let options = RefreshOptions {
-            concurrency: jobs,
-            ..RefreshOptions::default()
-        };
-        return feed_sync::refresh_feeds(conn, fetcher, target, &options);
-    };
-
-    let (sender, receiver) = mpsc::channel();
-    thread::scope(|scope| {
-        let renderer = scope.spawn(move || render_progress(&receiver, sink));
-        let result = {
-            // Moved into this block so it is dropped when the refresh
-            // returns, which ends the renderer's receive loop.
-            let sender = sender;
-            let options = RefreshOptions {
-                concurrency: jobs,
-                progress: Some(&sender),
-                ..RefreshOptions::default()
-            };
-            feed_sync::refresh_feeds(conn, fetcher, target, &options)
-        };
-        // Progress is advisory: a panicked renderer does not fail the
-        // refresh, whose results are already persisted.
-        let _ = renderer.join();
-        result
-    })
-}
-
-/// Draw the progress line until the sending side is dropped.
-///
-/// Writes `\rRefreshing feeds: <done>/<total>` after each event and a final
-/// newline, so the summary starts on its own line. Nothing is drawn when no
-/// feed is due. The first write error stops drawing (the events are still
-/// drained so the channel never fills up).
-fn render_progress(receiver: &Receiver<RefreshEvent>, sink: &mut (dyn Write + Send)) {
-    let mut drawing = true;
-    let mut drew = false;
-    for event in receiver {
-        let (completed, total) = match event {
-            RefreshEvent::Started { total, .. } => (0, total),
-            RefreshEvent::FeedFinished {
-                completed, total, ..
-            } => (completed, total),
-        };
-        if drawing && total > 0 {
-            drawing = write!(sink, "\rRefreshing feeds: {completed}/{total}")
-                .and_then(|()| sink.flush())
-                .is_ok();
-            drew |= drawing;
-        }
-    }
-    if drew {
-        let _ = writeln!(sink);
+/// The numbers the progress line shows for an event of the core.
+fn refresh_step(event: &RefreshEvent) -> Step {
+    match *event {
+        RefreshEvent::Started { total, .. } => Step {
+            completed: 0,
+            total,
+        },
+        RefreshEvent::FeedFinished {
+            completed, total, ..
+        } => Step { completed, total },
     }
 }
 
@@ -554,49 +508,44 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_render_progress_draws_one_line() {
-        let (sender, receiver) = mpsc::channel();
-        sender
-            .send(RefreshEvent::Started {
-                total: 2,
-                skipped: 0,
-                workers: 2,
-            })
-            .unwrap();
-        for completed in 1..=2 {
-            sender
-                .send(RefreshEvent::FeedFinished {
-                    feed_id: FeedId(completed as u64),
-                    completed,
-                    total: 2,
-                    status: FeedStatus::NotModified,
-                })
-                .unwrap();
-        }
-        drop(sender);
+    /// The progress line drawn for `events`.
+    fn progress_line(events: Vec<RefreshEvent>) -> String {
         let mut sink = Vec::new();
-        render_progress(&receiver, &mut sink);
+        progress::run_with_line(PROGRESS_LABEL, Some(&mut sink), refresh_step, |sender| {
+            for event in events {
+                sender.unwrap().send(event).unwrap();
+            }
+        });
+        String::from_utf8(sink).unwrap()
+    }
+
+    #[test]
+    fn test_progress_line_counts_from_zero() {
+        let finished = |completed: usize| RefreshEvent::FeedFinished {
+            feed_id: FeedId(completed as u64),
+            completed,
+            total: 2,
+            status: FeedStatus::NotModified,
+        };
+        let started = RefreshEvent::Started {
+            total: 2,
+            skipped: 0,
+            workers: 2,
+        };
         assert_eq!(
-            String::from_utf8(sink).unwrap(),
+            progress_line(vec![started, finished(1), finished(2)]),
             "\rRefreshing feeds: 0/2\rRefreshing feeds: 1/2\rRefreshing feeds: 2/2\n"
         );
     }
 
     #[test]
-    fn test_render_progress_is_silent_without_due_feeds() {
-        let (sender, receiver) = mpsc::channel();
-        sender
-            .send(RefreshEvent::Started {
-                total: 0,
-                skipped: 3,
-                workers: 0,
-            })
-            .unwrap();
-        drop(sender);
-        let mut sink = Vec::new();
-        render_progress(&receiver, &mut sink);
-        assert_eq!(sink, b"");
+    fn test_progress_line_is_silent_without_due_feeds() {
+        let started = RefreshEvent::Started {
+            total: 0,
+            skipped: 3,
+            workers: 0,
+        };
+        assert_eq!(progress_line(vec![started]), "");
     }
 }
 

@@ -15,7 +15,8 @@
 //! human message), [`Output::details`] (one serializable record plus its
 //! labelled fields, for `info`-style commands), or [`Output::report`] (one
 //! serializable record shown to people as detail rows plus a summary line,
-//! for `refresh`), so every command family gets the same contract for free.
+//! for `refresh` and `import`), so every command family gets the same contract
+//! for free. [`Output::note`] adds a remark for people after any of them.
 //!
 //! The text helpers [`format_timestamp`] and [`plural`] are shared by the
 //! command modules so dates and counts read the same everywhere.
@@ -267,6 +268,26 @@ impl<'w> Output<'w> {
         writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
     }
 
+    /// Render a remark that helps people read the result printed before it
+    /// (`import`: how many added feeds have no recent entry).
+    ///
+    /// - JSON: nothing, so the output stays a single record. The remark must
+    ///   follow from what the record holds.
+    /// - Human/tabular: `message` on a line of its own, sanitized, like the
+    ///   summary line of [`Output::report`].
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Generic`] if writing fails.
+    pub fn note(&mut self, message: &str) -> Result<(), MetroError> {
+        match self.format {
+            OutputFormat::Json => Ok(()),
+            OutputFormat::Human | OutputFormat::Tabular => {
+                writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
+            }
+        }
+    }
+
     /// Write one compact JSON object followed by a newline.
     fn json_line<T: Serialize>(&mut self, record: &T) -> Result<(), MetroError> {
         serde_json::to_writer(&mut *self.writer, record)
@@ -460,6 +481,16 @@ mod tests {
             o.report(&row, &[], "done").unwrap();
         });
         assert_eq!(empty, "done\n");
+    }
+
+    #[test]
+    fn test_note_is_only_for_people() {
+        for format in [OutputFormat::Human, OutputFormat::Tabular] {
+            let text = render(format, |o| o.note("a\tb").unwrap());
+            assert_eq!(text, "a b\n", "{format:?}");
+        }
+        let json = render(OutputFormat::Json, |o| o.note("a").unwrap());
+        assert_eq!(json, "");
     }
 
     #[test]

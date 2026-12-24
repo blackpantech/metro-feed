@@ -29,6 +29,10 @@ The system SHALL expose `metro import <file> [--format auto|opml|newpipe|takeout
 - **WHEN** `metro import page.html` is run on content that matches no format, or `metro import <file> --format pocket` is run
 - **THEN** the command exits with code 2, with a hint to pass `--format` for undetectable content or saying the format is not supported yet
 
+#### Scenario: Blank folder override
+- **WHEN** `metro import <file> --folder " "` is run
+- **THEN** the command exits with code 2 and no request is made
+
 #### Scenario: Folder override naming a saved folder
 - **WHEN** `metro import <file> --folder Reading` is run and `Reading` exists only as a saved folder
 - **THEN** the items go into a `Reading` feed folder, created for them
@@ -39,6 +43,10 @@ Without `--json`, `import` SHALL print one row per skipped item (`skipped  url  
 #### Scenario: Summary
 - **WHEN** `metro import <file>` adds 3 feeds and skips 1
 - **THEN** one `skipped` row is printed, then the summary `3 added, 1 skipped, 0 failed` with the new entry count
+
+#### Scenario: Missing values are shown as a dash
+- **WHEN** a failed item has no known location or no URL, or a dry run skips an item repeating an earlier new item of the file, whose feed does not exist
+- **THEN** `-` is printed in place of the location, URL or feed id
 
 #### Scenario: Added feeds without recent entries
 - **WHEN** `metro import <file>` adds 3 feeds, 2 of which only offer entries older than 30 days

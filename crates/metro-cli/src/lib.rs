@@ -9,11 +9,11 @@
 //! - [`Cli`] / [`Commands`]: the argument model. Global flags live on
 //!   [`Cli`]; each command family is one [`Commands`] variant whose argument
 //!   types and handler live in their own module (`feeds`, `folders`,
-//!   `refresh` for `refresh` and `view`), each exposing a handler taking
-//!   `(args, conn, output)`.
-//! - stderr carries errors and, for `refresh` only, a progress line drawn
-//!   when stderr is a terminal and `--json` is off; stdout only carries
-//!   results.
+//!   `refresh` for `refresh` and `view`, `data` for `import`), each exposing a
+//!   handler taking `(args, conn, output)`.
+//! - stderr carries errors and, for `refresh` and `import` only, a progress
+//!   line (`progress`) drawn when stderr is a terminal and `--json` is off;
+//!   stdout only carries results.
 //! - `database`: opens the migrated database (`--db` override or the
 //!   platform default), delegating to `metro_core::db`.
 //! - `output`: the human / tab-separated / NDJSON renderings every command
@@ -28,7 +28,9 @@
 //! - argument errors are reported by `clap`, whose exit code is 2 for usage
 //!   errors (matching `MetroError::Usage`) and 0 for `--help` / `--version`;
 //! - command failures are `MetroError`s, printed to stderr as
-//!   `metro: <error>` and mapped with `MetroError::exit_code`.
+//!   `metro: <error>` and mapped with `MetroError::exit_code`. Messages can
+//!   quote imported files, servers and paths, so they are sanitized like
+//!   results.
 
 use std::{
     io::{self, IsTerminal, Write},
@@ -39,16 +41,19 @@ use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use metro_core::MetroError;
 
 use crate::{
+    data::ImportArgs,
     feeds::FeedsArgs,
     folders::FoldersArgs,
     output::{IgnoreBrokenPipe, Output, OutputFormat},
     refresh::{RefreshArgs, ViewArgs},
 };
 
+mod data;
 mod database;
 mod feeds;
 mod folders;
 mod output;
+mod progress;
 mod refresh;
 
 /// Metro feed manager
@@ -88,6 +93,11 @@ pub enum Commands {
     Refresh(RefreshArgs),
     /// List a feed's entries, newest first
     View(ViewArgs),
+    /// Subscribe to the feeds listed in a file.
+    // Explicit text: the backticks clippy's doc_markdown wants around
+    // "NewPipe" would show in the help.
+    #[command(about = "Import feed subscriptions from an OPML, NewPipe or Google Takeout file")]
+    Import(ImportArgs),
 }
 
 /// Run the CLI with the full argv (including the program name) and return
@@ -110,8 +120,8 @@ pub fn run(args: &[String]) -> i32 {
     let stdout = io::stdout();
     let stdout_is_terminal = stdout.is_terminal();
     let mut out = IgnoreBrokenPipe::new(stdout.lock());
-    // stderr is not locked for the whole run: the refresh progress line is
-    // written from a helper thread through its own handle, which would
+    // stderr is not locked for the whole run: the progress line is written
+    // from a helper thread through its own handle, which would
     // deadlock on a lock held here. `Stderr` is unbuffered, so the two
     // handles never interleave partial lines.
     let mut err = io::stderr();
@@ -155,7 +165,8 @@ fn execute(
         Ok(()) => MetroError::Ok.exit_code(),
         Err(error) => {
             // Nothing more useful can be done if stderr itself is broken.
-            let _ = writeln!(err, "metro: {error}");
+            let message = error.to_string();
+            let _ = writeln!(err, "metro: {}", output::sanitize(&message));
             error.exit_code()
         }
     }
@@ -190,6 +201,11 @@ fn dispatch(
         Commands::View(args) => {
             let conn = database::open(cli.db.as_deref())?;
             refresh::run_view(args, &conn, output)
+        }
+        Commands::Import(args) => {
+            let mut conn = database::open(cli.db.as_deref())?;
+            let progress = progress.filter(|_| !cli.json);
+            data::run_import(args, &mut conn, output, progress)
         }
     }
 }
@@ -302,6 +318,7 @@ mod tests {
         assert!(out.contains("feeds"), "{out}");
         assert!(out.contains("refresh"), "{out}");
         assert!(out.contains("view"), "{out}");
+        assert!(out.contains("import"), "{out}");
         assert_eq!(err, b"");
     }
 
@@ -348,13 +365,22 @@ mod end_to_end_tests {
     }
 
     fn metro(db: &TempDb, args: &[&str]) -> Run {
+        metro_with_progress(db, args, None)
+    }
+
+    /// [`metro`] with a progress sink, as when stderr is a terminal.
+    fn metro_with_progress(
+        db: &TempDb,
+        args: &[&str],
+        progress: Option<&mut (dyn Write + Send)>,
+    ) -> Run {
         let db_arg = db.0.to_string_lossy();
         let command_line = ["metro", "--db", db_arg.as_ref()]
             .into_iter()
             .chain(args.iter().copied());
         let cli = Cli::try_parse_from(command_line).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = execute(&cli, &mut out, &mut err, false, None);
+        let code = execute(&cli, &mut out, &mut err, false, progress);
         Run {
             code,
             out: String::from_utf8(out).unwrap(),
@@ -793,5 +819,147 @@ mod end_to_end_tests {
 
         let empty = metro(&db, &["folders", "add", " "]);
         assert_eq!(empty.code, 2);
+    }
+
+    /// Whole-file errors of `import`: the exit code, and a message on stderr
+    /// that names the problem.
+    #[test]
+    fn test_import_file_errors_end_to_end() {
+        let db = TempDb(test_utils::temp_db_path());
+        let opml = test_utils::fixture_path("import/subscriptions.opml");
+        let page = test_utils::fixture_path("not-a-feed.html");
+        let missing = test_utils::fixture_path("import/missing.opml");
+        // A directory cannot be read as a file by any user on any platform,
+        // unlike a file without read permission.
+        let directory = test_utils::fixtures_dir();
+
+        for (file, flags, code, message) in [
+            (&missing, &[][..], 3, "missing.opml"),
+            (&directory, &[][..], 1, "test-fixtures"),
+            (&page, &[][..], 2, "--format"),
+            (&opml, &["--format", "newpipe"][..], 1, "invalid JSON"),
+            (&opml, &["--folder", " "][..], 2, "--folder"),
+        ] {
+            let file = file.to_string_lossy();
+            let run = metro(&db, &[&["import", file.as_ref()], flags].concat());
+            assert_eq!(run.code, code, "{file} {flags:?}: {}", run.err);
+            assert_eq!(run.out, "", "{file} {flags:?}");
+            assert!(run.err.starts_with("metro: "), "{}", run.err);
+            assert!(run.err.contains(message), "{}", run.err);
+        }
+        assert_eq!(metro(&db, &["feeds", "list"]).out, "");
+    }
+
+    #[test]
+    fn test_import_unsupported_format_exits_2_end_to_end() {
+        let db = TempDb(test_utils::temp_db_path());
+        let db_path = db.0.to_string_lossy();
+        let args = [
+            "metro", "--db", &db_path, "import", "subs", "--format", "pocket",
+        ];
+        assert_eq!(run(&args.map(str::to_string)), 2);
+    }
+
+    /// Paths and parse errors can hold control characters, which must not
+    /// reach the terminal.
+    #[test]
+    fn test_import_errors_are_sanitized_end_to_end() {
+        let db = TempDb(test_utils::temp_db_path());
+
+        // The exit code depends on whether the platform allows such a name.
+        let run = metro(&db, &["import", "no\u{1b}[2J\nfile"]);
+        assert_ne!(run.code, 0);
+        assert!(run.err.contains("no [2J file"), "{:?}", run.err);
+        assert_eq!(run.err.lines().count(), 1, "{:?}", run.err);
+
+        let file = TempDb(test_utils::temp_db_path());
+        fs::write(&file.0, "<opml><a\u{1b}[2J/></opml>").unwrap();
+        let run = metro(&db, &["import", &file.0.to_string_lossy()]);
+        assert_eq!(run.code, 1, "{}", run.err);
+        assert!(run.err.contains("invalid OPML"), "{:?}", run.err);
+        assert!(!run.err.contains('\u{1b}'), "{:?}", run.err);
+    }
+
+    /// Any request would fail an item: the hosts do not exist.
+    #[test]
+    fn test_import_of_subscribed_feeds_end_to_end() {
+        let db = TempDb(test_utils::temp_db_path());
+        let urls = [
+            "https://news.example.com/rss.xml",
+            "https://qa.example.org/feed?format=atom&lang=en",
+            "https://compilers.example.com/feed.xml",
+            "https://cafe.example.net/atom.xml",
+            "https://untitled.example.com/feed.json",
+        ];
+        add_feeds_offline(&db, &urls.map(str::to_string));
+        let file = test_utils::fixture_path("import/subscriptions.opml");
+        let file = file.to_string_lossy();
+        let rows: Vec<String> = urls
+            .iter()
+            .zip(1..)
+            .map(|(url, id)| format!("skipped\t{url}\tf{id}\tUnsorted\n"))
+            .collect();
+        let rows = rows.concat();
+
+        for flags in [&[][..], &["--dry-run"][..]] {
+            let run = metro(&db, &[&["import", file.as_ref()], flags].concat());
+            assert_eq!(run.code, 0, "{}", run.err);
+            assert_eq!(
+                run.out,
+                format!("{rows}0 added, 5 skipped, 0 failed; 0 new entries\n")
+            );
+            assert_eq!(run.err, "");
+        }
+
+        let run = metro(&db, &["--json", "import", &file]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        let report: Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        assert_eq!(report["skipped"].as_array().unwrap().len(), 5);
+        assert_eq!(report["skipped"][0]["id"], "f1");
+        assert_eq!(run.err, "");
+    }
+
+    /// The progress line is drawn on the sink of a terminal, but never with
+    /// `--json`, whose output is for machines.
+    #[test]
+    fn test_progress_line_is_off_with_json_end_to_end() {
+        let db = TempDb(test_utils::temp_db_path());
+        // One request per command below.
+        let base = serve(vec![("/feed.xml", "application/rss+xml", rss())], 4);
+        let feed_url = format!("{base}/feed.xml");
+        let file = TempDb(test_utils::temp_db_path());
+        let opml = format!(
+            "<opml version=\"2.0\"><body>\
+             <outline type=\"rss\" text=\"Local Blog\" xmlUrl=\"{feed_url}\"/>\
+             </body></opml>"
+        );
+        fs::write(&file.0, opml).unwrap();
+        let file = file.0.to_string_lossy();
+
+        // The dry run saves nothing, so the second import fetches again.
+        let import = ["import", file.as_ref(), "--dry-run"];
+        assert_progress(&db, &import, "\rFetching feeds: 1/1\n");
+
+        add_feeds_offline(&db, &[feed_url]);
+        assert_progress(
+            &db,
+            &["refresh"],
+            "\rRefreshing feeds: 0/1\rRefreshing feeds: 1/1\n",
+        );
+    }
+
+    /// Run a command that fetches, without and then with `--json`: `line` is
+    /// drawn the first time and nothing the second.
+    fn assert_progress(db: &TempDb, args: &[&str], line: &str) {
+        for (flags, expected) in [(&[][..], line), (&["--json"][..], "")] {
+            let mut sink = Vec::new();
+            let run = metro_with_progress(db, &[args, flags].concat(), Some(&mut sink));
+            assert_eq!(run.code, 0, "{args:?} {flags:?}: {}", run.err);
+            assert_eq!(
+                String::from_utf8(sink).unwrap(),
+                expected,
+                "{args:?} {flags:?}"
+            );
+        }
     }
 }
