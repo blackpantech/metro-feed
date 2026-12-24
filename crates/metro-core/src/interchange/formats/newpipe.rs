@@ -724,11 +724,11 @@ mod fixture_tests {
 
     use super::*;
     use crate::{
-        feed_sync::test_support::{self, MockFetcher},
         http::client::{FetchResult, FetchStatus},
         interchange::{self, ImportOptions, ImportReport},
         models::FeedKind,
-        parse, test_utils,
+        parse,
+        test_utils::{self, MockFetcher},
         youtube::samples::CHANNEL_FEED,
     };
 
@@ -838,7 +838,7 @@ mod fixture_tests {
                 (MOBILE_FEED, "Mobile Channel", FeedKind::Youtube, "Unsorted"),
             ]
         );
-        assert_eq!(test_support::row_count(&conn, "feeds"), 3);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 3);
         // The rejected entries cost no request.
         assert_eq!(requested, [CHANNEL_FEED, SECOND_FEED, MOBILE_FEED]);
         assert_eq!(report.failed.len(), 2);
@@ -878,6 +878,6 @@ mod fixture_tests {
         assert_eq!(report, ImportReport::default());
         assert!(report.exit_status().is_ok());
         assert_eq!(requested, [""; 0]);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
     }
 }

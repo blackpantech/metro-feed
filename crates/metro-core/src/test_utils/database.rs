@@ -1,0 +1,76 @@
+//! Databases in memory, and what tests read from them.
+
+use rusqlite::{Connection, params};
+
+use crate::{
+    db::{self, migrations},
+    models::FeedId,
+    store::feeds,
+    youtube::samples::{CHANNEL_FEED, LEGACY_CHANNEL_FEED},
+};
+
+/// Open a migrated in-memory database.
+///
+/// # Panics
+///
+/// If the database cannot be opened or migrated, which fails the test.
+#[must_use]
+pub fn test_conn() -> Connection {
+    let mut conn = db::open_in_memory().unwrap();
+    migrations::run_migrations(&mut conn).unwrap();
+    conn
+}
+
+/// Subscribe to the feed of the sample channel under [`LEGACY_CHANNEL_FEED`],
+/// bypassing the normalization, as a database written by Metro 0.1.0 holds it.
+///
+/// # Panics
+///
+/// If the database cannot be written, which fails the test.
+pub fn insert_legacy_channel_feed(conn: &mut Connection) -> FeedId {
+    let id = feeds::add_feed(conn, CHANNEL_FEED, None, None).unwrap().id;
+    conn.execute(
+        "UPDATE feeds SET url = ?1, kind = 'atom' WHERE id = ?2",
+        params![LEGACY_CHANNEL_FEED, id.inner()],
+    )
+    .unwrap();
+    id
+}
+
+/// Count rows in a table.
+///
+/// # Panics
+///
+/// If the query fails, which fails the test.
+#[must_use]
+pub fn row_count(conn: &Connection, table: &str) -> i64 {
+    conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+        row.get(0)
+    })
+    .unwrap()
+}
+
+/// Count the entries stored for one feed.
+///
+/// # Panics
+///
+/// If the query fails, which fails the test.
+#[must_use]
+pub fn entry_count(conn: &Connection, feed_id: FeedId) -> i64 {
+    conn.query_row(
+        "SELECT COUNT(*) FROM entries WHERE feed_id = ?1",
+        params![feed_id.inner()],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_conn_is_migrated() {
+        assert_eq!(migrations::get_version(&test_conn()).unwrap(), 1);
+    }
+}

@@ -28,8 +28,6 @@ mod subscribe;
 mod writer;
 
 #[cfg(all(test, feature = "test-utils"))]
-pub(crate) mod test_support;
-#[cfg(all(test, feature = "test-utils"))]
 mod tests;
 
 pub use fetcher::FeedFetcher;

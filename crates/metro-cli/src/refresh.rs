@@ -553,32 +553,14 @@ mod tests {
 /// reaches the network).
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use jiff::Timestamp;
     use metro_core::{
-        http::client::{FetchResult, FetchStatus},
-        models::FeedKind,
-        parse::{FeedMetadata, FetchedEntry},
-        test_utils,
+        http::client::FetchResult, models::FeedKind, parse::FetchedEntry, test_utils,
     };
     use rusqlite::params;
     use serde_json::Value;
 
     use super::*;
     use crate::output::{self, OutputFormat};
-
-    /// Fetcher answering every request from a closure.
-    struct MockFetcher<R>(R);
-
-    impl<R: Fn(&str) -> Result<FetchResult, MetroError> + Sync> FeedFetcher for MockFetcher<R> {
-        fn fetch(
-            &self,
-            url: &str,
-            _etag: Option<&str>,
-            _last_modified: Option<&str>,
-        ) -> Result<FetchResult, MetroError> {
-            (self.0)(url)
-        }
-    }
 
     /// `/fail` URLs fail with a network error, `/same` URLs are not
     /// modified, everything else returns two dated entries.
@@ -587,35 +569,19 @@ mod command_tests {
             return Err(MetroError::Network(format!("HTTP 500 for {url}")));
         }
         if url.ends_with("/same") {
-            return Ok(FetchResult {
-                status: FetchStatus::NotModified,
-                feed: None,
-                entries: Vec::new(),
-                etag: None,
-                last_modified: None,
-            });
+            return Ok(test_utils::not_modified());
         }
-        let now = u64::try_from(Timestamp::now().as_second()).unwrap();
         let entry = |n: u64| FetchedEntry {
-            guid: format!("{url}#{n}"),
-            url: Some(format!("{url}/{n}")),
             title: Some(format!("Entry {n}")),
-            author: None,
-            published: Some(now - 3600 * n),
-            summary: None,
-            content: None,
+            published: Some(test_utils::recent_published() - n),
+            ..test_utils::entry(&format!("{url}#{n}"), Some(&format!("{url}/{n}")))
         };
-        Ok(FetchResult {
-            status: FetchStatus::Modified,
-            feed: Some(FeedMetadata {
-                kind: FeedKind::Rss,
-                title: Some("Blog".to_string()),
-                site_url: None,
-            }),
-            entries: vec![entry(1), entry(2)],
-            etag: None,
-            last_modified: None,
-        })
+        Ok(test_utils::modified(
+            FeedKind::Rss,
+            Some("Blog"),
+            None,
+            vec![entry(1), entry(2)],
+        ))
     }
 
     fn args(ids: &[FeedId], folder: Option<&str>) -> RefreshArgs {
@@ -633,8 +599,9 @@ mod command_tests {
         args: &RefreshArgs,
         progress: Option<&mut (dyn Write + Send)>,
     ) -> (String, Result<(), MetroError>) {
+        let fetcher = test_utils::url_fetcher(respond);
         output::capture(format, |output| {
-            refresh(args, conn, output, &MockFetcher(respond), progress)
+            refresh(args, conn, output, &fetcher, progress)
         })
     }
 

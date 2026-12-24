@@ -643,18 +643,12 @@ mod tests {
 /// implementations (no test reaches the network).
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use std::sync::Mutex;
-
     use metro_core::{
-        http::{
-            client::{FetchResult, FetchStatus},
-            discovery::Discovery,
-        },
+        http::{client::FetchResult, discovery::Discovery},
         models::FeedKind,
-        parse::{FeedMetadata, FetchedEntry},
-        test_utils,
+        test_utils::{self, MockResolver},
         youtube::{
-            self, ChannelId, ChannelPage,
+            ChannelId, ChannelPage,
             samples::{CHANNEL_FEED, CHANNEL_ID},
         },
     };
@@ -667,50 +661,21 @@ mod command_tests {
     const HOMEPAGE: &str = "https://atom.example.com";
     const HANDLE: &str = "@metrofixture";
 
-    /// Mock network serving feeds from a closure, recording every request.
+    /// Discoverer requesting pages through a fetcher, whose calls are thus all
+    /// the requests of a `feeds add`.
     ///
-    /// It is both the discoverer and the fetcher, so [`MockFetcher::calls`]
-    /// counts all requests of a `feeds add`: [`HOMEPAGE`] is a page
-    /// advertising [`FEED_URL`]; any other URL is answered by the closure
-    /// (a feed result becomes [`Discovery::Feed`], an error is returned as
-    /// discovery would).
-    struct MockFetcher<R> {
-        respond: R,
-        calls: Mutex<Vec<String>>,
-    }
+    /// [`HOMEPAGE`] is a page advertising [`FEED_URL`]; any other URL is the
+    /// feed that the fetcher answers, or its error.
+    struct MockDiscoverer<'a, F>(&'a F);
 
-    impl<R> MockFetcher<R> {
-        fn new(respond: R) -> Self {
-            Self {
-                respond,
-                calls: Mutex::new(Vec::new()),
-            }
-        }
-
-        fn calls(&self) -> usize {
-            self.calls.lock().unwrap().len()
-        }
-    }
-
-    impl<R: Fn(&str) -> Result<FetchResult, MetroError> + Sync> FeedDiscoverer for MockFetcher<R> {
+    impl<F: FeedFetcher> FeedDiscoverer for MockDiscoverer<'_, F> {
         fn discover(&self, url: &str) -> Result<Discovery, MetroError> {
-            self.calls.lock().unwrap().push(url.to_string());
-            if url == HOMEPAGE {
-                return Ok(Discovery::Link(FEED_URL.to_string()));
-            }
-            (self.respond)(url).map(Discovery::Feed)
-        }
-    }
-
-    impl<R: Fn(&str) -> Result<FetchResult, MetroError> + Sync> FeedFetcher for MockFetcher<R> {
-        fn fetch(
-            &self,
-            url: &str,
-            _etag: Option<&str>,
-            _last_modified: Option<&str>,
-        ) -> Result<FetchResult, MetroError> {
-            self.calls.lock().unwrap().push(url.to_string());
-            (self.respond)(url)
+            let result = self.0.fetch(url, None, None)?;
+            Ok(if url == HOMEPAGE {
+                Discovery::Link(FEED_URL.to_string())
+            } else {
+                Discovery::Feed(result)
+            })
         }
     }
 
@@ -721,30 +686,6 @@ mod command_tests {
     impl ChannelResolver for UnusedResolver {
         fn resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
             panic!("unexpected channel resolution: {page:?}")
-        }
-    }
-
-    /// Channel resolver answering every page with `respond`, recording the
-    /// page paths (`/@name`). Their number is the number of requests a real
-    /// resolver would have made.
-    struct MockResolver {
-        respond: fn() -> Result<ChannelId, MetroError>,
-        calls: Mutex<Vec<String>>,
-    }
-
-    impl MockResolver {
-        fn new(respond: fn() -> Result<ChannelId, MetroError>) -> Self {
-            Self {
-                respond,
-                calls: Mutex::new(Vec::new()),
-            }
-        }
-    }
-
-    impl ChannelResolver for MockResolver {
-        fn resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
-            self.calls.lock().unwrap().push(youtube::page_url("", page));
-            (self.respond)()
         }
     }
 
@@ -763,29 +704,16 @@ mod command_tests {
     /// is not required; it only keeps entries of different feeds distinct.
     #[expect(
         clippy::unnecessary_wraps,
-        reason = "mock responder: must match the fallible `Fn(&str) -> Result<_, MetroError>` signature the mock takes"
+        reason = "mock responder: must match the fallible `Fn(&str) -> Result<_, MetroError>` signature `url_fetcher` takes"
     )]
     fn atom_result(url: &str) -> Result<FetchResult, MetroError> {
-        let entry = |n: &str| FetchedEntry {
-            guid: format!("{url}#{n}"),
-            url: Some(format!("{url}/{n}")),
-            title: Some(format!("Entry {n}")),
-            author: None,
-            published: None,
-            summary: None,
-            content: None,
-        };
-        Ok(FetchResult {
-            status: FetchStatus::Modified,
-            feed: Some(FeedMetadata {
-                kind: FeedKind::Atom,
-                title: Some("Atom Blog".to_string()),
-                site_url: Some("https://atom.example.com/".to_string()),
-            }),
-            entries: vec![entry("1"), entry("2")],
-            etag: None,
-            last_modified: None,
-        })
+        let entry = |n: &str| test_utils::entry(&format!("{url}#{n}"), Some(&format!("{url}/{n}")));
+        Ok(test_utils::modified(
+            FeedKind::Atom,
+            Some("Atom Blog"),
+            Some("https://atom.example.com/"),
+            vec![entry("1"), entry("2")],
+        ))
     }
 
     fn add_args(url: &str) -> AddArgs {
@@ -798,14 +726,15 @@ mod command_tests {
     }
 
     /// Run `feeds add` with the mock network and return the rendered stdout.
-    fn exec_add<R: Fn(&str) -> Result<FetchResult, MetroError> + Sync>(
+    fn exec_add<F: FeedFetcher>(
         conn: &mut Connection,
         format: OutputFormat,
         args: &AddArgs,
-        fetcher: &MockFetcher<R>,
+        fetcher: &F,
     ) -> Result<String, MetroError> {
+        let discoverer = MockDiscoverer(fetcher);
         let (out, result) = output::capture(format, |output| {
-            add(args, conn, output, fetcher, &UnusedResolver, fetcher)
+            add(args, conn, output, &discoverer, &UnusedResolver, fetcher)
         });
         result.map(|()| out)
     }
@@ -814,16 +743,16 @@ mod command_tests {
     ///
     /// Autodiscovery fails the test, so `resolver` and `fetcher` record every
     /// request of the command.
-    fn exec_add_youtube<C, R>(
+    fn exec_add_youtube<C, F>(
         conn: &mut Connection,
         format: OutputFormat,
         args: &AddArgs,
         resolver: &C,
-        fetcher: &MockFetcher<R>,
+        fetcher: &F,
     ) -> Result<String, MetroError>
     where
         C: ChannelResolver,
-        R: Fn(&str) -> Result<FetchResult, MetroError> + Sync,
+        F: FeedFetcher,
     {
         let (out, result) = output::capture(format, |output| {
             add(args, conn, output, &UnusedDiscoverer, resolver, fetcher)
@@ -857,7 +786,7 @@ mod command_tests {
             conn,
             OutputFormat::Json,
             &args,
-            &MockFetcher::new(atom_result),
+            &test_utils::url_fetcher(atom_result),
         )
         .unwrap();
         let value: Value = serde_json::from_str(text.trim_end()).unwrap();
@@ -867,7 +796,7 @@ mod command_tests {
     #[test]
     fn test_add_subscribes_into_unsorted_with_real_metadata() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(atom_result);
+        let fetcher = test_utils::url_fetcher(atom_result);
 
         let text = exec_add(
             &mut conn,
@@ -885,7 +814,7 @@ mod command_tests {
         assert_eq!(info.kind, FeedKind::Atom);
         assert_eq!(info.entry_count, 2);
         // A direct feed URL is requested exactly once.
-        assert_eq!(fetcher.calls(), 1);
+        assert_eq!(fetcher.calls().len(), 1);
     }
 
     #[test]
@@ -899,11 +828,11 @@ mod command_tests {
             dry_run: false,
         };
 
-        let network = MockFetcher::new(atom_result);
+        let network = test_utils::url_fetcher(atom_result);
         let text = exec_add(&mut conn, OutputFormat::Json, &args, &network).unwrap();
 
         // The homepage, then the feed it advertises.
-        assert_eq!(network.calls(), 2);
+        assert_eq!(network.calls().len(), 2);
         let value: Value = serde_json::from_str(text.trim_end()).unwrap();
         assert_eq!(value["status"], "subscribed");
         assert_eq!(value["url"], FEED_URL);
@@ -919,7 +848,7 @@ mod command_tests {
         let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let id = subscribe(&mut conn, FEED_URL, Some("Tech"));
-        let fetcher = MockFetcher::new(atom_result);
+        let fetcher = test_utils::url_fetcher(atom_result);
 
         let text = exec_add(
             &mut conn,
@@ -933,7 +862,7 @@ mod command_tests {
             text,
             format!("Already subscribed: {id} \"Atom Blog\" in folder \"Tech\" ({FEED_URL})\n")
         );
-        assert_eq!(fetcher.calls(), 0);
+        assert_eq!(fetcher.calls().len(), 0);
         assert_eq!(feeds::list_feeds(&conn, None).unwrap().len(), 1);
 
         let json = exec_add(&mut conn, OutputFormat::Json, &add_args(FEED_URL), &fetcher).unwrap();
@@ -952,7 +881,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Human,
             &args,
-            &MockFetcher::new(atom_result),
+            &test_utils::url_fetcher(atom_result),
         )
         .unwrap();
         assert_eq!(
@@ -967,7 +896,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Json,
             &args,
-            &MockFetcher::new(atom_result),
+            &test_utils::url_fetcher(atom_result),
         )
         .unwrap();
         let value: Value = serde_json::from_str(json.trim_end()).unwrap();
@@ -984,8 +913,10 @@ mod command_tests {
     #[test]
     fn test_add_fetch_failures_keep_their_exit_code_and_write_nothing() {
         let mut conn = test_utils::test_conn();
-        let network = MockFetcher::new(|_: &str| Err(MetroError::Network("refused".to_string())));
-        let parse = MockFetcher::new(|_: &str| Err(MetroError::Generic("not a feed".to_string())));
+        let network =
+            test_utils::url_fetcher(|_: &str| Err(MetroError::Network("refused".to_string())));
+        let parse =
+            test_utils::url_fetcher(|_: &str| Err(MetroError::Generic("not a feed".to_string())));
 
         let err = exec_add(
             &mut conn,
@@ -1005,7 +936,7 @@ mod command_tests {
     #[test]
     fn test_add_rejects_bad_input_before_network() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(atom_result);
+        let fetcher = test_utils::url_fetcher(atom_result);
 
         let bad_url = exec_add(
             &mut conn,
@@ -1025,7 +956,7 @@ mod command_tests {
         let blank = exec_add(&mut conn, OutputFormat::Human, &args, &fetcher);
         assert_eq!(blank.unwrap_err().exit_code(), 2);
 
-        assert_eq!(fetcher.calls(), 0);
+        assert_eq!(fetcher.calls().len(), 0);
     }
 
     /// The channel feed is an Atom document, but the kind shown and stored is
@@ -1033,7 +964,7 @@ mod command_tests {
     #[test]
     fn test_add_youtube_channel_by_id() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(atom_result);
+        let fetcher = test_utils::url_fetcher(atom_result);
 
         let text = exec_add_youtube(
             &mut conn,
@@ -1048,7 +979,7 @@ mod command_tests {
             text,
             "Subscribed to f1 \"Atom Blog\" (youtube, 2 new entries) in folder \"Unsorted\"\n"
         );
-        assert_eq!(*fetcher.calls.lock().unwrap(), [CHANNEL_FEED]);
+        assert_eq!(fetcher.urls(), [CHANNEL_FEED]);
         let info = feeds::get_feed_info(&conn, FeedId(1)).unwrap();
         assert_eq!(info.kind, FeedKind::Youtube);
         assert_eq!(info.url, CHANNEL_FEED);
@@ -1058,8 +989,8 @@ mod command_tests {
     #[test]
     fn test_add_youtube_handle_dry_run_json_writes_nothing() {
         let mut conn = test_utils::test_conn();
-        let resolver = MockResolver::new(|| CHANNEL_ID.parse());
-        let fetcher = MockFetcher::new(atom_result);
+        let resolver = MockResolver::new(|_| CHANNEL_ID.parse());
+        let fetcher = test_utils::url_fetcher(atom_result);
         let mut args = add_args(HANDLE);
         args.dry_run = true;
 
@@ -1074,15 +1005,15 @@ mod command_tests {
         assert_eq!(value["entry_count"], 2);
         assert_eq!(value["folder_name"], "Unsorted");
         // The channel page, then the feed.
-        assert_eq!(*resolver.calls.lock().unwrap(), ["/@metrofixture"]);
-        assert_eq!(*fetcher.calls.lock().unwrap(), [CHANNEL_FEED]);
+        assert_eq!(resolver.calls(), ["/@metrofixture"]);
+        assert_eq!(fetcher.urls(), [CHANNEL_FEED]);
         assert_nothing_written(&conn);
     }
 
     #[test]
     fn test_add_youtube_video_link_is_a_usage_error_without_request() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(atom_result);
+        let fetcher = test_utils::url_fetcher(atom_result);
 
         for url in [
             "https://youtu.be/xyz",
@@ -1104,7 +1035,7 @@ mod command_tests {
             }
         }
 
-        assert_eq!(fetcher.calls(), 0);
+        assert_eq!(fetcher.calls().len(), 0);
         assert_nothing_written(&conn);
     }
 
@@ -1113,31 +1044,28 @@ mod command_tests {
     #[test]
     fn test_add_youtube_resolution_failures_keep_their_exit_code_and_hint() {
         let mut conn = test_utils::test_conn();
-        let unknown = MockResolver::new(|| {
-            Err(MetroError::NotFound(
-                "no such channel: pass the channel's UC… id instead".to_string(),
-            ))
-        });
-        let offline = MockResolver::new(|| Err(MetroError::Network("refused".to_string())));
-
-        for (resolver, exit_code, detail) in [
-            (&unknown, 3, "pass the channel's UC… id instead"),
-            (&offline, 4, "refused"),
-        ] {
-            let fetcher = MockFetcher::new(atom_result);
+        let hint = "no such channel: pass the channel's UC… id instead";
+        for (detail, exit_code) in [(hint, 3), ("refused", 4)] {
+            let resolver = MockResolver::new(|_| {
+                Err(match exit_code {
+                    3 => MetroError::NotFound(detail.to_string()),
+                    _ => MetroError::Network(detail.to_string()),
+                })
+            });
+            let fetcher = test_utils::url_fetcher(atom_result);
             let err = exec_add_youtube(
                 &mut conn,
                 OutputFormat::Human,
                 &add_args("@unknown"),
-                resolver,
+                &resolver,
                 &fetcher,
             )
             .unwrap_err();
 
             assert_eq!(err.exit_code(), exit_code, "{err}");
             assert!(err.to_string().contains(detail), "{err}");
-            assert_eq!(*resolver.calls.lock().unwrap(), ["/@unknown"]);
-            assert_eq!(fetcher.calls(), 0);
+            assert_eq!(resolver.calls(), ["/@unknown"]);
+            assert_eq!(fetcher.calls().len(), 0);
         }
         assert_nothing_written(&conn);
     }
@@ -1145,7 +1073,8 @@ mod command_tests {
     #[test]
     fn test_add_youtube_feed_download_failure_is_a_network_error() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_: &str| Err(MetroError::Network("refused".to_string())));
+        let fetcher =
+            test_utils::url_fetcher(|_: &str| Err(MetroError::Network("refused".to_string())));
 
         let err = exec_add_youtube(
             &mut conn,
@@ -1157,7 +1086,7 @@ mod command_tests {
         .unwrap_err();
 
         assert_eq!(err.exit_code(), 4, "{err}");
-        assert_eq!(fetcher.calls(), 1);
+        assert_eq!(fetcher.calls().len(), 1);
         assert_nothing_written(&conn);
     }
 
@@ -1170,8 +1099,8 @@ mod command_tests {
         let id = feeds::add_feed(&mut conn, CHANNEL_FEED, Some("Channel feed"), None)
             .unwrap()
             .id;
-        let resolver = MockResolver::new(|| CHANNEL_ID.parse());
-        let fetcher = MockFetcher::new(atom_result);
+        let resolver = MockResolver::new(|_| CHANNEL_ID.parse());
+        let fetcher = test_utils::url_fetcher(atom_result);
         let expected = format!(
             "Already subscribed: {id} \"Channel feed\" in folder \"Unsorted\" ({CHANNEL_FEED})\n"
         );
@@ -1187,8 +1116,8 @@ mod command_tests {
             .unwrap();
 
             assert_eq!(text, expected, "{input}");
-            assert_eq!(resolver.calls.lock().unwrap().len(), pages, "{input}");
-            assert_eq!(fetcher.calls(), 0, "{input}");
+            assert_eq!(resolver.calls().len(), pages, "{input}");
+            assert_eq!(fetcher.calls().len(), 0, "{input}");
         }
         assert_eq!(feeds::list_feeds(&conn, None).unwrap().len(), 1);
     }
@@ -1196,7 +1125,7 @@ mod command_tests {
     #[test]
     fn test_add_youtube_handle_checks_folder_and_title_before_network() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(atom_result);
+        let fetcher = test_utils::url_fetcher(atom_result);
         let mut unknown_folder = add_args(HANDLE);
         unknown_folder.folder = Some("Ghost".to_string());
         let mut blank_title = add_args(HANDLE);
@@ -1214,7 +1143,7 @@ mod command_tests {
             assert_eq!(err.exit_code(), exit_code, "{err}");
         }
 
-        assert_eq!(fetcher.calls(), 0);
+        assert_eq!(fetcher.calls().len(), 0);
     }
 
     #[test]

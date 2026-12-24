@@ -214,11 +214,10 @@ mod command_tests {
     use std::{fs, path::Path};
 
     use metro_core::{
-        feed_sync::{self, FeedFetcher, SubscribeOptions},
-        http::client::{FetchResult, FetchStatus},
+        feed_sync::{self, SubscribeOptions},
+        http::client::FetchResult,
         interchange::{ImportFormat, ImportOptions},
         models::{FeedKind, FolderKind},
-        parse::FeedMetadata,
         store::{feeds, folders},
         test_utils::{self, TempDir},
     };
@@ -244,46 +243,37 @@ mod command_tests {
     ];
 
     /// Every feed is reachable and empty. Its kind follows from the URL.
-    struct MockFetcher;
-
-    impl FeedFetcher for MockFetcher {
-        fn fetch(
-            &self,
-            url: &str,
-            _etag: Option<&str>,
-            _last_modified: Option<&str>,
-        ) -> Result<FetchResult, MetroError> {
-            let kind = if url.ends_with("rss.xml") {
-                FeedKind::Rss
-            } else if url.ends_with("feed.json") {
-                FeedKind::Json
-            } else {
-                FeedKind::Atom
-            };
-            Ok(FetchResult {
-                status: FetchStatus::Modified,
-                feed: Some(FeedMetadata {
-                    kind,
-                    title: Some("Remote title".to_string()),
-                    site_url: None,
-                }),
-                entries: Vec::new(),
-                etag: None,
-                last_modified: None,
-            })
-        }
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "mock responder: must match the fallible signature `url_fetcher` takes"
+    )]
+    fn respond(url: &str) -> Result<FetchResult, MetroError> {
+        let kind = if url.ends_with("rss.xml") {
+            FeedKind::Rss
+        } else if url.ends_with("feed.json") {
+            FeedKind::Json
+        } else {
+            FeedKind::Atom
+        };
+        Ok(test_utils::modified(
+            kind,
+            Some("Remote title"),
+            None,
+            Vec::new(),
+        ))
     }
 
     /// A database subscribed to [`FEEDS`], with an empty folder besides.
     fn sample_conn() -> Connection {
         let mut conn = test_utils::test_conn();
         folders::create_folder(&mut conn, "Empty", FolderKind::Feeds).unwrap();
+        let fetcher = test_utils::url_fetcher(respond);
         for (url, title, folder) in FEEDS {
             let folder = folder
                 .map(|name| folders::create_folder(&mut conn, name, FolderKind::Feeds).unwrap());
             feed_sync::subscribe_feed(
                 &mut conn,
-                &MockFetcher,
+                &fetcher,
                 url,
                 &SubscribeOptions {
                     title: Some(title),
@@ -447,8 +437,13 @@ mod command_tests {
         let format = interchange::detect_format(&bytes).unwrap();
         let parsed = interchange::parse_import(&bytes, format).unwrap();
         let options = ImportOptions::default();
-        let report =
-            interchange::import_feeds(&mut target, &MockFetcher, parsed, &options).unwrap();
+        let report = interchange::import_feeds(
+            &mut target,
+            &test_utils::url_fetcher(respond),
+            parsed,
+            &options,
+        )
+        .unwrap();
 
         assert_eq!(report.added.len(), FEEDS.len());
         let imported = subscriptions(&target);

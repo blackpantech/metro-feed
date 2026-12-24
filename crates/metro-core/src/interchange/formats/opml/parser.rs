@@ -1278,11 +1278,10 @@ mod fixture_tests {
 
     use super::*;
     use crate::{
-        feed_sync::test_support::{self, MockFetcher},
         interchange::{self, ImportOptions, ImportReport},
         models::{FeedKind, FolderKind},
         store::folders,
-        test_utils,
+        test_utils::{self, MockFetcher},
     };
 
     fn load(name: &str) -> Vec<u8> {
@@ -1316,11 +1315,11 @@ mod fixture_tests {
     /// "Feed Name".
     fn import(conn: &mut Connection, bytes: &[u8]) -> ImportReport {
         let fetcher = MockFetcher::new(|url, _, _| {
-            Ok(test_support::modified(
+            Ok(test_utils::modified(
                 FeedKind::Rss,
                 Some("Feed Name"),
                 None,
-                vec![test_support::entry(&format!("{url}#1"), None)],
+                vec![test_utils::entry(&format!("{url}#1"), None)],
             ))
         });
         interchange::import_feeds(
@@ -1430,7 +1429,7 @@ mod fixture_tests {
                 ("Feed Name", "Tech"),
             ]
         );
-        assert_eq!(test_support::row_count(&conn, "feeds"), 5);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 5);
         assert_eq!(feed_folders(&conn), ["Tech", "Unsorted"]);
     }
 

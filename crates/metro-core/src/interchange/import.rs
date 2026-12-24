@@ -492,13 +492,10 @@ mod tests {
     use super::*;
     use crate::{
         db,
-        feed_sync::{
-            RefreshOptions, RefreshTarget,
-            test_support::{self, MockFetcher},
-        },
+        feed_sync::{RefreshOptions, RefreshTarget},
         models::{FeedKind, FolderKind},
         store::folders::MAX_FOLDER_NAME_BYTES,
-        test_utils::{self, TempPath},
+        test_utils::{self, MockFetcher, TempPath},
         youtube::samples::{CHANNEL_FEED, CHANNEL_FEED_VARIANT, LEGACY_CHANNEL_FEED},
     };
 
@@ -550,18 +547,18 @@ mod tests {
             return Err(MetroError::Generic("failed to parse feed".to_string()));
         }
         if url == ATOM_URL {
-            return Ok(test_support::atom_result());
+            return Ok(test_utils::atom_result());
         }
         let kind = if url.contains("youtube.com") {
             FeedKind::Atom
         } else {
             FeedKind::Rss
         };
-        Ok(test_support::modified(
+        Ok(test_utils::modified(
             kind,
             Some("Feed Name"),
             None,
-            vec![test_support::entry(&format!("{url}#1"), None)],
+            vec![test_utils::entry(&format!("{url}#1"), None)],
         ))
     }
 
@@ -667,7 +664,7 @@ mod tests {
         );
 
         // The report describes what is stored.
-        assert_eq!(test_support::row_count(&conn, "feeds"), 3);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 3);
         for feed in &report.added {
             let info = feeds::get_feed_info(&conn, feed.id).unwrap();
             assert_eq!(info.url, feed.url);
@@ -703,13 +700,13 @@ mod tests {
         let mut conn = test_utils::test_conn();
         let old = feed_sync::now_unix() - i64::from(DEFAULT_WINDOW_DAYS + 1) * 86_400;
         let fetcher = MockFetcher::new(move |_, _, _| {
-            let mut entry = test_support::entry("old", None);
+            let mut entry = test_utils::entry("old", None);
             entry.published = u64::try_from(old).ok();
-            Ok(test_support::modified(
+            Ok(test_utils::modified(
                 FeedKind::Rss,
                 None,
                 None,
-                vec![entry, test_support::entry("recent", None)],
+                vec![entry, test_utils::entry("recent", None)],
             ))
         });
 
@@ -721,7 +718,7 @@ mod tests {
         );
 
         assert_eq!(report.new_entries(), 1);
-        assert_eq!(test_support::row_count(&conn, "entries"), 1);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 1);
     }
 
     /// All results are in memory at the same time, so what is not going to be
@@ -729,12 +726,12 @@ mod tests {
     #[test]
     fn test_old_entries_are_not_kept_until_the_write_phase() {
         let fetcher = MockFetcher::new(|_, _, _| {
-            let mut old = test_support::entry("old", None);
+            let mut old = test_utils::entry("old", None);
             old.published = Some(0);
-            let mut undated = test_support::entry("undated", None);
+            let mut undated = test_utils::entry("undated", None);
             undated.published = None;
-            let entries = vec![old, undated, test_support::entry("recent", None)];
-            Ok(test_support::modified(FeedKind::Rss, None, None, entries))
+            let entries = vec![old, undated, test_utils::entry("recent", None)];
+            Ok(test_utils::modified(FeedKind::Rss, None, None, entries))
         });
         let new_feeds = vec![NewFeed {
             url: RSS_URL.to_string(),
@@ -872,7 +869,7 @@ mod tests {
         ] {
             let mut conn = test_utils::test_conn();
             let fetcher = MockFetcher::new(|_, _, _| {
-                Ok(test_support::modified(
+                Ok(test_utils::modified(
                     FeedKind::Rss,
                     declared_title,
                     None,
@@ -994,7 +991,7 @@ mod tests {
         let fetcher = MockFetcher::new(|url, etag, last_modified| {
             if url == empty {
                 // Not an answer to an unconditional request: there is no feed.
-                return Ok(test_support::not_modified());
+                return Ok(test_utils::not_modified());
             }
             serve(url, etag, last_modified)
         });
@@ -1043,7 +1040,7 @@ mod tests {
                 ),
             ]
         );
-        assert_eq!(test_support::row_count(&conn, "feeds"), 2);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 2);
         // The folder of the dead feed is not created either.
         assert_eq!(feed_folders(&conn), ["Unsorted"]);
         assert_eq!(report.exit_status().unwrap_err().exit_code(), 5);
@@ -1151,7 +1148,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(test_support::row_count(&conn, "feeds"), 2);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 2);
         assert_eq!(feed_folders(&conn), ["Tech", "Videos"]);
     }
 
@@ -1161,11 +1158,11 @@ mod tests {
     fn test_username_feed_is_the_feed_of_its_channel() {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| {
-            Ok(test_support::modified(
+            Ok(test_utils::modified(
                 FeedKind::Atom,
                 Some("Feed Name"),
                 Some("https://www.youtube.com/channel/UCmetroFixtureChannel001"),
-                vec![test_support::entry("yt:video:1", None)],
+                vec![test_utils::entry("yt:video:1", None)],
             ))
         });
         let username_feed = "https://www.youtube.com/feeds/videos.xml?user=metro";
@@ -1223,21 +1220,10 @@ mod tests {
         assert_eq!(contents(&conn), before);
     }
 
-    /// Store the channel's feed under [`LEGACY_CHANNEL_FEED`], bypassing the
-    /// normalization, as a database written by Metro 0.1.0 holds it.
-    fn insert_legacy_channel_feed(conn: &mut Connection) -> Result<FeedId, MetroError> {
-        let id = feeds::add_feed(conn, CHANNEL_FEED, None, None)?.id;
-        conn.execute(
-            "UPDATE feeds SET url = ?1, kind = 'atom' WHERE id = ?2",
-            (LEGACY_CHANNEL_FEED, id.inner()),
-        )?;
-        Ok(id)
-    }
-
     #[test]
     fn test_channel_stored_under_another_url_is_a_duplicate() {
         let mut conn = test_utils::test_conn();
-        let id = insert_legacy_channel_feed(&mut conn).unwrap();
+        let id = test_utils::insert_legacy_channel_feed(&mut conn);
         let before = contents(&conn);
         let fetcher = MockFetcher::new(serve);
 
@@ -1296,7 +1282,7 @@ mod tests {
         assert_eq!(report.skipped, [skipped(), skipped()]);
         // Neither the item's folder nor the default one is created for it.
         assert_eq!(feed_folders(&conn), ["Atom", "Elsewhere"]);
-        assert_eq!(test_support::entry_count(&conn, id), 0);
+        assert_eq!(test_utils::entry_count(&conn, id), 0);
     }
 
     #[test]
@@ -1304,7 +1290,7 @@ mod tests {
         let file = TempPath::new();
         let mut conn = db::open_migrated(file.path()).unwrap();
         let fetcher = MockFetcher::new(|url, etag, last_modified| {
-            insert_legacy_channel_feed(&mut db::open(file.path())?)?;
+            test_utils::insert_legacy_channel_feed(&mut db::open(file.path())?);
             serve(url, etag, last_modified)
         });
 
@@ -1318,8 +1304,8 @@ mod tests {
         assert_eq!(report.added, []);
         assert_eq!(report.failed, []);
         assert_eq!(report.skipped.len(), 1);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
-        assert_eq!(test_support::row_count(&conn, "entries"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
     }
 
     /// With nothing to store, an import does not compete for the write lock.
@@ -1536,7 +1522,7 @@ mod tests {
         assert_eq!(dry, real);
         assert_eq!(dry_fetcher.calls().len(), 4);
         assert_eq!(real_fetcher.calls().len(), 4);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 4);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 4);
         assert_eq!(feed_folders(&conn), ["News", "Tech", "Unsorted"]);
     }
 

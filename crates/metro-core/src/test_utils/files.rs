@@ -1,47 +1,16 @@
-//! Test utilities for Metro.
-//!
-//! Only available when the `test-utils` feature is enabled.
-//!
-//! - **Databases**: [`test_conn`] opens a migrated one in memory.
-//! - **Temporary files**: [`TempPath`] for a database on disk or any other file,
-//!   [`TempDir`] for a directory. Each has a name of its own, so tests can run
-//!   side by side, in several processes too, and is removed on drop.
-//! - **Shared feed fixtures**: [`fixtures_dir`], [`fixture_path`], and
-//!   [`load_fixture`] read the RSS / Atom / JSON Feed documents kept in the
-//!   repository-level `test-fixtures/` directory, so parser tests run without
-//!   network access. The directory is located from this crate's
-//!   `CARGO_MANIFEST_DIR` at compile time, which makes it independent of the
-//!   working directory `cargo test` runs from (it always runs from the source
-//!   tree, so the path is valid whenever these helpers are compiled).
+//! Temporary files and directories, removed on drop.
 
 use std::{
     env,
     ffi::OsStr,
-    fs, io,
+    fs,
     path::{Path, PathBuf},
     process,
     sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::Connection;
-
-use crate::db::{self, SIDE_FILE_SUFFIXES, migrations};
-
-/// Name of the repository-level directory holding shared test fixtures.
-const FIXTURES_DIR_NAME: &str = "test-fixtures";
-
-/// Open a migrated in-memory database.
-///
-/// # Panics
-///
-/// If the database cannot be opened or migrated, which fails the test.
-#[must_use]
-pub fn test_conn() -> Connection {
-    let mut conn = db::open_in_memory().unwrap();
-    migrations::run_migrations(&mut conn).unwrap();
-    conn
-}
+use crate::db::SIDE_FILE_SUFFIXES;
 
 /// A path for a temporary file, such as a database, removed on drop with the
 /// files `SQLite` keeps next to it.
@@ -176,51 +145,9 @@ fn uuid_simple() -> String {
     )
 }
 
-/// Absolute path of the repository-level `test-fixtures/` directory.
-///
-/// `metro-core` lives at `<repo>/crates/metro-core`, so the directory is two
-/// levels above this crate's manifest.
-#[must_use]
-pub fn fixtures_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("..")
-        .join(FIXTURES_DIR_NAME)
-}
-
-/// Absolute path of one shared fixture, e.g. `fixture_path("rss2.xml")`.
-#[must_use]
-pub fn fixture_path(name: &str) -> PathBuf {
-    fixtures_dir().join(name)
-}
-
-/// Read one shared fixture as raw bytes (what [`crate::parse::parse_feed`]
-/// takes), e.g. `load_fixture("atom.xml")`.
-///
-/// # Errors
-///
-/// Returns the I/O error of the failed read, with the fixture path added to
-/// its message so a missing or misnamed fixture is easy to diagnose.
-pub fn load_fixture(name: &str) -> io::Result<Vec<u8>> {
-    let path = fixture_path(name);
-    fs::read(&path).map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("failed to read fixture {}: {error}", path.display()),
-        )
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use std::io::ErrorKind;
-
     use super::*;
-
-    #[test]
-    fn test_conn_is_migrated() {
-        assert_eq!(migrations::get_version(&test_conn()).unwrap(), 1);
-    }
 
     #[test]
     fn test_temp_paths_are_unique() {
@@ -261,24 +188,5 @@ mod tests {
         drop(dir);
 
         assert!(!path.exists());
-    }
-
-    #[test]
-    fn test_fixtures_dir_exists() {
-        let dir = fixtures_dir();
-        assert!(dir.is_dir(), "missing fixtures dir {}", dir.display());
-    }
-
-    #[test]
-    fn test_load_fixture_reads_bytes() {
-        let bytes = load_fixture("rss2.xml").unwrap();
-        assert!(bytes.starts_with(b"<?xml"));
-    }
-
-    #[test]
-    fn test_load_missing_fixture_reports_path() {
-        let error = load_fixture("does-not-exist.xml").unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::NotFound);
-        assert!(error.to_string().contains("does-not-exist.xml"));
     }
 }

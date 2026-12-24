@@ -170,7 +170,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::feed_sync::test_support::{self, MockFetcher};
+    use crate::test_utils::{self, MockFetcher};
 
     /// `count` distinct feed URLs.
     fn urls(count: usize) -> Vec<String> {
@@ -194,7 +194,7 @@ mod tests {
     fn test_every_request_is_fetched_once_and_reported_to_the_caller() {
         let urls = urls(20);
         let fetcher = MockFetcher::new(|url, _, _| {
-            let mut result = test_support::not_modified();
+            let mut result = test_utils::not_modified();
             result.etag = Some(url.to_string());
             Ok(result)
         })
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn test_validators_are_passed_to_the_fetcher() {
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
         let request = FetchRequest {
             url: "https://example.com/rss",
             etag: Some("\"v1\""),
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn test_no_request_never_calls_back() {
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
 
         fetch_concurrently(&fetcher, &[], 8, |_, _| {
             panic!("nothing was fetched");
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn test_at_least_one_worker_runs() {
         let urls = urls(3);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
         let mut handled = 0;
 
         fetch_concurrently(&fetcher, &requests(&urls), 0, |_, _| {
@@ -275,7 +275,7 @@ mod tests {
             if url.contains("feed3.") {
                 return Err(MetroError::Network("refused".to_string()));
             }
-            Ok(test_support::not_modified())
+            Ok(test_utils::not_modified())
         });
         let mut errors = Vec::new();
 
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn test_failing_handler_stops_the_pool() {
         let urls = urls(100);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()))
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()))
             .with_delay(Duration::from_millis(10));
         let mut handled = 0;
 

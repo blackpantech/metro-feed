@@ -791,10 +791,9 @@ mod fixture_tests {
 
     use super::*;
     use crate::{
-        feed_sync::test_support::{self, MockFetcher},
         interchange::{self, ImportOptions, ImportReport},
         models::FeedKind,
-        test_utils,
+        test_utils::{self, MockFetcher},
     };
 
     /// The URL and title of each channel of both fixtures.
@@ -821,11 +820,11 @@ mod fixture_tests {
     /// "Feed Name".
     fn import(conn: &mut Connection, bytes: &[u8]) -> ImportReport {
         let fetcher = MockFetcher::new(|url, _, _| {
-            Ok(test_support::modified(
+            Ok(test_utils::modified(
                 FeedKind::Atom,
                 Some("Feed Name"),
                 None,
-                vec![test_support::entry(&format!("{url}#1"), None)],
+                vec![test_utils::entry(&format!("{url}#1"), None)],
             ))
         });
         interchange::import_feeds(
@@ -874,7 +873,7 @@ mod fixture_tests {
                 assert_eq!(feed.kind, FeedKind::Youtube, "{name}");
                 assert_eq!(feed.folder, "Unsorted", "{name}");
             }
-            assert_eq!(test_support::row_count(&conn, "feeds"), 3);
+            assert_eq!(test_utils::row_count(&conn, "feeds"), 3);
         }
     }
 
@@ -887,7 +886,7 @@ mod fixture_tests {
 
         assert_eq!(report.added, []);
         assert_eq!(report.skipped.len(), 3);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 3);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 3);
     }
 
     #[test]

@@ -411,9 +411,8 @@ mod tests {
     use super::*;
     use crate::{
         db,
-        feed_sync::test_support::{self, MockFetcher, MockResolver},
         models::{FeedKind, FolderKind},
-        test_utils::{self, TempPath},
+        test_utils::{self, MockFetcher, MockResolver, TempPath},
         youtube::samples::{
             CHANNEL_FEED, CHANNEL_FEED_VARIANT, CHANNEL_ID, CHANNEL_PAGE, LEGACY_CHANNEL_FEED,
         },
@@ -426,24 +425,12 @@ mod tests {
 
     /// The Atom document of a channel feed, holding one Short.
     fn channel_result(site_url: Option<&str>) -> FetchResult {
-        test_support::modified(
+        test_utils::modified(
             FeedKind::Atom,
             Some("Metro Fixture Channel"),
             site_url,
-            vec![test_support::entry("yt:video:mfShort0001", Some(SHORT_URL))],
+            vec![test_utils::entry("yt:video:mfShort0001", Some(SHORT_URL))],
         )
-    }
-
-    /// Store the channel's feed under [`LEGACY_CHANNEL_FEED`], bypassing the
-    /// normalization, as a database written by Metro 0.1.0 holds it.
-    fn insert_legacy_channel_feed(conn: &mut Connection) -> FeedId {
-        let id = feeds::add_feed(conn, CHANNEL_FEED, None, None).unwrap().id;
-        conn.execute(
-            "UPDATE feeds SET url = ?1, kind = 'atom' WHERE id = ?2",
-            params![LEGACY_CHANNEL_FEED, id.inner()],
-        )
-        .unwrap();
-        id
     }
 
     /// The stored `(url, kind, site_url)` of a feed.
@@ -459,7 +446,7 @@ mod tests {
     #[test]
     fn test_subscribe_stores_real_metadata_and_entries() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome =
             subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
@@ -510,7 +497,7 @@ mod tests {
             Some("Fri, 02 Jan 2026 00:00:00 GMT")
         );
         assert!(last_fetch.is_some());
-        assert_eq!(test_support::row_count(&conn, "entries"), 2);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 2);
 
         // The fetch was unconditional and used the normalized URL.
         let calls = fetcher.calls();
@@ -527,15 +514,15 @@ mod tests {
         let mut conn = test_utils::test_conn();
         let now = writer::now_unix();
         let fetcher = MockFetcher::new(move |_, _, _| {
-            let mut old = test_support::entry("old", None);
+            let mut old = test_utils::entry("old", None);
             old.published = u64::try_from(now - i64::from(DEFAULT_WINDOW_DAYS + 1) * 86_400).ok();
-            let mut undated = test_support::entry("undated", None);
+            let mut undated = test_utils::entry("undated", None);
             undated.published = None;
-            Ok(test_support::modified(
+            Ok(test_utils::modified(
                 FeedKind::Rss,
                 None,
                 None,
-                vec![old, test_support::entry("recent", None), undated],
+                vec![old, test_utils::entry("recent", None), undated],
             ))
         });
 
@@ -565,7 +552,7 @@ mod tests {
     #[test]
     fn test_subscribe_explicit_title_wins() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome = subscribe_feed(
             &mut conn,
@@ -596,11 +583,11 @@ mod tests {
     fn test_subscribe_falls_back_to_placeholders() {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| {
-            Ok(test_support::modified(
+            Ok(test_utils::modified(
                 FeedKind::Rss,
                 None,
                 None,
-                vec![test_support::entry("g1", None)],
+                vec![test_utils::entry("g1", None)],
             ))
         });
 
@@ -625,7 +612,7 @@ mod tests {
     fn test_subscribe_uses_given_folder() {
         let mut conn = test_utils::test_conn();
         let folder = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome = subscribe_feed(
             &mut conn,
@@ -661,10 +648,10 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(error, MetroError::Network(_)));
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
-        assert_eq!(test_support::row_count(&conn, "entries"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
         // Not even the default folder is created.
-        assert_eq!(test_support::row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     #[test]
@@ -679,26 +666,26 @@ mod tests {
 
         assert!(matches!(error, MetroError::Generic(_)));
         assert_eq!(error.exit_code(), 1);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
-        assert_eq!(test_support::row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_unexpected_not_modified_is_network_error() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
 
         let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default())
             .unwrap_err();
 
         assert!(matches!(error, MetroError::Network(_)));
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
     }
 
     #[test]
     fn test_subscribe_duplicate_is_returned_without_fetching() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
         let first =
             subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
@@ -715,7 +702,7 @@ mod tests {
 
         assert_eq!(second, SubscribeOutcome::Duplicate { id });
         assert_eq!(fetcher.calls().len(), 1, "duplicate must not be fetched");
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     /// A channel feed is served as Atom but stored as `youtube`, under its
@@ -778,7 +765,7 @@ mod tests {
 
         assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     /// A channel stored under a non-canonical URL is a duplicate for every
@@ -786,7 +773,7 @@ mod tests {
     #[test]
     fn test_subscribe_channel_stored_under_another_url_is_duplicate() {
         let mut conn = test_utils::test_conn();
-        let id = insert_legacy_channel_feed(&mut conn);
+        let id = test_utils::insert_legacy_channel_feed(&mut conn);
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
         for url in [LEGACY_CHANNEL_FEED, CHANNEL_FEED, CHANNEL_FEED_VARIANT] {
@@ -796,7 +783,7 @@ mod tests {
         }
 
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
         assert_eq!(stored_feed(&conn, id).0, LEGACY_CHANNEL_FEED);
     }
 
@@ -806,7 +793,7 @@ mod tests {
     #[test]
     fn test_store_subscription_rechecks_channel_stored_under_another_url() {
         let mut conn = test_utils::test_conn();
-        let id = insert_legacy_channel_feed(&mut conn);
+        let id = test_utils::insert_legacy_channel_feed(&mut conn);
 
         let outcome = store_subscription(
             &mut conn,
@@ -821,8 +808,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
-        assert_eq!(test_support::row_count(&conn, "entries"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
     }
 
     /// Another process subscribes the same feed, in its own folder, while the
@@ -836,7 +823,7 @@ mod tests {
             let mut other = db::open(file.path())?;
             let folder = folders::create_folder(&mut other, "Elsewhere", FolderKind::Feeds)?;
             feeds::add_feed(&mut other, url, None, Some(folder))?;
-            Ok(test_support::atom_result())
+            Ok(test_utils::atom_result())
         });
 
         let outcome =
@@ -851,8 +838,8 @@ mod tests {
             .map(|folder| folder.name)
             .collect();
         assert_eq!(folder_names, ["Elsewhere"]);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
-        assert_eq!(test_support::row_count(&conn, "entries"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
     }
 
     #[test]
@@ -863,15 +850,15 @@ mod tests {
              BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
         )
         .unwrap();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default())
             .unwrap_err();
 
         assert!(matches!(error, MetroError::Generic(message) if message.contains("refused")));
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
         // Not even the default folder is created.
-        assert_eq!(test_support::row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     #[test]
@@ -896,7 +883,7 @@ mod tests {
         assert_eq!(feed.url, CHANNEL_FEED);
         assert_eq!(feed.kind, FeedKind::Youtube);
         assert_eq!(feed.site_url, CHANNEL_PAGE);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
     }
 
     /// Subscribe with [`subscribe_url`] to a URL that serves the channel's
@@ -958,8 +945,8 @@ mod tests {
                 );
             }
         }
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
-        assert_eq!(test_support::entry_count(&conn, id), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::entry_count(&conn, id), 1);
     }
 
     /// A playlist feed is not the feed of the channel it may link to.
@@ -1003,7 +990,7 @@ mod tests {
     #[test]
     fn test_subscribe_dry_run_writes_nothing() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome = subscribe_feed(
             &mut conn,
@@ -1022,15 +1009,15 @@ mod tests {
         assert_eq!(feed.kind, FeedKind::Atom);
         assert_eq!(feed.title, "Atom Blog");
         assert_eq!(feed.entry_count, 2);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
-        assert_eq!(test_support::row_count(&conn, "entries"), 0);
-        assert_eq!(test_support::row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_unknown_folder_fails_before_fetching() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let error = subscribe_feed(
             &mut conn,
@@ -1050,7 +1037,7 @@ mod tests {
     #[test]
     fn test_subscribe_rejects_blank_title_and_bad_url() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let blank = subscribe_feed(
             &mut conn,
@@ -1079,7 +1066,7 @@ mod tests {
         reason = "mock responder: must match the fallible `Fn(&str) -> Result<_, MetroError>` signature the mock takes"
     )]
     fn direct_feed(_url: &str) -> Result<Discovery, MetroError> {
-        Ok(Discovery::Feed(test_support::atom_result()))
+        Ok(Discovery::Feed(test_utils::atom_result()))
     }
 
     /// Discovery result of a page advertising [`ATOM_URL`].
@@ -1120,7 +1107,7 @@ mod tests {
     fn test_subscribe_url_discovers_then_subscribes() {
         let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(page_linking_atom);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome = subscribe_url(
             &mut conn,
@@ -1142,7 +1129,7 @@ mod tests {
         let calls = fetcher.calls();
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].url, ATOM_URL);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     /// A direct feed URL is stored from discovery's single response: the
@@ -1151,7 +1138,7 @@ mod tests {
     fn test_subscribe_url_direct_feed_reuses_first_response() {
         let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome = subscribe_url(
             &mut conn,
@@ -1203,14 +1190,14 @@ mod tests {
             Some("Fri, 02 Jan 2026 00:00:00 GMT")
         );
         assert!(last_fetch.is_some());
-        assert_eq!(test_support::row_count(&conn, "entries"), 2);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 2);
     }
 
     #[test]
     fn test_subscribe_url_direct_feed_dry_run_writes_nothing() {
         let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome = subscribe_url(
             &mut conn,
@@ -1231,15 +1218,15 @@ mod tests {
         assert_eq!(feed.url, ATOM_URL);
         assert_eq!(feed.entry_count, 2);
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
-        assert_eq!(test_support::row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_url_duplicate_input_skips_network() {
         let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
         let first = subscribe_url(
             &mut conn,
             &discoverer,
@@ -1275,7 +1262,7 @@ mod tests {
     #[test]
     fn test_subscribe_url_discovered_duplicate_is_reported() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
         let first =
             subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
@@ -1335,14 +1322,14 @@ mod tests {
         assert_eq!(discoverer.calls(), vec!["https://blog.example.com"]);
 
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     /// Same for a channel stored under a non-canonical URL.
     #[test]
     fn test_subscribe_url_channel_stored_under_another_url_is_duplicate() {
         let mut conn = test_utils::test_conn();
-        let id = insert_legacy_channel_feed(&mut conn);
+        let id = test_utils::insert_legacy_channel_feed(&mut conn);
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
         let discoverer = MockDiscoverer::new(|_| Ok(Discovery::Link(CHANNEL_FEED.to_string())));
 
@@ -1366,7 +1353,7 @@ mod tests {
         // Only the page had to be requested, to find its feed.
         assert_eq!(discoverer.calls(), vec!["https://blog.example.com"]);
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     /// A new channel feed typed as a variant is requested once and stored,
@@ -1406,7 +1393,7 @@ mod tests {
     fn test_subscribe_url_validates_before_network() {
         let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(direct_feed);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let bad_url = subscribe_url(
             &mut conn,
@@ -1449,7 +1436,7 @@ mod tests {
     #[test]
     fn test_subscribe_url_discovery_errors_write_nothing() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
         let offline = MockDiscoverer::new(|_| Err(MetroError::Network("timed out".to_string())));
         let no_feed = MockDiscoverer::new(|_| Err(MetroError::NotFound("no feed".to_string())));
         let homepage = "https://blog.example.com";
@@ -1474,15 +1461,15 @@ mod tests {
         assert_eq!(missing.unwrap_err().exit_code(), 3);
 
         assert_eq!(fetcher.calls(), []);
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
-        assert_eq!(test_support::row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     #[test]
     fn test_subscribe_url_dry_run_writes_nothing() {
         let mut conn = test_utils::test_conn();
         let discoverer = MockDiscoverer::new(page_linking_atom);
-        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::atom_result()));
 
         let outcome = subscribe_url(
             &mut conn,
@@ -1498,8 +1485,8 @@ mod tests {
         .unwrap();
 
         assert!(matches!(outcome, SubscribeOutcome::DryRun { .. }));
-        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
-        assert_eq!(test_support::row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     /// Answer every resolution with the fixture channel.
@@ -1546,7 +1533,7 @@ mod tests {
     /// Check that no feed, entry or folder (not even the default one) exists.
     fn assert_nothing_written(conn: &Connection) {
         for table in ["feeds", "entries", "folders"] {
-            assert_eq!(test_support::row_count(conn, table), 0, "{table}");
+            assert_eq!(test_utils::row_count(conn, table), 0, "{table}");
         }
     }
 
@@ -1630,7 +1617,7 @@ mod tests {
             .unwrap()
             .id;
         let mut legacy = test_utils::test_conn();
-        let legacy_id = insert_legacy_channel_feed(&mut legacy);
+        let legacy_id = test_utils::insert_legacy_channel_feed(&mut legacy);
 
         for (conn, id) in [(&mut canonical, canonical_id), (&mut legacy, legacy_id)] {
             for (input, pages) in [
@@ -1652,7 +1639,7 @@ mod tests {
                 assert_eq!(resolver.calls(), pages, "{input}");
                 assert_eq!(fetcher.calls(), [], "{input}");
             }
-            assert_eq!(test_support::row_count(conn, "feeds"), 1);
+            assert_eq!(test_utils::row_count(conn, "feeds"), 1);
         }
     }
 

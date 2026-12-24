@@ -1,0 +1,36 @@
+//! Test utilities for Metro, shared by every crate.
+//!
+//! Only available when the `test-utils` feature is enabled.
+//!
+//! - **Databases**: [`test_conn`] opens a migrated one in memory;
+//!   [`row_count`] and [`entry_count`] look into it.
+//! - **Mock network**: [`MockFetcher`] and [`MockResolver`] answer from a
+//!   closure and record their calls. [`modified`], [`entry`] and the functions
+//!   next to them build the answers.
+//! - **Temporary files**: [`TempPath`] for a database on disk or any other file,
+//!   [`TempDir`] for a directory. Each has a name of its own, so tests can run
+//!   side by side, in several processes too, and is removed on drop.
+//! - **Shared feed fixtures**: [`fixtures_dir`], [`fixture_path`], and
+//!   [`load_fixture`] read the RSS / Atom / JSON Feed documents kept in the
+//!   repository-level `test-fixtures/` directory, so parser tests run without
+//!   network access. The directory is located from this crate's
+//!   `CARGO_MANIFEST_DIR` at compile time, which makes it independent of the
+//!   working directory `cargo test` runs from (it always runs from the source
+//!   tree, so the path is valid whenever these helpers are compiled).
+//!
+//! The URLs of the sample `YouTube` channel are in
+//! [`crate::youtube::samples`], which needs no feature in unit tests.
+//!
+//! Everything here panics when something goes wrong, which fails the test.
+
+mod database;
+mod feeds;
+mod files;
+mod fixtures;
+mod mocks;
+
+pub use database::{entry_count, insert_legacy_channel_feed, row_count, test_conn};
+pub use feeds::{atom_result, entry, modified, not_modified, recent_published};
+pub use files::{TempDir, TempPath};
+pub use fixtures::{fixture_path, fixtures_dir, load_fixture};
+pub use mocks::{FetchCall, MockFetcher, MockResolver, url_fetcher};

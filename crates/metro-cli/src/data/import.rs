@@ -445,13 +445,11 @@ mod tests {
 /// reaches the network).
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use jiff::Timestamp;
     use metro_core::{
-        http::client::{FetchResult, FetchStatus},
+        http::client::FetchResult,
         models::{FeedKind, Folder, FolderKind},
-        parse::{FeedMetadata, FetchedEntry},
+        parse::FetchedEntry,
         store::{feeds, folders},
         test_utils::{self, TempPath},
     };
@@ -474,63 +472,17 @@ mod command_tests {
     /// Answer to a request for a URL.
     type Respond = fn(&str) -> Result<FetchResult, MetroError>;
 
-    /// Fetcher answering from a function and counting the requests.
-    struct MockFetcher {
-        respond: Respond,
-        calls: AtomicUsize,
-    }
-
-    impl MockFetcher {
-        fn new(respond: Respond) -> Self {
-            Self {
-                respond,
-                calls: AtomicUsize::new(0),
-            }
-        }
-
-        fn calls(&self) -> usize {
-            self.calls.load(Ordering::Relaxed)
-        }
-    }
-
-    impl FeedFetcher for MockFetcher {
-        fn fetch(
-            &self,
-            url: &str,
-            _etag: Option<&str>,
-            _last_modified: Option<&str>,
-        ) -> Result<FetchResult, MetroError> {
-            self.calls.fetch_add(1, Ordering::Relaxed);
-            (self.respond)(url)
-        }
-    }
-
     /// A feed with one entry per given age, in days.
     fn feed_with_ages(url: &str, ages: &[u64]) -> FetchResult {
         let now = u64::try_from(Timestamp::now().as_second()).unwrap();
         let entries = ages
             .iter()
             .map(|age| FetchedEntry {
-                guid: format!("{url}#{age}"),
-                url: Some(format!("{url}/{age}")),
-                title: Some(format!("Entry {age}")),
-                author: None,
                 published: Some(now - age * DAY),
-                summary: None,
-                content: None,
+                ..test_utils::entry(&format!("{url}#{age}"), Some(&format!("{url}/{age}")))
             })
             .collect();
-        FetchResult {
-            status: FetchStatus::Modified,
-            feed: Some(FeedMetadata {
-                kind: FeedKind::Rss,
-                title: Some("Remote title".to_string()),
-                site_url: None,
-            }),
-            entries,
-            etag: None,
-            last_modified: None,
-        }
+        test_utils::modified(FeedKind::Rss, Some("Remote title"), None, entries)
     }
 
     /// Every feed is reachable and has two recent entries.
@@ -603,11 +555,11 @@ mod command_tests {
     }
 
     /// Run `import` and return (rendered stdout, result).
-    fn exec(
+    fn exec<F: FeedFetcher>(
         conn: &mut Connection,
         format: OutputFormat,
         args: &ImportArgs,
-        fetcher: &MockFetcher,
+        fetcher: &F,
     ) -> (String, Result<(), MetroError>) {
         output::capture(format, |output| {
             let parsed = read_import(args)?;
@@ -635,7 +587,7 @@ mod command_tests {
     #[test]
     fn test_import_opml_creates_feeds_folders_and_entries() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(all_recent);
+        let fetcher = test_utils::url_fetcher(all_recent);
 
         let (out, result) = exec(
             &mut conn,
@@ -646,7 +598,7 @@ mod command_tests {
 
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(out, "5 added, 0 skipped, 0 failed; 10 new entries\n");
-        assert_eq!(fetcher.calls(), 5);
+        assert_eq!(fetcher.calls().len(), 5);
         let subscriptions = subscriptions(&conn);
         for (folder, title, url) in [
             ("Unsorted", "Example News", OPML_FEEDS[0]),
@@ -670,15 +622,15 @@ mod command_tests {
             &mut conn,
             OutputFormat::Tabular,
             &args,
-            &MockFetcher::new(all_recent),
+            &test_utils::url_fetcher(all_recent),
         );
         assert!(result.is_ok(), "{result:?}");
 
-        let fetcher = MockFetcher::new(all_recent);
+        let fetcher = test_utils::url_fetcher(all_recent);
         let (out, result) = exec(&mut conn, OutputFormat::Tabular, &args, &fetcher);
 
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(fetcher.calls(), 0);
+        assert_eq!(fetcher.calls().len(), 0);
         assert_eq!(
             out,
             format!(
@@ -696,7 +648,7 @@ mod command_tests {
     #[test]
     fn test_dry_run_prints_the_same_report_and_writes_nothing() {
         let mut conn = test_utils::test_conn();
-        let fetcher = MockFetcher::new(one_unreachable);
+        let fetcher = test_utils::url_fetcher(one_unreachable);
         let (dry, result) = exec(
             &mut conn,
             OutputFormat::Tabular,
@@ -704,7 +656,7 @@ mod command_tests {
             &fetcher,
         );
         assert_eq!(result.unwrap_err().exit_code(), 5);
-        assert_eq!(fetcher.calls(), 5);
+        assert_eq!(fetcher.calls().len(), 5);
         assert_nothing_written(&conn);
 
         let (real, result) = exec(
@@ -727,7 +679,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Tabular,
             &fixture("subscriptions.opml"),
-            &MockFetcher::new(one_unreachable),
+            &test_utils::url_fetcher(one_unreachable),
         );
 
         let error = result.unwrap_err();
@@ -751,7 +703,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Tabular,
             &fixture("newpipe.json"),
-            &MockFetcher::new(all_recent),
+            &test_utils::url_fetcher(all_recent),
         );
 
         assert_eq!(result.unwrap_err().exit_code(), 5);
@@ -789,7 +741,7 @@ mod command_tests {
                     format,
                     ..fixture(name)
                 },
-                &MockFetcher::new(all_recent),
+                &test_utils::url_fetcher(all_recent),
             );
             assert!(result.is_ok(), "{name}: {result:?}");
             assert_eq!(
@@ -807,7 +759,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Human,
             &fixture("subscriptions.opml"),
-            &MockFetcher::new(one_unreachable),
+            &test_utils::url_fetcher(one_unreachable),
         );
 
         assert_eq!(result.unwrap_err().exit_code(), 5);
@@ -833,7 +785,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Json,
             &fixture("subscriptions.opml"),
-            &MockFetcher::new(one_unreachable),
+            &test_utils::url_fetcher(one_unreachable),
         );
 
         assert_eq!(result.unwrap_err().exit_code(), 5);
@@ -876,7 +828,7 @@ mod command_tests {
         for (respond, expected) in cases {
             for format in [OutputFormat::Human, OutputFormat::Tabular] {
                 let mut conn = test_utils::test_conn();
-                let fetcher = MockFetcher::new(respond);
+                let fetcher = test_utils::url_fetcher(respond);
                 let dry_args = dry_run(fixture("subscriptions.opml"));
                 let (out, result) = exec(&mut conn, format, &dry_args, &fetcher);
                 assert!(result.is_ok(), "{result:?}");
@@ -900,7 +852,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Json,
             &fixture("subscriptions.opml"),
-            &MockFetcher::new(two_quiet),
+            &test_utils::url_fetcher(two_quiet),
         );
         assert!(result.is_ok(), "{result:?}");
         assert_eq!(out.lines().count(), 1, "{out}");
@@ -918,7 +870,7 @@ mod command_tests {
             "<opml version=\"2.0\"><body><outline xmlUrl=\"{new}\"/>\
              <outline xmlUrl=\"{new}\"/><outline xmlUrl=\"{known}\"/></body></opml>"
         ));
-        let fetcher = MockFetcher::new(all_recent);
+        let fetcher = test_utils::url_fetcher(all_recent);
         let summary = "1 added, 2 skipped, 0 failed; 2 new entries";
 
         let dry_args = dry_run(args(file.path()));
@@ -958,7 +910,7 @@ mod command_tests {
             &mut conn,
             OutputFormat::Tabular,
             &args,
-            &MockFetcher::new(all_recent),
+            &test_utils::url_fetcher(all_recent),
         );
 
         assert!(result.is_ok(), "{result:?}");
@@ -992,13 +944,13 @@ mod command_tests {
         ];
         for (args, exit_code, message) in cases {
             let mut conn = test_utils::test_conn();
-            let fetcher = MockFetcher::new(all_recent);
+            let fetcher = test_utils::url_fetcher(all_recent);
             let (out, result) = exec(&mut conn, OutputFormat::Tabular, &args, &fetcher);
             let error = result.unwrap_err();
             assert_eq!(error.exit_code(), exit_code, "{args:?}: {error}");
             assert!(error.to_string().contains(message), "{args:?}: {error}");
             assert_eq!(out, "", "{args:?}");
-            assert_eq!(fetcher.calls(), 0, "{args:?}");
+            assert_eq!(fetcher.calls().len(), 0, "{args:?}");
             assert_nothing_written(&conn);
         }
     }
@@ -1016,7 +968,7 @@ mod command_tests {
                 &mut conn,
                 format,
                 &args(file.path()),
-                &MockFetcher::new(all_recent),
+                &test_utils::url_fetcher(all_recent),
             );
             assert_eq!(result.unwrap_err().exit_code(), 5);
             assert_eq!(out.lines().count(), 2, "{out:?}");
@@ -1029,7 +981,7 @@ mod command_tests {
     fn test_progress_goes_to_the_progress_sink_only() {
         let mut conn = test_utils::test_conn();
         let args = fixture("subscriptions.opml");
-        let fetcher = MockFetcher::new(all_recent);
+        let fetcher = test_utils::url_fetcher(all_recent);
 
         let mut run = || {
             let mut progress = Vec::new();

@@ -4,12 +4,11 @@
 use rusqlite::Connection;
 
 use crate::{
-    feed_sync::test_support::{self, MockFetcher},
     http::client::FetchResult,
     interchange::{self, ExportSummary, ImportItem, ImportOptions, ParsedImport, formats::opml},
     models::{FeedKind, FolderKind},
     store::{feeds, folders},
-    test_utils,
+    test_utils::{self, MockFetcher},
     youtube::samples::CHANNEL_FEED,
 };
 
@@ -22,11 +21,11 @@ fn serve(url: &str) -> FetchResult {
     } else {
         FeedKind::Rss
     };
-    test_support::modified(
+    test_utils::modified(
         kind,
         Some("Declared Title"),
         None,
-        vec![test_support::entry(&format!("{url}#1"), None)],
+        vec![test_utils::entry(&format!("{url}#1"), None)],
     )
 }
 
