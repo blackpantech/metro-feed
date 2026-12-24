@@ -1,10 +1,14 @@
 name: CI
 
 on:
-  # `main` is excluded: pushes there run this workflow through `release.yml`
-  # (via `workflow_call`), so the checks are not run twice.
+  # Two branches are excluded, so that the checks are not run twice:
+  # - `main`: pushes there run this workflow through `release.yml` (via
+  #   `workflow_call`);
+  # - `develop`: its work reaches `main` through a pull request, which runs the
+  #   checks on every push. The consequence is that a push to `develop` with no
+  #   open pull request is not checked until one is opened.
   push:
-    branches: ["**", "!main"]
+    branches: ["**", "!main", "!develop"]
   pull_request:
     branches: [main, develop]
   workflow_call:

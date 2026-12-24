@@ -134,5 +134,5 @@ Commit messages follow the `feat: adding <thing>` style seen in history.
 - CLI global flags `-v/--verbose` and `--log` are accepted since M0 but still inert (not wired up yet); `--json` and `--db` are live.
 - `metro-core` has a `url` module and depends on the `url` crate. A file that imports the module (`use crate::url;`, to call `url::normalize_url()`) must import the crate's types with a leading `::` (`use ::url::Url;`), or the name `url` is ambiguous.
 - Exit codes: `0` ok, `1` generic error, `2` usage error, `3` not found, `4` network error, `5` partial success. Defined in `metro-core/src/error.rs`.
-- CI (`ci.yml`) runs on every push except to `main`, and on PRs to `main` / `develop`, across Linux + macOS + Windows. No local pre-commit hooks.
+- CI (`ci.yml`) runs on every push except to `main` and `develop`, and on PRs to `main` / `develop`, across Linux + macOS + Windows. A push to `develop` is checked through its PR to `main`: with no open PR, nothing runs until one is opened. No local pre-commit hooks.
 - A push to `main` runs `release.yml`: validations (reusing `ci.yml`), multi-platform archives, tag `X.Y.Z` from `package.version`, GitHub release, `cargo publish --workspace` to crates.io, then a rebase of `develop` onto `main`. It fails early if the tag already exists, so bump the version before merging.
