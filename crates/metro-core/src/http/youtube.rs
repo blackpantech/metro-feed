@@ -164,16 +164,14 @@ fn is_consent_url(url: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io::{BufRead, BufReader, Write},
-        net::TcpListener,
-        sync::mpsc::{self, Receiver},
-        thread,
-        time::Duration,
-    };
+    use std::time::Duration;
 
     use super::*;
-    use crate::{http::client::USER_AGENT, youtube::LegacyKind};
+    use crate::{
+        http::client::USER_AGENT,
+        test_server::{self, Reply},
+        youtube::LegacyKind,
+    };
 
     const ID: &str = "UCmetroFixtureChannel001";
 
@@ -182,56 +180,6 @@ mod tests {
         href=\"https://www.youtube.com/channel/UCmetroFixtureChannel001\"></body></html>";
 
     const HANDLE: ChannelPage<'_> = ChannelPage::Handle("foo");
-
-    /// A canned response: status line, `Location` header, body.
-    type Reply = (&'static str, Option<&'static str>, String);
-
-    /// Spawn a local HTTP server answering every request with
-    /// `respond(path)`, after `delay`.
-    ///
-    /// Returns the base URL and the received request heads, in order.
-    fn serve_after<F>(delay: Duration, respond: F) -> (String, Receiver<String>)
-    where
-        F: Fn(&str) -> Reply + Send + 'static,
-    {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let (sender, receiver) = mpsc::channel();
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut reader = BufReader::new(&stream);
-                let mut head = String::new();
-                while !head.ends_with("\r\n\r\n") {
-                    if reader.read_line(&mut head).unwrap_or(0) == 0 {
-                        break;
-                    }
-                }
-                let path = head.split(' ').nth(1).unwrap_or_default();
-                let (status, location, body) = respond(path);
-                let _ = sender.send(head);
-                thread::sleep(delay);
-                let location = location
-                    .map(|url| format!("Location: {url}\r\n"))
-                    .unwrap_or_default();
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\n{location}Content-Length: {}\r\n\
-                     Connection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
-        });
-        (base, receiver)
-    }
-
-    /// [`serve_after`] without delay.
-    fn serve<F>(respond: F) -> (String, Receiver<String>)
-    where
-        F: Fn(&str) -> Reply + Send + 'static,
-    {
-        serve_after(Duration::ZERO, respond)
-    }
 
     /// Limits with short timeouts so failing tests finish quickly.
     fn test_config() -> FetchConfig {
@@ -267,22 +215,20 @@ mod tests {
 
     #[test]
     fn test_resolve_makes_one_request_with_the_consent_cookie() {
-        let (base, requests) = serve(|_| ("200 OK", None, PAGE.to_string()));
+        let (base, requests) = test_server::serve(|_| Reply::new("200 OK", PAGE));
 
         let id = resolve(&base, HANDLE).unwrap();
 
         assert_eq!(id.as_str(), ID);
         let requests: Vec<String> = requests.try_iter().collect();
         assert_eq!(requests.len(), 1, "{requests:?}");
-        let head = requests[0].to_ascii_lowercase();
-        assert!(head.starts_with("get /@foo http/1.1\r\n"), "{head}");
-        assert!(head.contains("\r\ncookie: socs=cai\r\n"), "{head}");
+        let head = &requests[0];
+        assert!(head.starts_with("GET /@foo HTTP/1.1\r\n"), "{head}");
+        assert!(head.contains("\r\ncookie: SOCS=CAI\r\n"), "{head}");
         assert!(
             head.contains(&format!("\r\nuser-agent: {USER_AGENT}\r\n")),
             "{head}"
         );
-        // The value is case-sensitive.
-        assert!(requests[0].contains("SOCS=CAI"));
     }
 
     #[test]
@@ -294,7 +240,7 @@ mod tests {
             (legacy(LegacyKind::User), "GET /user/foo "),
             (legacy(LegacyKind::Root), "GET /foo "),
         ] {
-            let (base, requests) = serve(|_| ("200 OK", None, PAGE.to_string()));
+            let (base, requests) = test_server::serve(|_| Reply::new("200 OK", PAGE));
 
             assert_eq!(resolve(&base, page).unwrap().as_str(), ID);
 
@@ -307,10 +253,12 @@ mod tests {
     /// to the consent site, then a `303` back to the page.
     #[test]
     fn test_resolve_follows_the_consent_round_trip() {
-        let (base, requests) = serve(|path| match path {
-            "/@foo" => ("302 Found", Some("/m?continue=x"), String::new()),
-            "/m?continue=x" => ("303 See Other", Some("/@foo?cbrd=1&ucbcb=1"), String::new()),
-            _ => ("200 OK", None, PAGE.to_string()),
+        let (base, requests) = test_server::serve(|head| match test_server::request_path(head) {
+            "/@foo" => Reply::new("302 Found", "").header("Location", "/m?continue=x"),
+            "/m?continue=x" => {
+                Reply::new("303 See Other", "").header("Location", "/@foo?cbrd=1&ucbcb=1")
+            }
+            _ => Reply::new("200 OK", PAGE),
         });
 
         assert_eq!(resolve(&base, HANDLE).unwrap().as_str(), ID);
@@ -320,7 +268,8 @@ mod tests {
 
     #[test]
     fn test_unknown_name_is_not_found() {
-        let (base, _requests) = serve(|_| ("404 Not Found", None, "404 Not Found".to_string()));
+        let (base, _requests) =
+            test_server::serve(|_| Reply::new("404 Not Found", "404 Not Found"));
 
         let error = resolve(&base, HANDLE).unwrap_err();
 
@@ -335,7 +284,7 @@ mod tests {
             ("429 Too Many Requests", "HTTP 429"),
         ] {
             // The page is ignored even if it holds an id.
-            let (base, _requests) = serve(move |_| (status, None, PAGE.to_string()));
+            let (base, _requests) = test_server::serve(move |_| Reply::new(status, PAGE));
 
             assert_network(&resolve(&base, HANDLE).unwrap_err(), detail);
         }
@@ -343,9 +292,8 @@ mod tests {
 
     #[test]
     fn test_slow_response_is_a_network_error() {
-        let (base, _requests) = serve_after(Duration::from_millis(1500), |_| {
-            ("200 OK", None, PAGE.to_string())
-        });
+        let (base, _requests) =
+            test_server::serve(|_| Reply::new("200 OK", PAGE).delayed(Duration::from_millis(1500)));
         let config = FetchConfig {
             total_timeout: Some(Duration::from_millis(200)),
             ..test_config()
@@ -364,7 +312,7 @@ mod tests {
             "",
             r#"<script>var a = {"browseId":"UCdecoyBrowseIdChannel01","channelId":"UCdecoyChannelIdKey00001"};</script>"#,
         ] {
-            let (base, _requests) = serve(move |_| ("200 OK", None, body.to_string()));
+            let (base, _requests) = test_server::serve(move |_| Reply::new("200 OK", body));
 
             assert_not_found_with_hint(&resolve(&base, HANDLE).unwrap_err());
         }
@@ -372,7 +320,7 @@ mod tests {
 
     #[test]
     fn test_oversized_page_is_a_network_error() {
-        let (base, _requests) = serve(|_| ("200 OK", None, PAGE.to_string()));
+        let (base, _requests) = test_server::serve(|_| Reply::new("200 OK", PAGE));
         let config = FetchConfig {
             max_body_bytes: 64,
             ..test_config()
@@ -467,9 +415,9 @@ mod tests {
 
         /// Resolve a handle whose page is the given fixture.
         fn resolve_fixture(name: &'static str) -> Result<ChannelId, MetroError> {
-            let (base, _requests) = serve(move |_| {
+            let (base, _requests) = test_server::serve(move |_| {
                 let body = test_utils::load_fixture(name).unwrap();
-                ("200 OK", None, String::from_utf8(body).unwrap())
+                Reply::new("200 OK", String::from_utf8(body).unwrap())
             });
             resolve(&base, HANDLE)
         }

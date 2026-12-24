@@ -32,6 +32,8 @@ pub mod store;
 pub mod url;
 pub mod youtube;
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_server;
 #[cfg(feature = "test-utils")]
 pub mod test_utils;
 

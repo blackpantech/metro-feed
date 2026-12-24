@@ -352,19 +352,13 @@ mod tests {
 mod end_to_end_tests {
     #[cfg(unix)]
     use std::os::unix::{self, ffi::OsStrExt};
-    use std::{
-        ffi::OsStr,
-        fs,
-        io::{BufRead, BufReader},
-        net::TcpListener,
-        path::Path,
-        thread,
-    };
+    use std::{ffi::OsStr, fs, path::Path};
 
     use metro_core::{
         db,
         interchange::{self, ImportFormat},
         store::feeds,
+        test_server::{self, Reply},
         test_utils::{self, TempPath},
     };
     use serde_json::Value;
@@ -454,32 +448,13 @@ mod end_to_end_tests {
         routes: Vec<(&'static str, &'static str, &'static str, String)>,
         connections: usize,
     ) -> String {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        thread::spawn(move || {
-            for stream in listener.incoming().take(connections) {
-                let Ok(mut stream) = stream else { return };
-                let mut reader = BufReader::new(&stream);
-                let mut request_line = String::new();
-                let _ = reader.read_line(&mut request_line);
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
+        let (base, _requests) = test_server::serve_times(connections, move |head| {
+            let path = test_server::request_path(head);
+            match routes.iter().find(|(route, _, _, _)| *route == path) {
+                Some((_, status, content_type, body)) => {
+                    Reply::new(status, body).header("Content-Type", *content_type)
                 }
-                let path = request_line.split_whitespace().nth(1).unwrap_or("");
-                let route = routes.iter().find(|(p, _, _, _)| *p == path);
-                let (status, content_type, body) = route.map_or(
-                    ("404 Not Found", "text/plain", ""),
-                    |(_, status, content_type, body)| (*status, *content_type, body.as_str()),
-                );
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                None => Reply::new("404 Not Found", ""),
             }
         });
         base

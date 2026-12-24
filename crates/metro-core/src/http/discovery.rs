@@ -355,18 +355,13 @@ fn is_alternate(token: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io::{BufRead, BufReader, Write},
-        net::TcpListener,
-        sync::{
-            Arc,
-            atomic::{AtomicUsize, Ordering},
-        },
-        thread,
-    };
+    use std::sync::mpsc::Receiver;
 
     use super::*;
-    use crate::http::client::FetchStatus;
+    use crate::{
+        http::client::FetchStatus,
+        test_server::{self, Reply},
+    };
 
     /// Wrap a fragment of markup in a minimal HTML document.
     fn document(head: &str) -> String {
@@ -523,43 +518,14 @@ mod tests {
         <item><title>One</title><link>/1</link><guid>g1</guid></item>\
         </channel></rss>";
 
-    /// Spawn a local HTTP server answering every request with `200 OK`, the
-    /// given `Content-Type`, an `ETag`, and `body`. Returns the base URL and
-    /// a counter of requests served.
-    fn serve(content_type: &'static str, body: &'static str) -> (String, Arc<AtomicUsize>) {
-        serve_status("200 OK", content_type, body)
-    }
-
-    /// [`serve`] with an explicit status line.
-    fn serve_status(
-        status: &'static str,
-        content_type: &'static str,
-        body: &'static str,
-    ) -> (String, Arc<AtomicUsize>) {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let served = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&served);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut reader = BufReader::new(&stream);
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                }
-                counter.fetch_add(1, Ordering::SeqCst);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nETag: \"v1\"\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
-        });
-        (base, served)
+    /// Serve `body` with `200 OK`, a `Content-Type` and an `ETag`. Returns the
+    /// base URL and the requests received.
+    fn serve(content_type: &'static str, body: &'static str) -> (String, Receiver<String>) {
+        test_server::serve(move |_| {
+            Reply::new("200 OK", body)
+                .header("Content-Type", content_type)
+                .header("ETag", "\"v1\"")
+        })
     }
 
     /// Discoverer with short timeouts so failing tests finish quickly.
@@ -569,10 +535,6 @@ mod tests {
             read_timeout: Duration::from_secs(2),
             ..discovery_config()
         })
-    }
-
-    fn served(counter: &AtomicUsize) -> usize {
-        counter.load(Ordering::SeqCst)
     }
 
     #[test]
@@ -598,7 +560,7 @@ mod tests {
             "application/octet-stream",
             "application/rss+xml",
         ] {
-            let (base, counter) = serve(content_type, RSS);
+            let (base, requests) = serve(content_type, RSS);
 
             let found = discoverer().discover(&format!("{base}/feed")).unwrap();
 
@@ -617,13 +579,13 @@ mod tests {
                 Some(format!("{base}/1").as_str())
             );
             assert_eq!(result.etag.as_deref(), Some("\"v1\""));
-            assert_eq!(served(&counter), 1, "{content_type}");
+            assert_eq!(requests.try_iter().count(), 1, "{content_type}");
         }
     }
 
     #[test]
     fn test_html_page_with_feed_link_is_discovered() {
-        let (base, counter) = serve(
+        let (base, requests) = serve(
             "text/html",
             "<html><head><link rel=\"alternate\" type=\"application/atom+xml\" \
              href=\"/atom.xml\"></head></html>",
@@ -632,12 +594,12 @@ mod tests {
         let found = discoverer().discover(&format!("{base}/")).unwrap();
 
         assert_eq!(found, Discovery::Link(format!("{base}/atom.xml")));
-        assert_eq!(served(&counter), 1);
+        assert_eq!(requests.try_iter().count(), 1);
     }
 
     #[test]
     fn test_html_page_without_feed_link_is_not_found() {
-        let (base, _counter) = serve("text/html", "<html><head></head><body>hi</body></html>");
+        let (base, _requests) = serve("text/html", "<html><head></head><body>hi</body></html>");
 
         let error = discoverer().discover(&base).unwrap_err();
 
@@ -649,19 +611,19 @@ mod tests {
     /// (exit 1); the same body served as anything else is "no feed found".
     #[test]
     fn test_broken_feed_keeps_parse_error() {
-        let (base, _counter) = serve("application/xml", "not a feed");
+        let (base, _requests) = serve("application/xml", "not a feed");
         let error = discoverer().discover(&base).unwrap_err();
         assert!(matches!(&error, MetroError::Generic(message) if message.contains("parse")));
         assert_eq!(error.exit_code(), 1);
 
-        let (base, _counter) = serve("text/plain", "not a feed");
+        let (base, _requests) = serve("text/plain", "not a feed");
         let error = discoverer().discover(&base).unwrap_err();
         assert_eq!(error.exit_code(), 3);
     }
 
     #[test]
     fn test_http_error_status_is_network_error() {
-        let (base, _counter) = serve_status("404 Not Found", "text/html", "missing");
+        let (base, _requests) = test_server::serve(|_| Reply::new("404 Not Found", "missing"));
 
         let error = discoverer().discover(&base).unwrap_err();
 
@@ -671,7 +633,7 @@ mod tests {
 
     #[test]
     fn test_discover_feed_url_returns_input_for_direct_feed() {
-        let (base, _counter) = serve("text/plain", RSS);
+        let (base, _requests) = serve("text/plain", RSS);
         let url = format!("{base}/feed.xml");
 
         assert_eq!(discover_feed_url(&format!(" {url} ")).unwrap(), url);
