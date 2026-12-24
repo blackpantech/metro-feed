@@ -1,11 +1,17 @@
-//! Types shared by the import parsers, the import engine and the frontends.
+//! Types shared by the import parsers, the import engine, the export and the
+//! frontends.
 //!
 //! A parser produces a [`ParsedImport`], the engine turns it into an
 //! [`ImportReport`]. The report is serializable, so frontends can emit it as
 //! is (`metro import --json`).
+//!
+//! An export goes the other way: the database is read into an [`ExportTree`],
+//! which a writer turns into a document, and the caller gets an
+//! [`ExportSummary`], serializable too.
 
 use std::str::FromStr;
 
+use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::{
@@ -182,6 +188,52 @@ impl ImportReport {
     }
 }
 
+/// The subscriptions to export, in the order they are written.
+///
+/// It holds everything a writer needs, including the date, so the same tree
+/// always gives the same document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportTree {
+    /// When the export was made.
+    pub created: Timestamp,
+    /// The feeds of the default folder. They are written outside of any
+    /// folder, which is also how an import recognizes them.
+    pub unsorted: Vec<ExportFeed>,
+    /// The other folders, without the empty ones.
+    pub folders: Vec<ExportFolder>,
+}
+
+/// A folder of an [`ExportTree`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportFolder {
+    /// The folder's name.
+    pub name: String,
+    /// Its feeds.
+    pub feeds: Vec<ExportFeed>,
+}
+
+/// A feed of an [`ExportTree`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportFeed {
+    /// The feed's title.
+    pub title: String,
+    /// Feed URL.
+    pub url: String,
+    /// URL of the feed's site, when known.
+    pub site_url: Option<String>,
+}
+
+/// What an export wrote.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ExportSummary {
+    /// Number of feeds, in any folder.
+    pub feeds: usize,
+    /// Number of folders in the document. `Unsorted` is not counted, since its
+    /// feeds are written outside of any folder, and neither are empty folders,
+    /// which are not exported.
+    pub folders: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -289,6 +341,19 @@ mod tests {
                     "reason": "no usable URL"
                 }]
             })
+        );
+    }
+
+    #[test]
+    fn test_export_summary_serializes_its_counts() {
+        let summary = ExportSummary {
+            feeds: 12,
+            folders: 3,
+        };
+
+        assert_eq!(
+            serde_json::to_value(summary).unwrap(),
+            json!({ "feeds": 12, "folders": 3 })
         );
     }
 

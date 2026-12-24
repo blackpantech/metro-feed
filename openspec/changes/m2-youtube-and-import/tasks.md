@@ -211,8 +211,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils interchange::`.
 - **Done when**: every export scenario passes, including the round trip.
 
-- [ ] 20.1 Implement `write_opml` (OPML 2.0, `head` title and RFC 822 `dateCreated`, `Unsorted` feeds top-level, non-empty folders in order, feeds by title then URL, `type="rss"`, XML-forbidden characters removed) — verify tests: structure, escaping of `&`, `<`, quotes and control characters re-parsed with `parse_opml`, empty database, byte-identical output across two runs with a fixed date, a failing writer → `Generic`
-- [ ] 20.2 Implement `export_feeds_opml(conn, writer) -> ExportSummary` reading through `store/` — verify the round trip into a fresh in-memory DB with `MockFetcher` (same URLs, titles, kinds, folders)
+- [x] 20.1 Implement `write_opml` (OPML 2.0, `head` title and RFC 822 `dateCreated`, `Unsorted` feeds top-level, non-empty folders in order, feeds by title then URL, `type="rss"`, XML-forbidden characters removed) — verify tests: structure, escaping of `&`, `<`, quotes and control characters re-parsed with `parse_opml`, empty database, byte-identical output across two runs with a fixed date, a failing writer → `Generic`
+- [x] 20.2 Implement `export_feeds_opml(conn, writer) -> ExportSummary` reading through `store/` — verify the round trip into a fresh in-memory DB with `MockFetcher` (same URLs, titles, kinds, folders)
 
 ## 21. `feat: adding the NewPipe import parser`
 

@@ -2,7 +2,8 @@
 //!
 //! [`parse_opml`] is permissive about the OPML dialect, because readers write
 //! many, and strict about the XML itself, because a damaged file must not
-//! turn into a silently partial import.
+//! turn into a silently partial import. [`write_opml`] writes the plainest
+//! OPML 2.0, see [Written documents](#written-documents).
 //!
 //! # Accepted dialect
 //!
@@ -76,21 +77,46 @@
 //! cannot drive the terminal the message is printed on.
 //!
 //! Nesting costs no call stack, so its depth is not limited.
+//!
+//! # Written documents
+//!
+//! The feeds without a folder come first, then one outline per folder around
+//! its feeds. Names and titles are written as both `text`, which OPML 2.0
+//! requires, and `title`, which some readers prefer. Every feed has
+//! `type="rss"`, whatever its real format: other readers expect it, and find
+//! out the format when they fetch the feed.
+//!
+//! [`parse_opml`] gives back the same texts, line breaks and tabs included,
+//! except for what XML or the reader cannot take:
+//!
+//! - Characters that XML forbids, even escaped, are removed. Two folder names
+//!   that only differ by such characters become the same folder.
+//! - A folder name with nothing else in it is replaced by
+//!   [`UNNAMED_FOLDER`], because the feeds of a folder with a blank name
+//!   cannot be imported. A feed title left blank stays so: an import then uses
+//!   the title the feed declares.
+//! - A folder name longer than [`MAX_FOLDER_NAME_BYTES`] is written in full, so
+//!   that other readers get it, but [`parse_opml`] refuses the document.
 
-use std::fmt::Display;
+use std::{
+    fmt::Display,
+    io::{self, Write},
+};
 
+use jiff::fmt::rfc2822::DateTimePrinter;
 use quick_xml::{
     XmlVersion,
     escape::{self, EscapeError},
-    events::{BytesPI, BytesRef, BytesStart, Event, attributes::AttrError},
+    events::{BytesDecl, BytesPI, BytesRef, BytesStart, BytesText, Event, attributes::AttrError},
     reader::Reader,
+    writer::Writer,
 };
 
 use crate::{
     MetroError,
     interchange::{
         formats::text,
-        model::{ImportItem, ItemFailure, ParsedImport},
+        model::{ExportFeed, ExportFolder, ExportTree, ImportItem, ItemFailure, ParsedImport},
     },
 };
 
@@ -106,6 +132,13 @@ use crate::{
 /// become the same folder. A folder without feeds is not checked: its name is
 /// never copied, and some outlines without feeds are long notes.
 const MAX_FOLDER_NAME_BYTES: usize = 1_000;
+
+/// Title of the written documents.
+const DOCUMENT_TITLE: &str = "Metro subscriptions";
+
+/// Name written for a folder whose own name is blank once the characters XML
+/// forbids are removed.
+const UNNAMED_FOLDER: &str = "Unnamed folder";
 
 /// Read the subscriptions of an OPML file.
 ///
@@ -611,8 +644,113 @@ impl OutlineAttributes {
     }
 }
 
+/// Write subscriptions as an OPML 2.0 document.
+///
+/// The module documentation describes the document. Feeds and folders are
+/// written in the order of `tree`, and the same tree always gives the same
+/// bytes.
+///
+/// The document is built in memory first, then written and flushed, so an
+/// error of a buffered `out` is reported here rather than lost.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Generic`] if writing to `out` fails, which may leave
+/// a part of the document in it, or if the date has no RFC 822 form (a year
+/// before 0).
+pub fn write_opml(tree: &ExportTree, out: &mut dyn Write) -> Result<(), MetroError> {
+    // The RFC 9110 form is an RFC 822 date that says `GMT`, where the RFC 2822
+    // one has the `-0000` offset, which older parsers may not know.
+    let created = DateTimePrinter::new()
+        .timestamp_to_rfc9110_string(&tree.created)
+        .map_err(|error| MetroError::Generic(format!("cannot write the export date: {error}")))?;
+
+    render_document(tree, &created)
+        .and_then(|document| {
+            out.write_all(&document)?;
+            out.flush()
+        })
+        .map_err(|error| MetroError::Generic(format!("cannot write the OPML document: {error}")))
+}
+
+/// Build the bytes of the document, `created` being its formatted date.
+fn render_document(tree: &ExportTree, created: &str) -> io::Result<Vec<u8>> {
+    let mut xml = Writer::new_with_indent(Vec::new(), b' ', 2);
+    xml.write_event(Event::Decl(BytesDecl::new("1.0", Some("UTF-8"), None)))?;
+    xml.create_element("opml")
+        .with_attribute(("version", "2.0"))
+        .write_inner_content(|xml| {
+            xml.create_element("head").write_inner_content(|xml| {
+                xml.create_element("title")
+                    .write_text_content(BytesText::new(DOCUMENT_TITLE))?;
+                xml.create_element("dateCreated")
+                    .write_text_content(BytesText::new(created))?;
+                Ok(())
+            })?;
+            xml.create_element("body").write_inner_content(|xml| {
+                write_feeds(xml, &tree.unsorted)?;
+                tree.folders
+                    .iter()
+                    .try_for_each(|folder| write_folder(xml, folder))
+            })?;
+            Ok(())
+        })?;
+
+    let mut document = xml.into_inner();
+    document.push(b'\n');
+    Ok(document)
+}
+
+/// Write the outline of a folder, with its feeds inside.
+fn write_folder(xml: &mut Writer<Vec<u8>>, folder: &ExportFolder) -> io::Result<()> {
+    let name = remove_forbidden(&folder.name);
+    let name = if name.trim().is_empty() {
+        UNNAMED_FOLDER
+    } else {
+        &name
+    };
+    xml.create_element("outline")
+        .with_attributes([("text", name), ("title", name)])
+        .write_inner_content(|xml| write_feeds(xml, &folder.feeds))?;
+    Ok(())
+}
+
+/// Write one outline per feed.
+fn write_feeds(xml: &mut Writer<Vec<u8>>, feeds: &[ExportFeed]) -> io::Result<()> {
+    for feed in feeds {
+        let title = remove_forbidden(&feed.title);
+        let url = remove_forbidden(&feed.url);
+        let site_url = feed.site_url.as_deref().map(remove_forbidden);
+
+        // `quick-xml` escapes the values, including line breaks and tabs,
+        // which XML would otherwise turn into spaces.
+        xml.create_element("outline")
+            .with_attributes([
+                ("type", "rss"),
+                ("text", &title),
+                ("title", &title),
+                ("xmlUrl", &url),
+            ])
+            .with_attributes(site_url.as_deref().map(|url| ("htmlUrl", url)))
+            .write_empty()?;
+    }
+    Ok(())
+}
+
+/// Remove the characters XML forbids. Titles are remote text, so they can hold
+/// any character, and a character reference (`&#1;`) is forbidden as well.
+fn remove_forbidden(text: &str) -> String {
+    text.chars()
+        .filter(|character| is_xml_character(*character))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::io::BufWriter;
+
+    use jiff::Timestamp;
+
     use super::*;
     use crate::interchange::formats::text::UTF8_BOM;
 
@@ -1295,6 +1433,186 @@ mod tests {
         let text = r#"<opml><body><outline xmlUrl="u"/>"#;
         assert_rejected(text.as_bytes(), text.len(), "before 2 of its elements");
     }
+
+    // -----------------------------------------------------------------------
+    // Writer
+    // -----------------------------------------------------------------------
+
+    /// A tree created on 2 January 2026.
+    fn tree(unsorted: Vec<ExportFeed>, folders: Vec<ExportFolder>) -> ExportTree {
+        ExportTree {
+            created: Timestamp::from_second(1_767_312_000).unwrap(),
+            unsorted,
+            folders,
+        }
+    }
+
+    fn feed(title: &str, url: &str) -> ExportFeed {
+        ExportFeed {
+            title: title.to_string(),
+            url: url.to_string(),
+            site_url: None,
+        }
+    }
+
+    fn folder(name: &str, feeds: Vec<ExportFeed>) -> ExportFolder {
+        ExportFolder {
+            name: name.to_string(),
+            feeds,
+        }
+    }
+
+    fn write(tree: &ExportTree) -> String {
+        let mut bytes = Vec::new();
+        write_opml(tree, &mut bytes).unwrap();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// Write one feed called `text` in a folder called `text`, and read both
+    /// names back.
+    fn reread(text: &str) -> (String, String) {
+        let document = write(&tree(
+            Vec::new(),
+            vec![folder(text, vec![feed(text, "https://example.com/rss")])],
+        ));
+        let mut items = items(&document);
+        assert_eq!(items.len(), 1, "{document}");
+        let (_, title, folder) = items.remove(0);
+        (title.unwrap(), folder.unwrap())
+    }
+
+    #[test]
+    fn test_written_document() {
+        let tree = tree(
+            vec![ExportFeed {
+                site_url: Some("https://news.example.com/?a=1&b=2".to_string()),
+                ..feed("News", "https://news.example.com/rss?a=1&b=2")
+            }],
+            vec![
+                folder(
+                    "R&D",
+                    vec![
+                        feed("\"Quoted\" <b>", "https://a.example.com/rss"),
+                        feed("It's", "https://b.example.com/rss"),
+                    ],
+                ),
+                folder("Tech", vec![feed("Blog", "https://c.example.com/rss")]),
+            ],
+        );
+
+        assert_eq!(
+            write(&tree),
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0">
+  <head>
+    <title>Metro subscriptions</title>
+    <dateCreated>Fri, 02 Jan 2026 00:00:00 GMT</dateCreated>
+  </head>
+  <body>
+    <outline type="rss" text="News" title="News" xmlUrl="https://news.example.com/rss?a=1&amp;b=2" htmlUrl="https://news.example.com/?a=1&amp;b=2"/>
+    <outline text="R&amp;D" title="R&amp;D">
+      <outline type="rss" text="&quot;Quoted&quot; &lt;b&gt;" title="&quot;Quoted&quot; &lt;b&gt;" xmlUrl="https://a.example.com/rss"/>
+      <outline type="rss" text="It&apos;s" title="It&apos;s" xmlUrl="https://b.example.com/rss"/>
+    </outline>
+    <outline text="Tech" title="Tech">
+      <outline type="rss" text="Blog" title="Blog" xmlUrl="https://c.example.com/rss"/>
+    </outline>
+  </body>
+</opml>
+"#
+        );
+    }
+
+    #[test]
+    fn test_empty_tree_is_a_document_with_an_empty_body() {
+        let document = write(&tree(Vec::new(), Vec::new()));
+
+        assert!(
+            document.contains("  <body>\n  </body>\n</opml>"),
+            "{document}"
+        );
+        assert_eq!(items(&document), []);
+    }
+
+    #[test]
+    fn test_written_text_is_read_back_unchanged() {
+        for text in [
+            "Q & A: \"Why?\" — it's <here> ]]>",
+            "&amp; &#10; &lt;",
+            "two\nlines\r\nand\ta tab",
+            "  spaces   kept ",
+            "Café 日本 🚇 \u{7f}\u{85}\u{a0}\u{2028}\u{feff}\u{fffd}",
+        ] {
+            assert_eq!(reread(text), (text.to_string(), text.to_string()));
+        }
+    }
+
+    #[test]
+    fn test_forbidden_characters_are_removed() {
+        for (text, expected) in [
+            ("\0a\u{1}b\u{8}c\u{b}\u{c}\u{e}d\u{1f}", "abcd"),
+            ("\u{1b}[31mRed\u{1b}[0m", "[31mRed[0m"),
+            ("a\u{fffe}b\u{ffff}", "ab"),
+        ] {
+            assert_eq!(reread(text), (expected.to_string(), expected.to_string()));
+        }
+    }
+
+    /// The feeds of a folder with a blank name could not be imported, while a
+    /// blank title is replaced by the one the feed declares.
+    #[test]
+    fn test_only_folder_names_left_blank_are_replaced() {
+        for text in ["\u{1}\u{2}", "\u{1} \u{2}"] {
+            let (title, folder) = reread(text);
+            assert_eq!(title.trim(), "");
+            assert_eq!(folder, UNNAMED_FOLDER);
+        }
+    }
+
+    /// Cutting the name could merge two folders, so only Metro's own import
+    /// suffers from its limit.
+    #[test]
+    fn test_overlong_folder_name_is_written_in_full() {
+        let name = "a".repeat(MAX_FOLDER_NAME_BYTES + 1);
+        let document = write(&tree(
+            Vec::new(),
+            vec![folder(&name, vec![feed("Blog", "https://example.com/rss")])],
+        ));
+
+        assert!(document.contains(&format!(r#"text="{name}""#)));
+        assert!(parse_opml(document.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn test_write_failure_is_a_generic_error() {
+        let tree = tree(vec![feed("Blog", "https://example.com/rss")], Vec::new());
+        let mut space = [0; 100];
+
+        let mut full = space.as_mut_slice();
+        let write_error = write_opml(&tree, &mut full).unwrap_err();
+        // Here, only the final flush meets the lack of space.
+        let mut buffered = BufWriter::with_capacity(10_000, space.as_mut_slice());
+        let flush_error = write_opml(&tree, &mut buffered).unwrap_err();
+
+        for error in [write_error, flush_error] {
+            assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
+            assert!(error.to_string().contains("cannot write"), "{error}");
+        }
+    }
+
+    #[test]
+    fn test_date_without_rfc_822_form_is_a_generic_error() {
+        let tree = ExportTree {
+            created: Timestamp::MIN,
+            ..tree(Vec::new(), Vec::new())
+        };
+        let mut bytes = Vec::new();
+
+        let error = write_opml(&tree, &mut bytes).unwrap_err();
+
+        assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
+        assert_eq!(bytes, Vec::<u8>::new());
+    }
 }
 
 /// Tests on the shared OPML files, alone and through the import engine.
@@ -1502,5 +1820,125 @@ mod fixture_tests {
         );
         assert!(report.failed[1].reason.contains("only http and https"));
         assert_eq!(report.exit_status().unwrap_err().exit_code(), 5);
+    }
+}
+
+/// Exports read back through the import engine. They are here, and not next to
+/// the export, because the reader and the writer have to agree.
+#[cfg(all(test, feature = "test-utils"))]
+mod round_trip_tests {
+    use rusqlite::Connection;
+
+    use super::*;
+    use crate::{
+        feed_sync::test_support::{self, MockFetcher},
+        http::client::FetchResult,
+        interchange::{self, ExportSummary, ImportOptions},
+        models::{FeedKind, FolderKind},
+        store::{feeds, folders},
+    };
+
+    const CHANNEL_FEED: &str =
+        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+
+    /// Answer any URL with a feed whose format depends on the URL.
+    fn serve(url: &str) -> FetchResult {
+        let kind = if url.contains("atom") || url.contains("youtube") {
+            FeedKind::Atom
+        } else if url.contains("json") {
+            FeedKind::Json
+        } else {
+            FeedKind::Rss
+        };
+        test_support::modified(
+            kind,
+            Some("Declared Title"),
+            None,
+            vec![test_support::entry(&format!("{url}#1"), None)],
+        )
+    }
+
+    fn import(conn: &mut Connection, parsed: ParsedImport) {
+        let fetcher = MockFetcher::new(|url, _, _| Ok(serve(url)));
+        let options = ImportOptions::default();
+        let report = interchange::import_feeds(conn, &fetcher, parsed, &options, None).unwrap();
+        assert_eq!(report.failed, []);
+        assert_eq!(report.skipped, []);
+    }
+
+    /// URL, title, kind and folder of every feed.
+    fn subscriptions(conn: &Connection) -> Vec<(String, String, FeedKind, String)> {
+        feeds::list_feeds(conn, None)
+            .unwrap()
+            .into_iter()
+            .map(|feed| {
+                let info = feeds::get_feed_info(conn, feed.id).unwrap();
+                (info.url, info.title, info.kind, info.folder_name)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn test_export_imports_into_the_same_subscriptions() {
+        let items = [
+            (
+                "https://rss.example.com/feed?a=1&b=2",
+                "Q & A: <\"it's\">",
+                None,
+            ),
+            (
+                "https://atom.example.com/feed",
+                "Two\nlines\tand a tab",
+                None,
+            ),
+            (
+                "https://json.example.com/feed",
+                "Café 日本 🚇",
+                Some("Tech"),
+            ),
+            (CHANNEL_FEED, "A channel", Some("Vidéos & <co>")),
+            ("https://tab.example.com/feed", "tech", Some("With\ttab")),
+        ];
+        let mut original = test_support::test_conn();
+        import(
+            &mut original,
+            ParsedImport {
+                items: items
+                    .into_iter()
+                    .map(|(url, title, folder)| ImportItem {
+                        url: url.to_string(),
+                        title: Some(title.to_string()),
+                        folder: folder.map(str::to_string),
+                    })
+                    .collect(),
+                failures: Vec::new(),
+            },
+        );
+        folders::create_folder(&mut original, "Empty", FolderKind::Feeds).unwrap();
+
+        let mut document = Vec::new();
+        let summary = interchange::export_feeds_opml(&mut original, &mut document).unwrap();
+        let mut copy = test_support::test_conn();
+        import(&mut copy, parse_opml(&document).unwrap());
+
+        assert_eq!(
+            summary,
+            ExportSummary {
+                feeds: 5,
+                folders: 3
+            }
+        );
+        let expected = subscriptions(&original);
+        assert_eq!(expected.len(), 5);
+        let kinds: Vec<FeedKind> = expected.iter().map(|(_, _, kind, _)| *kind).collect();
+        for kind in [
+            FeedKind::Rss,
+            FeedKind::Atom,
+            FeedKind::Json,
+            FeedKind::Youtube,
+        ] {
+            assert!(kinds.contains(&kind), "{kind:?}");
+        }
+        assert_eq!(subscriptions(&copy), expected);
     }
 }
