@@ -85,7 +85,7 @@ use std::time::Duration;
 use scraper::{Html, Selector};
 
 use crate::{
-    MetroError,
+    MetroError, html,
     http::client::{FetchConfig, FetchResult, FetchedDocument, Fetcher, NotAFeed},
     url,
 };
@@ -222,15 +222,15 @@ fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery,
         Err(failure) => failure,
     };
 
-    let html = String::from_utf8_lossy(&document.body);
-    if let Some(feed_url) = find_feed_url(&html, &document.final_url)? {
+    let page = String::from_utf8_lossy(&document.body);
+    if let Some(feed_url) = find_feed_url(&page, &document.final_url)? {
         return Ok(Discovery::Link(feed_url));
     }
 
     if document
         .content_type
         .as_deref()
-        .is_some_and(|value| matches_media_type(value, FEED_CONTENT_TYPES))
+        .is_some_and(|value| html::matches_media_type(value, FEED_CONTENT_TYPES))
     {
         // The server claims a feed but sent something unparsable: report the
         // parse error rather than a misleading "no feed found".
@@ -242,17 +242,6 @@ fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery,
     )))
 }
 
-/// Return `true` when a media type matches one of `supported`.
-///
-/// Parameters such as `; charset=utf-8` are ignored and the comparison is
-/// case-insensitive, matching how HTTP media types are compared.
-fn matches_media_type(value: &str, supported: &[&str]) -> bool {
-    let media_type = value.split(';').next().map_or("", str::trim);
-    supported
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(media_type))
-}
-
 /// Find the first valid feed link in an HTML document.
 ///
 /// `base_url` is used to resolve relative `href` values. Returns `Ok(None)`
@@ -262,26 +251,23 @@ fn matches_media_type(value: &str, supported: &[&str]) -> bool {
 ///
 /// Returns [`MetroError::Usage`] if `base_url` is not an absolute `http(s)`
 /// URL and [`MetroError::Generic`] if the `link` selector cannot be built.
-fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroError> {
+fn find_feed_url(page: &str, base_url: &str) -> Result<Option<String>, MetroError> {
     let base = url::parse_http_url(base_url)?;
     let selector = Selector::parse("link")
         .map_err(|error| MetroError::Generic(format!("failed to build HTML selector: {error}")))?;
-    let document = Html::parse_document(html);
+    let document = Html::parse_document(page);
 
     for element in document.select(&selector) {
         let value = element.value();
 
-        let has_alternate_rel = value
-            .attr("rel")
-            .is_some_and(|rel| rel.split_ascii_whitespace().any(is_alternate));
-        if !has_alternate_rel {
+        if !html::has_token(value, "rel", "alternate") {
             continue;
         }
 
         let Some(link_type) = value.attr("type") else {
             continue;
         };
-        if !matches_media_type(link_type, FEED_LINK_TYPES) {
+        if !html::matches_media_type(link_type, FEED_LINK_TYPES) {
             continue;
         }
 
@@ -310,11 +296,6 @@ fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroErro
     }
 
     Ok(None)
-}
-
-/// Return `true` when a `rel` token is the `alternate` keyword.
-fn is_alternate(token: &str) -> bool {
-    token.eq_ignore_ascii_case("alternate")
 }
 
 #[cfg(test)]
@@ -451,27 +432,39 @@ mod tests {
     }
 
     #[test]
-    fn test_matches_media_type() {
-        assert!(matches_media_type("application/rss+xml", FEED_LINK_TYPES));
-        assert!(matches_media_type(
+    fn test_feed_link_types() {
+        assert!(html::matches_media_type(
+            "application/rss+xml",
+            FEED_LINK_TYPES
+        ));
+        assert!(html::matches_media_type(
             " application/atom+xml ; charset=utf-8",
             FEED_LINK_TYPES
         ));
-        assert!(matches_media_type("application/feed+json", FEED_LINK_TYPES));
-        assert!(!matches_media_type("text/html", FEED_LINK_TYPES));
-        assert!(!matches_media_type("application/json", FEED_LINK_TYPES));
+        assert!(html::matches_media_type(
+            "application/feed+json",
+            FEED_LINK_TYPES
+        ));
+        assert!(!html::matches_media_type("text/html", FEED_LINK_TYPES));
+        assert!(!html::matches_media_type(
+            "application/json",
+            FEED_LINK_TYPES
+        ));
     }
 
     #[test]
     fn test_feed_content_types() {
-        assert!(matches_media_type(
+        assert!(html::matches_media_type(
             "application/rss+xml; charset=utf-8",
             FEED_CONTENT_TYPES
         ));
-        assert!(matches_media_type("application/json", FEED_CONTENT_TYPES));
-        assert!(matches_media_type("text/xml", FEED_CONTENT_TYPES));
-        assert!(!matches_media_type("text/html", FEED_CONTENT_TYPES));
-        assert!(!matches_media_type(
+        assert!(html::matches_media_type(
+            "application/json",
+            FEED_CONTENT_TYPES
+        ));
+        assert!(html::matches_media_type("text/xml", FEED_CONTENT_TYPES));
+        assert!(!html::matches_media_type("text/html", FEED_CONTENT_TYPES));
+        assert!(!html::matches_media_type(
             "application/xhtml+xml",
             FEED_CONTENT_TYPES
         ));

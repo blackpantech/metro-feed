@@ -40,6 +40,7 @@ use super::{
     feed_url,
     input::{self, YoutubeInput},
 };
+use crate::html;
 
 /// Media type of the link to the channel feed.
 const RSS_MEDIA_TYPE: &str = "application/rss+xml";
@@ -52,8 +53,8 @@ const EXTERNAL_ID_KEY: &str = r#""externalId":""#;
 /// The markers and their order are documented at the module level. Returns
 /// `None` when no marker holds a valid id, as on a consent page.
 #[must_use]
-pub fn extract_channel_id(html: &str) -> Option<ChannelId> {
-    let document = Html::parse_document(html);
+pub fn extract_channel_id(page: &str) -> Option<ChannelId> {
+    let document = Html::parse_document(page);
     let find = |marker: fn(&Element) -> Option<ChannelId>| {
         document
             .tree
@@ -66,12 +67,12 @@ pub fn extract_channel_id(html: &str) -> Option<ChannelId> {
     find(canonical_link_id)
         .or_else(|| find(identifier_meta_id))
         .or_else(|| find(rss_link_id))
-        .or_else(|| external_id(html))
+        .or_else(|| external_id(page))
 }
 
 /// The id in a canonical link to a channel page.
 fn canonical_link_id(element: &Element) -> Option<ChannelId> {
-    if element.name() != "link" || !has_token(element, "rel", "canonical") {
+    if element.name() != "link" || !html::has_token(element, "rel", "canonical") {
         return None;
     }
     // A canonical link to a handle page is valid too, but holds no id.
@@ -83,7 +84,7 @@ fn canonical_link_id(element: &Element) -> Option<ChannelId> {
 
 /// The id in an `itemprop="identifier"` meta.
 fn identifier_meta_id(element: &Element) -> Option<ChannelId> {
-    if element.name() != "meta" || !has_token(element, "itemprop", "identifier") {
+    if element.name() != "meta" || !html::has_token(element, "itemprop", "identifier") {
         return None;
     }
     element.attr("content")?.parse().ok()
@@ -93,8 +94,8 @@ fn identifier_meta_id(element: &Element) -> Option<ChannelId> {
 fn rss_link_id(element: &Element) -> Option<ChannelId> {
     let is_rss = element
         .attr("type")
-        .is_some_and(|value| value.eq_ignore_ascii_case(RSS_MEDIA_TYPE));
-    if element.name() != "link" || !has_token(element, "rel", "alternate") || !is_rss {
+        .is_some_and(|value| html::matches_media_type(value, &[RSS_MEDIA_TYPE]));
+    if element.name() != "link" || !html::has_token(element, "rel", "alternate") || !is_rss {
         return None;
     }
     feed_url::channel_id_from_feed_url(element.attr("href")?)
@@ -104,19 +105,10 @@ fn rss_link_id(element: &Element) -> Option<ChannelId> {
 ///
 /// A plain text scan: the JSON is embedded in a script, and parsing megabytes
 /// of undocumented structure to reach one key would only add ways to fail.
-fn external_id(html: &str) -> Option<ChannelId> {
-    html.split(EXTERNAL_ID_KEY)
+fn external_id(page: &str) -> Option<ChannelId> {
+    page.split(EXTERNAL_ID_KEY)
         .skip(1)
         .find_map(|rest| rest.split_once('"')?.0.parse().ok())
-}
-
-/// Return `true` when a space-separated attribute contains `token`.
-fn has_token(element: &Element, attribute: &str, token: &str) -> bool {
-    element.attr(attribute).is_some_and(|value| {
-        value
-            .split_ascii_whitespace()
-            .any(|candidate| candidate.eq_ignore_ascii_case(token))
-    })
 }
 
 #[cfg(test)]
@@ -221,7 +213,7 @@ mod tests {
         // `&amp;` is decoded by the HTML parser.
         assert_eq!(
             extract(&[
-                r#"<link rel="alternate" type="Application/RSS+XML" href="https://www.youtube.com/feeds/videos.xml?a=1&amp;channel_id=UCrssAlternateChannel001">"#
+                r#"<link rel="alternate" type="Application/RSS+XML; charset=utf-8" href="https://www.youtube.com/feeds/videos.xml?a=1&amp;channel_id=UCrssAlternateChannel001">"#
             ])
             .as_deref(),
             Some("UCrssAlternateChannel001")

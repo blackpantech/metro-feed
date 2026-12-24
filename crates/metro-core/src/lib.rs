@@ -24,6 +24,7 @@ pub mod config;
 pub mod db;
 pub mod error;
 pub mod feed_sync;
+mod html;
 pub mod http;
 pub mod interchange;
 pub mod models;
