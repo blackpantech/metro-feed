@@ -30,11 +30,13 @@
 //!
 //! # `feeds add`
 //!
-//! Delegates to `metro_core::feed_sync::subscribe_url`, which validates the
-//! input, reports an already-subscribed URL without network access, then
-//! requests the URL once and classifies the response by its body, whatever
-//! its `Content-Type`: a feed is stored from that very response (one
-//! request), a homepage's advertised feed is fetched next (two requests).
+//! Delegates to `metro_core::feed_sync::subscribe_url`, which routes
+//! `YouTube` channel input to the channel's feed (its module docs describe
+//! that path). For any other input, it validates the input, reports an
+//! already-subscribed URL without network access, then requests the URL once
+//! and classifies the response by its body, whatever its `Content-Type`: a
+//! feed is stored from that very response (one request), a homepage's
+//! advertised feed is fetched next (two requests).
 //! Either way the feed is stored with its real kind, title, site URL,
 //! validators and initial entries in one transaction.
 //! Nothing is written when anything fails. `--dry-run` performs discovery and
@@ -42,8 +44,9 @@
 //! the default `Unsorted` folder). A duplicate is not an error (exit 0): the
 //! existing feed and the folder it lives in are reported.
 //!
-//! The network is injected ([`FeedDiscoverer`] / [`FeedFetcher`]) so tests
-//! never leave the machine; [`run`] wires the production implementations.
+//! The network is injected ([`FeedDiscoverer`] / [`ChannelResolver`] /
+//! [`FeedFetcher`]) so tests never leave the machine; [`run`] wires the
+//! production implementations.
 //!
 //! # Batch commands
 //!
@@ -90,6 +93,7 @@ use metro_core::{
     http::{
         client::Fetcher,
         discovery::{FeedDiscoverer, HttpDiscoverer},
+        youtube::{ChannelResolver, HttpChannelResolver},
     },
     models::{Feed, FeedId, Folder, FolderId, FolderKind},
     store::{
@@ -225,6 +229,7 @@ pub fn run(
             conn,
             output,
             &HttpDiscoverer::default(),
+            &HttpChannelResolver::default(),
             &Fetcher::default(),
         ),
         FeedsCommand::List { folder } => list(conn, output, folder.as_deref()),
@@ -235,13 +240,14 @@ pub fn run(
     }
 }
 
-/// `feeds add`: autodiscovery + subscribe-time fetch, through injected
-/// network implementations.
-fn add<D: FeedDiscoverer, F: FeedFetcher>(
+/// `feeds add`: channel resolution or autodiscovery, then the subscribe-time
+/// fetch, through injected network implementations.
+fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
     args: &AddArgs,
     conn: &mut Connection,
     output: &mut Output<'_>,
     discoverer: &D,
+    resolver: &R,
     fetcher: &F,
 ) -> Result<(), MetroError> {
     // Resolve the folder name first: an unknown folder fails before any
@@ -255,6 +261,7 @@ fn add<D: FeedDiscoverer, F: FeedFetcher>(
     let outcome = feed_sync::subscribe_url(
         conn,
         discoverer,
+        resolver,
         fetcher,
         &args.url,
         args.title.as_deref(),
@@ -600,6 +607,7 @@ mod command_tests {
         },
         models::FeedKind,
         parse::{FeedMetadata, FetchedEntry},
+        youtube::{ChannelId, ChannelPage},
     };
     use serde_json::Value;
 
@@ -662,6 +670,16 @@ mod command_tests {
         }
     }
 
+    /// Channel resolver for tests without `YouTube` input: any call fails the
+    /// test.
+    struct UnusedResolver;
+
+    impl ChannelResolver for UnusedResolver {
+        fn resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
+            panic!("unexpected channel resolution: {page:?}")
+        }
+    }
+
     /// An Atom `200` result titled "Atom Blog" with two entries whose guids
     /// derive from the feed URL. Dedup is scoped per feed, so the URL prefix
     /// is not required; it only keeps entries of different feeds distinct.
@@ -714,6 +732,7 @@ mod command_tests {
             conn,
             &mut Output::new(&mut buf, format),
             fetcher,
+            &UnusedResolver,
             fetcher,
         )?;
         Ok(String::from_utf8(buf).unwrap())

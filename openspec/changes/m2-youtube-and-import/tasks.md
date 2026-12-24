@@ -136,8 +136,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils feed_sync::`; `cargo test -p metro-cli --features test-utils`.
 - **Done when**: every scenario of the requirement passes with request counts asserted, and the existing subscribe tests pass.
 
-- [ ] 13.1 Add the resolver parameter and the `classify_input` routing (unsupported → `Usage`; channel id → canonical URL through `subscribe_feed`; handle / legacy name → validate title and folder, resolve, then `subscribe_feed`; otherwise the existing path); update the `//!` flow docs — verify tests with `MockResolver` and `MockFetcher`: `UC…` (no resolver call, one fetch, kind `youtube`), `@handle` (one resolve, one fetch), duplicate id (zero requests), duplicate handle (one resolve, no fetch), watch URL (zero requests), resolver `NotFound` / `Network` returned unchanged, fetch failure after resolve writes nothing, bad folder with a handle fails before resolving, dry run writes nothing, explicit title wins
-- [ ] 13.2 Update the CLI call site to the new signature so the workspace builds — verify `cargo build --workspace` and the existing `metro-cli` tests
+- [x] 13.1 Add the resolver parameter and the `classify_input` routing (unsupported → `Usage`; channel id → canonical URL through `subscribe_feed`; handle / legacy name → validate title and folder, resolve, then `subscribe_feed`; otherwise the existing path); update the `//!` flow docs — verify tests with `MockResolver` and `MockFetcher`: `UC…` (no resolver call, one fetch, kind `youtube`), `@handle` (one resolve, one fetch), duplicate id (zero requests), duplicate handle (one resolve, no fetch), watch URL (zero requests), resolver `NotFound` / `Network` returned unchanged, fetch failure after resolve writes nothing, bad folder with a handle fails before resolving, dry run writes nothing, explicit title wins
+- [x] 13.2 Update the CLI call site to the new signature so the workspace builds — verify `cargo build --workspace` and the existing `metro-cli` tests
 
 ## 14. `feat: accepting YouTube channels in feeds add`
 

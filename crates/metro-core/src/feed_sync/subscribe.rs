@@ -2,9 +2,10 @@
 //! so the real kind and title are stored at once and dead URLs fail fast.
 //!
 //! [`subscribe_feed`] subscribes to a known feed URL; `metro feeds add` goes
-//! through [`subscribe_url`], which adds autodiscovery and shares the same
-//! storage steps. Unlike the network-free [`crate::store::feeds::add_feed`], both
-//! fetch the feed **before** writing anything, so:
+//! through [`subscribe_url`], which adds `YouTube` channel input and
+//! autodiscovery, and shares the same storage steps. Unlike the network-free
+//! [`crate::store::feeds::add_feed`], both fetch the feed **before** writing
+//! anything, so:
 //!
 //! - typos and dead URLs fail fast and leave the database untouched;
 //! - the stored `kind`, `site_url`, and title are the real ones from the
@@ -49,8 +50,36 @@
 //! # Subscribing from user input
 //!
 //! [`subscribe_url`] is the entry point for frontends (`metro feeds add`,
-//! later the TUI): it accepts what the user typed, which may be a feed URL
-//! or a blog homepage, and combines autodiscovery with the steps above:
+//! later the TUI): it accepts what the user typed, which may be a feed URL,
+//! a blog homepage or a `YouTube` channel. [`youtube::classify_input`] picks
+//! the path from the text alone:
+//!
+//! | Input | Path | Requests |
+//! |---|---|---|
+//! | `UC…` id, `/channel/UC…` URL, channel feed URL | [channel](self#youtube-channels) | the feed |
+//! | `@handle`, `/c/` or `/user/` name | [channel](self#youtube-channels) | the channel page, then the feed |
+//! | any other `YouTube` page (video, playlist, …) | [`MetroError::Usage`] | none |
+//! | anything else, including a playlist feed | [autodiscovery](self#autodiscovery) | the URL, then the feed it advertises, if any |
+//!
+//! Malformed channel input (such as `@` alone) is a usage error too, without
+//! any request.
+//!
+//! ## `YouTube` channels
+//!
+//! A channel is always subscribed through its canonical feed URL, so no
+//! autodiscovery is needed:
+//!
+//! 1. A handle or legacy name must first be turned into a channel id by a
+//!    [`ChannelResolver`], which requests the channel page. The explicit
+//!    title and the folder are validated **before** that request. Resolution
+//!    errors are returned as is (`NotFound` → exit 3, `Network` → exit 4)
+//!    and nothing is written.
+//! 2. [`subscribe_feed`] is called with the canonical feed URL of the id. It
+//!    checks for a duplicate before fetching, so an already-subscribed
+//!    channel costs no request when its id was given, and only the channel
+//!    page when a name was: a name alone does not tell which channel it is.
+//!
+//! ## Autodiscovery
 //!
 //! 1. Normalize the URL and validate the explicit title, return
 //!    [`SubscribeOutcome::Duplicate`] when the normalized input URL is
@@ -65,7 +94,7 @@
 //! 3. [`Discovery::Feed`]: the URL is a direct feed and its parsed first
 //!    response **is** the subscription fetch: no second request is made. The
 //!    feed is stored under the normalized input URL with the response
-//!    validators, exactly as steps 5–7 above.
+//!    validators, exactly as steps 5–7 of the [flow](self#flow).
 //! 4. [`Discovery::Link`]: the URL is a page advertising a feed, and
 //!    [`subscribe_feed`] is called with the discovered URL, which re-checks
 //!    duplicates (a homepage may advertise an already-subscribed feed)
@@ -80,6 +109,7 @@ use crate::{
     http::{
         client::FetchResult,
         discovery::{Discovery, FeedDiscoverer},
+        youtube::ChannelResolver,
     },
     models::{FeedId, FeedKind, FolderId},
     store::{
@@ -87,6 +117,7 @@ use crate::{
         folders,
         prune::{self, DEFAULT_WINDOW_DAYS},
     },
+    youtube::{self, ChannelId, ChannelPage, YoutubeInput},
 };
 
 /// Metadata [`subscribe_feed`] stores (or, in dry-run mode, would store).
@@ -109,7 +140,7 @@ pub struct FeedPreview {
     pub entry_count: usize,
 }
 
-/// Result of [`subscribe_feed`].
+/// Result of [`subscribe_feed`] and [`subscribe_url`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubscribeOutcome {
     /// The feed was fetched and subscribed.
@@ -122,8 +153,11 @@ pub enum SubscribeOutcome {
         /// entries outside the default pruning window are not inserted).
         new_entries: usize,
     },
-    /// The normalized URL was already subscribed; nothing was fetched or
-    /// written.
+    /// The feed was already subscribed; nothing was written.
+    ///
+    /// The feed itself was not fetched, unless another process subscribed to
+    /// it during the fetch. [`subscribe_url`] may still have requested the
+    /// page that led to it (a channel page or a homepage).
     Duplicate {
         /// ID of the existing feed.
         id: FeedId,
@@ -184,10 +218,10 @@ pub fn subscribe_feed<F: FeedFetcher>(
 /// Steps 5–7 of the [flow](self#flow): turn an already fetched feed into the
 /// preview and, unless `dry_run`, store the subscription.
 ///
-/// Shared by [`subscribe_feed`] (after its own fetch) and [`subscribe_url`]
-/// (with the first response of a direct feed URL). `normalized_url` is the
-/// URL the feed is stored under, `explicit_title` an already validated
-/// title, and `folder_id` an already validated feed folder.
+/// Shared by [`subscribe_feed`] (after its own fetch) and
+/// [`subscribe_discovered`] (with the first response of a direct feed URL).
+/// `normalized_url` is the URL the feed is stored under, `explicit_title` an
+/// already validated title, and `folder_id` an already validated feed folder.
 ///
 /// # Errors
 ///
@@ -246,29 +280,99 @@ fn store_subscription(
     })
 }
 
-/// Subscribe to a feed given as a feed URL or a homepage URL.
+/// Subscribe to a feed given as a feed URL, a homepage URL or a `YouTube`
+/// channel.
 ///
-/// Validates the input, short-circuits an already-subscribed input URL,
-/// then makes one request through `discoverer`: a direct feed is stored
-/// from that response, a page's advertised feed is handed to
-/// [`subscribe_feed`] (and fetched with `fetcher`); see the
+/// A channel is subscribed through its canonical feed URL (fetched with
+/// `fetcher`), after `resolver` has found the channel id when only a handle
+/// or legacy name was given. Any other input is requested once through
+/// `discoverer`: a direct feed is stored from that response, a page's
+/// advertised feed is handed to [`subscribe_feed`] (and fetched with
+/// `fetcher`). See the
 /// [module documentation](self#subscribing-from-user-input) for the flow.
 /// `folder_id`, `title`, and `dry_run` have the same meaning as for
 /// [`subscribe_feed`]. A dry run performs the requests but writes nothing.
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] for an invalid URL, a blank explicit title, or a
+/// - [`MetroError::Usage`] for an invalid URL, malformed channel input, a
+///   `YouTube` page that is not a channel, a blank explicit title, or a
 ///   folder that is not a feed folder (all before any network access).
 /// - [`MetroError::NotFound`] when the given folder does not exist (before
-///   any network access), or when the response is neither a feed nor a page
-///   advertising one.
-/// - [`MetroError::Network`] when discovery or the feed download fails.
+///   any network access), when a handle or legacy name cannot be resolved to
+///   a channel, or when the response is neither a feed nor a page advertising
+///   one.
+/// - [`MetroError::Network`] when channel resolution, discovery or the feed
+///   download fails.
 /// - [`MetroError::Generic`] when a body served as a feed (or the
 ///   discovered feed) does not parse, or a database operation fails.
 ///
 /// On any error, nothing is written.
-pub fn subscribe_url<D: FeedDiscoverer, F: FeedFetcher>(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "three independent network seams plus the parameters of `subscribe_feed`"
+)]
+pub fn subscribe_url<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
+    conn: &mut Connection,
+    discoverer: &D,
+    resolver: &R,
+    fetcher: &F,
+    url: &str,
+    title: Option<&str>,
+    folder_id: Option<FolderId>,
+    dry_run: bool,
+) -> Result<SubscribeOutcome, MetroError> {
+    let channel_id = match youtube::classify_input(url)? {
+        YoutubeInput::ChannelId(id) => id,
+        YoutubeInput::Handle(handle) => {
+            let page = ChannelPage::Handle(&handle);
+            resolve_channel(conn, resolver, page, title, folder_id)?
+        }
+        YoutubeInput::LegacyName { kind, name } => {
+            let page = ChannelPage::LegacyName { kind, name: &name };
+            resolve_channel(conn, resolver, page, title, folder_id)?
+        }
+        YoutubeInput::Unsupported { reason } => return Err(MetroError::Usage(reason)),
+        YoutubeInput::NotYoutube => {
+            return subscribe_discovered(conn, discoverer, fetcher, url, title, folder_id, dry_run);
+        }
+    };
+
+    let feed_url = youtube::canonical_feed_url(&channel_id);
+    subscribe_feed(conn, fetcher, &feed_url, title, folder_id, dry_run)
+}
+
+/// Find the id of a channel known by name, after the checks that need no
+/// network.
+///
+/// [`subscribe_feed`] repeats these checks, but only once the channel page
+/// has been requested, which is too late to fail fast.
+///
+/// # Errors
+///
+/// [`MetroError::Usage`] or [`MetroError::NotFound`] for an invalid `title` or
+/// folder, before any request; otherwise the resolver's error, unchanged.
+fn resolve_channel<R: ChannelResolver>(
+    conn: &Connection,
+    resolver: &R,
+    page: ChannelPage<'_>,
+    title: Option<&str>,
+    folder_id: Option<FolderId>,
+) -> Result<ChannelId, MetroError> {
+    feeds::validate_explicit_title(title)?;
+    if let Some(folder_id) = folder_id {
+        feeds::ensure_feed_folder(conn, folder_id)?;
+    }
+    resolver.resolve(page)
+}
+
+/// The [autodiscovery](self#autodiscovery) path of [`subscribe_url`], for
+/// input that is not a `YouTube` channel.
+///
+/// # Errors
+///
+/// See [`subscribe_url`].
+fn subscribe_discovered<D: FeedDiscoverer, F: FeedFetcher>(
     conn: &mut Connection,
     discoverer: &D,
     fetcher: &F,
@@ -358,11 +462,12 @@ mod tests {
 
     use super::*;
     use crate::{
-        feed_sync::test_support::{self, MockFetcher},
+        feed_sync::test_support::{self, MockFetcher, MockResolver},
         models::FolderKind,
     };
 
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";
+    const CHANNEL_ID: &str = "UCmetroFixtureChannel001";
     const CHANNEL_FEED: &str =
         "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
     const CHANNEL_FEED_VARIANT: &str =
@@ -883,6 +988,11 @@ mod tests {
         }
     }
 
+    /// A resolver for input that must not need one: any call fails the test.
+    fn unused_resolver() -> impl ChannelResolver {
+        MockResolver::new(|page| panic!("unexpected channel resolution: {page:?}"))
+    }
+
     #[test]
     fn test_subscribe_url_discovers_then_subscribes() {
         let mut conn = test_support::test_conn();
@@ -892,6 +1002,7 @@ mod tests {
         let outcome = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             "https://Atom.example.com/?utm_source=x",
             None,
@@ -924,6 +1035,7 @@ mod tests {
         let outcome = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             "https://ATOM.example.com/atom.xml#top",
             Some("Mine"),
@@ -978,8 +1090,17 @@ mod tests {
         let discoverer = MockDiscoverer::new(direct_feed);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
-        let outcome =
-            subscribe_url(&mut conn, &discoverer, &fetcher, ATOM_URL, None, None, true).unwrap();
+        let outcome = subscribe_url(
+            &mut conn,
+            &discoverer,
+            &unused_resolver(),
+            &fetcher,
+            ATOM_URL,
+            None,
+            None,
+            true,
+        )
+        .unwrap();
 
         let SubscribeOutcome::DryRun { feed } = outcome else {
             panic!("expected DryRun, got {outcome:?}");
@@ -999,6 +1120,7 @@ mod tests {
         let first = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             ATOM_URL,
             None,
@@ -1013,6 +1135,7 @@ mod tests {
         let second = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             ATOM_URL,
             None,
@@ -1043,6 +1166,7 @@ mod tests {
         let outcome = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             "https://atom.example.com",
             None,
@@ -1071,6 +1195,7 @@ mod tests {
         let typed = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             CHANNEL_FEED_VARIANT,
             None,
@@ -1084,6 +1209,7 @@ mod tests {
         let advertised = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             "https://blog.example.com",
             None,
@@ -1111,8 +1237,17 @@ mod tests {
             CHANNEL_FEED,
             "https://blog.example.com",
         ] {
-            let outcome =
-                subscribe_url(&mut conn, &discoverer, &fetcher, url, None, None, false).unwrap();
+            let outcome = subscribe_url(
+                &mut conn,
+                &discoverer,
+                &unused_resolver(),
+                &fetcher,
+                url,
+                None,
+                None,
+                false,
+            )
+            .unwrap();
             assert_eq!(outcome, SubscribeOutcome::Duplicate { id }, "{url}");
         }
 
@@ -1122,8 +1257,8 @@ mod tests {
         assert_eq!(test_support::row_count(&conn, "feeds"), 1);
     }
 
-    /// A new channel feed typed as a variant is requested and stored under
-    /// its canonical URL.
+    /// A new channel feed typed as a variant is requested once and stored,
+    /// under its canonical URL.
     #[test]
     fn test_subscribe_url_youtube_variant_stores_canonical_feed() {
         let mut conn = test_support::test_conn();
@@ -1133,6 +1268,7 @@ mod tests {
         let outcome = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             CHANNEL_FEED_VARIANT,
             None,
@@ -1144,7 +1280,8 @@ mod tests {
         let SubscribeOutcome::Subscribed { id, .. } = outcome else {
             panic!("expected Subscribed, got {outcome:?}");
         };
-        assert_eq!(discoverer.calls(), vec![CHANNEL_FEED]);
+        assert_eq!(discoverer.calls(), Vec::<String>::new());
+        assert_eq!(fetched_urls(&fetcher), [CHANNEL_FEED]);
         assert_eq!(
             stored_feed(&conn, id),
             (
@@ -1161,11 +1298,21 @@ mod tests {
         let discoverer = MockDiscoverer::new(direct_feed);
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
-        let bad_url = subscribe_url(&mut conn, &discoverer, &fetcher, "nope", None, None, false);
+        let bad_url = subscribe_url(
+            &mut conn,
+            &discoverer,
+            &unused_resolver(),
+            &fetcher,
+            "nope",
+            None,
+            None,
+            false,
+        );
         assert!(matches!(bad_url, Err(MetroError::Usage(_))));
         let blank = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             ATOM_URL,
             Some(" "),
@@ -1176,6 +1323,7 @@ mod tests {
         let folder = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             ATOM_URL,
             None,
@@ -1196,9 +1344,27 @@ mod tests {
         let no_feed = MockDiscoverer::new(|_| Err(MetroError::NotFound("no feed".to_string())));
         let homepage = "https://blog.example.com";
 
-        let network = subscribe_url(&mut conn, &offline, &fetcher, homepage, None, None, false);
+        let network = subscribe_url(
+            &mut conn,
+            &offline,
+            &unused_resolver(),
+            &fetcher,
+            homepage,
+            None,
+            None,
+            false,
+        );
         assert_eq!(network.unwrap_err().exit_code(), 4);
-        let missing = subscribe_url(&mut conn, &no_feed, &fetcher, homepage, None, None, false);
+        let missing = subscribe_url(
+            &mut conn,
+            &no_feed,
+            &unused_resolver(),
+            &fetcher,
+            homepage,
+            None,
+            None,
+            false,
+        );
         assert_eq!(missing.unwrap_err().exit_code(), 3);
 
         assert_eq!(fetcher.calls(), []);
@@ -1215,6 +1381,7 @@ mod tests {
         let outcome = subscribe_url(
             &mut conn,
             &discoverer,
+            &unused_resolver(),
             &fetcher,
             "https://atom.example.com",
             None,
@@ -1226,5 +1393,332 @@ mod tests {
         assert!(matches!(outcome, SubscribeOutcome::DryRun { .. }));
         assert_eq!(test_support::row_count(&conn, "feeds"), 0);
         assert_eq!(test_support::row_count(&conn, "folders"), 0);
+    }
+
+    /// Answer every resolution with the fixture channel.
+    fn fixture_channel(_page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
+        CHANNEL_ID.parse()
+    }
+
+    /// URLs requested through `fetcher`, in order.
+    fn fetched_urls<R>(fetcher: &MockFetcher<R>) -> Vec<String>
+    where
+        R: Fn(&str, Option<&str>, Option<&str>) -> Result<FetchResult, MetroError> + Sync,
+    {
+        fetcher.calls().into_iter().map(|call| call.url).collect()
+    }
+
+    /// Call [`subscribe_url`] with `YouTube` input, checking that it never
+    /// goes through autodiscovery.
+    fn subscribe_youtube<R: ChannelResolver, F: FeedFetcher>(
+        conn: &mut Connection,
+        resolver: &R,
+        fetcher: &F,
+        input: &str,
+        title: Option<&str>,
+        folder_id: Option<FolderId>,
+        dry_run: bool,
+    ) -> Result<SubscribeOutcome, MetroError> {
+        let discoverer = MockDiscoverer::new(direct_feed);
+        let outcome = subscribe_url(
+            conn,
+            &discoverer,
+            resolver,
+            fetcher,
+            input,
+            title,
+            folder_id,
+            dry_run,
+        );
+        assert_eq!(discoverer.calls(), Vec::<String>::new(), "{input}");
+        outcome
+    }
+
+    /// Check that no feed, entry or folder (not even the default one) exists.
+    fn assert_nothing_written(conn: &Connection) {
+        for table in ["feeds", "entries", "folders"] {
+            assert_eq!(test_support::row_count(conn, table), 0, "{table}");
+        }
+    }
+
+    #[test]
+    fn test_subscribe_url_channel_id_fetches_canonical_feed_once() {
+        for input in [CHANNEL_ID, CHANNEL_PAGE] {
+            let mut conn = test_support::test_conn();
+            let resolver = MockResolver::new(fixture_channel);
+            let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+            let outcome =
+                subscribe_youtube(&mut conn, &resolver, &fetcher, input, None, None, false)
+                    .unwrap();
+
+            let SubscribeOutcome::Subscribed {
+                id,
+                feed,
+                new_entries,
+            } = outcome
+            else {
+                panic!("expected Subscribed, got {outcome:?}");
+            };
+            assert_eq!(feed.title, "Metro Fixture Channel");
+            assert_eq!(new_entries, 1);
+            assert_eq!(
+                stored_feed(&conn, id),
+                (
+                    CHANNEL_FEED.to_string(),
+                    "youtube".to_string(),
+                    CHANNEL_PAGE.to_string()
+                )
+            );
+            assert_eq!(resolver.calls(), Vec::<String>::new(), "{input}");
+            assert_eq!(fetched_urls(&fetcher), [CHANNEL_FEED], "{input}");
+        }
+    }
+
+    #[test]
+    fn test_subscribe_url_channel_name_is_resolved_once() {
+        for (input, page) in [
+            ("@metrofixture", "/@metrofixture"),
+            (
+                "https://www.youtube.com/@metrofixture/videos",
+                "/@metrofixture",
+            ),
+            ("https://www.youtube.com/c/metrofixture", "/c/metrofixture"),
+            (
+                "https://www.youtube.com/user/metrofixture",
+                "/user/metrofixture",
+            ),
+        ] {
+            let mut conn = test_support::test_conn();
+            let resolver = MockResolver::new(fixture_channel);
+            let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+            let outcome =
+                subscribe_youtube(&mut conn, &resolver, &fetcher, input, None, None, false)
+                    .unwrap();
+
+            let SubscribeOutcome::Subscribed { id, feed, .. } = outcome else {
+                panic!("expected Subscribed, got {outcome:?}");
+            };
+            assert_eq!(feed.title, "Metro Fixture Channel");
+            let (url, kind, _) = stored_feed(&conn, id);
+            assert_eq!((url.as_str(), kind.as_str()), (CHANNEL_FEED, "youtube"));
+            assert_eq!(resolver.calls(), [page]);
+            assert_eq!(fetched_urls(&fetcher), [CHANNEL_FEED], "{input}");
+        }
+    }
+
+    /// A known id needs no request to be recognized as a duplicate; a name
+    /// needs its channel page.
+    #[test]
+    fn test_subscribe_url_subscribed_channel_is_duplicate() {
+        let mut canonical = test_support::test_conn();
+        let canonical_id = feeds::add_feed(&mut canonical, CHANNEL_FEED, None, None)
+            .unwrap()
+            .id;
+        let mut legacy = test_support::test_conn();
+        let legacy_id = insert_legacy_channel_feed(&mut legacy);
+
+        for (conn, id) in [(&mut canonical, canonical_id), (&mut legacy, legacy_id)] {
+            for (input, pages) in [
+                (CHANNEL_ID, vec![]),
+                (CHANNEL_PAGE, vec![]),
+                ("@metrofixture", vec!["/@metrofixture"]),
+                (
+                    "https://www.youtube.com/user/metrofixture",
+                    vec!["/user/metrofixture"],
+                ),
+            ] {
+                let resolver = MockResolver::new(fixture_channel);
+                let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+                let outcome =
+                    subscribe_youtube(conn, &resolver, &fetcher, input, None, None, false).unwrap();
+
+                assert_eq!(outcome, SubscribeOutcome::Duplicate { id }, "{input}");
+                assert_eq!(resolver.calls(), pages, "{input}");
+                assert_eq!(fetcher.calls(), [], "{input}");
+            }
+            assert_eq!(test_support::row_count(conn, "feeds"), 1);
+        }
+    }
+
+    #[test]
+    fn test_subscribe_url_unsupported_youtube_page_is_usage_error() {
+        let mut conn = test_support::test_conn();
+        let resolver = MockResolver::new(fixture_channel);
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        for input in [
+            "https://www.youtube.com/watch?v=mfVideo0001",
+            "https://youtu.be/mfVideo0001",
+            SHORT_URL,
+            "https://www.youtube.com/playlist?list=PLfixture01",
+        ] {
+            let error = subscribe_youtube(&mut conn, &resolver, &fetcher, input, None, None, false)
+                .unwrap_err();
+
+            assert!(matches!(error, MetroError::Usage(_)), "{input}: {error:?}");
+            assert_eq!(error.exit_code(), 2);
+            assert!(error.to_string().contains("@handle"), "{input}: {error}");
+        }
+
+        assert_eq!(resolver.calls(), Vec::<String>::new());
+        assert_eq!(fetcher.calls(), []);
+        assert_nothing_written(&conn);
+    }
+
+    /// Input that is clearly a channel but malformed is not handed to
+    /// autodiscovery.
+    #[test]
+    fn test_subscribe_url_malformed_channel_input_is_usage_error() {
+        let mut conn = test_support::test_conn();
+        let resolver = MockResolver::new(fixture_channel);
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        for input in ["", "@", "UCtooShort", "https://www.youtube.com/channel/"] {
+            let error = subscribe_youtube(&mut conn, &resolver, &fetcher, input, None, None, false)
+                .unwrap_err();
+            assert!(matches!(error, MetroError::Usage(_)), "{input}: {error:?}");
+        }
+
+        assert_eq!(resolver.calls(), Vec::<String>::new());
+        assert_eq!(fetcher.calls(), []);
+        assert_nothing_written(&conn);
+    }
+
+    #[test]
+    fn test_subscribe_url_resolution_errors_are_returned_unchanged() {
+        let mut conn = test_support::test_conn();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+        let missing = MockResolver::new(|_| Err(MetroError::NotFound("no channel".to_string())));
+        let offline = MockResolver::new(|_| Err(MetroError::Network("timed out".to_string())));
+
+        let error = subscribe_youtube(&mut conn, &missing, &fetcher, "@gone", None, None, false)
+            .unwrap_err();
+        assert!(matches!(error, MetroError::NotFound(message) if message == "no channel"));
+        let error = subscribe_youtube(&mut conn, &offline, &fetcher, "@gone", None, None, false)
+            .unwrap_err();
+        assert!(matches!(error, MetroError::Network(message) if message == "timed out"));
+
+        assert_eq!(missing.calls(), ["/@gone"]);
+        assert_eq!(offline.calls(), ["/@gone"]);
+        assert_eq!(fetcher.calls(), []);
+        assert_nothing_written(&conn);
+    }
+
+    #[test]
+    fn test_subscribe_url_fetch_failure_after_resolution_writes_nothing() {
+        let mut conn = test_support::test_conn();
+        let resolver = MockResolver::new(fixture_channel);
+        let fetcher = MockFetcher::new(|_, _, _| Err(MetroError::Network("refused".to_string())));
+
+        let error = subscribe_youtube(
+            &mut conn,
+            &resolver,
+            &fetcher,
+            "@metrofixture",
+            None,
+            None,
+            false,
+        )
+        .unwrap_err();
+
+        assert!(matches!(error, MetroError::Network(message) if message == "refused"));
+        assert_eq!(resolver.calls(), ["/@metrofixture"]);
+        assert_eq!(fetched_urls(&fetcher), [CHANNEL_FEED]);
+        assert_nothing_written(&conn);
+    }
+
+    /// Whatever the form of the input, a bad folder or title costs no
+    /// request.
+    #[test]
+    fn test_subscribe_url_validates_folder_and_title_before_resolution() {
+        let mut conn = test_support::test_conn();
+        let resolver = MockResolver::new(fixture_channel);
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        for input in [
+            CHANNEL_ID,
+            "@metrofixture",
+            "https://www.youtube.com/c/metrofixture",
+        ] {
+            let folder = subscribe_youtube(
+                &mut conn,
+                &resolver,
+                &fetcher,
+                input,
+                None,
+                Some(FolderId::new(999)),
+                false,
+            );
+            assert!(matches!(folder, Err(MetroError::NotFound(_))), "{input}");
+            let blank = subscribe_youtube(
+                &mut conn,
+                &resolver,
+                &fetcher,
+                input,
+                Some("  "),
+                None,
+                false,
+            );
+            assert!(matches!(blank, Err(MetroError::Usage(_))), "{input}");
+        }
+
+        assert_eq!(resolver.calls(), Vec::<String>::new());
+        assert_eq!(fetcher.calls(), []);
+        assert_nothing_written(&conn);
+    }
+
+    #[test]
+    fn test_subscribe_url_youtube_dry_run_writes_nothing() {
+        for (input, pages) in [
+            (CHANNEL_ID, vec![]),
+            ("@metrofixture", vec!["/@metrofixture"]),
+        ] {
+            let mut conn = test_support::test_conn();
+            let resolver = MockResolver::new(fixture_channel);
+            let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+            let outcome =
+                subscribe_youtube(&mut conn, &resolver, &fetcher, input, None, None, true).unwrap();
+
+            let SubscribeOutcome::DryRun { feed } = outcome else {
+                panic!("expected DryRun, got {outcome:?}");
+            };
+            assert_eq!(feed.url, CHANNEL_FEED);
+            assert_eq!(feed.title, "Metro Fixture Channel");
+            assert_eq!(feed.kind, FeedKind::Youtube);
+            assert_eq!(resolver.calls(), pages, "{input}");
+            assert_eq!(fetched_urls(&fetcher), [CHANNEL_FEED], "{input}");
+            assert_nothing_written(&conn);
+        }
+    }
+
+    #[test]
+    fn test_subscribe_url_youtube_uses_explicit_title_and_folder() {
+        for input in [CHANNEL_ID, "@metrofixture"] {
+            let mut conn = test_support::test_conn();
+            let folder = folders::create_folder(&mut conn, "Videos", FolderKind::Feeds).unwrap();
+            let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+            let outcome = subscribe_youtube(
+                &mut conn,
+                &MockResolver::new(fixture_channel),
+                &fetcher,
+                input,
+                Some(" Mine "),
+                Some(folder),
+                false,
+            )
+            .unwrap();
+
+            let SubscribeOutcome::Subscribed { id, .. } = outcome else {
+                panic!("expected Subscribed, got {outcome:?}");
+            };
+            let info = feeds::get_feed_info(&conn, id).unwrap();
+            assert_eq!(info.title, "Mine", "{input}");
+            assert_eq!(info.folder_name, "Videos", "{input}");
+        }
     }
 }
