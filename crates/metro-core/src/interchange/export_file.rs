@@ -286,21 +286,6 @@ mod tests {
         conn
     }
 
-    /// The document without its date, the only part that changes from one
-    /// export to the next.
-    fn undated(document: &str) -> String {
-        let (before, rest) = document.split_once("<dateCreated>").unwrap();
-        let (_, after) = rest.split_once("</dateCreated>").unwrap();
-        format!("{before}{after}")
-    }
-
-    /// The document that a file should hold, undated.
-    fn expected_document(conn: &mut Connection) -> String {
-        let mut document = Vec::new();
-        export::export_feeds_opml(conn, &mut document).unwrap();
-        undated(&String::from_utf8(document).unwrap())
-    }
-
     /// Export to `file`, which must fail, and return the error message.
     fn failure(file: &Path) -> String {
         let error = export_feeds_to_file(&mut sample_conn(), file).unwrap_err();
@@ -327,7 +312,10 @@ mod tests {
             }
         );
         let document = fs::read_to_string(&file).unwrap();
-        assert_eq!(undated(&document), expected_document(&mut conn));
+        assert_eq!(
+            test_utils::undated(&document),
+            test_utils::expected_document(&mut conn)
+        );
         assert_eq!(dir.names(), ["subs.opml"]);
     }
 
@@ -357,7 +345,10 @@ mod tests {
 
         assert!(result.is_ok(), "{result:?}");
         let document = fs::read_to_string(&file).unwrap();
-        assert_eq!(undated(&document), expected_document(&mut conn));
+        assert_eq!(
+            test_utils::undated(&document),
+            test_utils::expected_document(&mut conn)
+        );
         assert_eq!(dir.names(), ["subs.opml"]);
     }
 

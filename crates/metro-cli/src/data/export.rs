@@ -314,21 +314,6 @@ mod command_tests {
         output::capture(format, |output| run_export(&args, conn, output))
     }
 
-    /// The document without its date, the only part that changes from one
-    /// export to the next.
-    fn undated(document: &str) -> String {
-        let (before, rest) = document.split_once("<dateCreated>").unwrap();
-        let (_, after) = rest.split_once("</dateCreated>").unwrap();
-        format!("{before}{after}")
-    }
-
-    /// What the core exports, undated.
-    fn expected_document(conn: &mut Connection) -> String {
-        let mut document = Vec::new();
-        interchange::export_feeds_opml(conn, &mut document).unwrap();
-        undated(&String::from_utf8(document).unwrap())
-    }
-
     /// Export to `file`, which must fail, and return the error message.
     fn failure(file: &Path) -> String {
         let (out, result) = exec(&mut sample_conn(), OutputFormat::Tabular, Some(file));
@@ -344,7 +329,7 @@ mod command_tests {
     #[test]
     fn test_stdout_gets_the_exact_document_in_every_format() {
         let mut conn = sample_conn();
-        let expected = expected_document(&mut conn);
+        let expected = test_utils::expected_document(&mut conn);
         assert!(expected.starts_with("<?xml"), "{expected}");
         assert!(expected.ends_with("</opml>\n"), "{expected}");
 
@@ -355,7 +340,7 @@ mod command_tests {
         ] {
             let (out, result) = exec(&mut conn, format, None);
             assert!(result.is_ok(), "{result:?}");
-            assert_eq!(undated(&out), expected, "{format:?}");
+            assert_eq!(test_utils::undated(&out), expected, "{format:?}");
         }
     }
 
@@ -374,7 +359,10 @@ mod command_tests {
             format!("Wrote {} with 4 feeds and 2 folders\n", file.display())
         );
         let document = fs::read_to_string(&file).unwrap();
-        assert_eq!(undated(&document), expected_document(&mut conn));
+        assert_eq!(
+            test_utils::undated(&document),
+            test_utils::expected_document(&mut conn)
+        );
         assert_eq!(dir.names(), ["subs.opml"]);
     }
 
