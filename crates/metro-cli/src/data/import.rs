@@ -155,14 +155,15 @@ impl FromStr for FormatChoice {
     ///
     /// # Errors
     ///
-    /// The message of [`ImportFormat`] for any other name.
+    /// The message of [`ImportFormat`] for any other name. It lists the formats,
+    /// to which `auto` is added.
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         if name.eq_ignore_ascii_case("auto") {
             Ok(Self::Auto)
         } else {
-            name.parse()
-                .map(Self::Given)
-                .map_err(MetroError::into_message)
+            name.parse().map(Self::Given).map_err(|error: MetroError| {
+                format!("{}, or auto to recognize it", error.into_message())
+            })
         }
     }
 }
@@ -403,7 +404,8 @@ mod tests {
             ),
             (
                 &["import", "a", "--format", "csv"][..],
-                "unknown import format",
+                "unknown import format \"csv\"; expected opml, newpipe or takeout, \
+                 or auto to recognize it",
             ),
             (
                 &["import", "a", "--folder", " \t"][..],
