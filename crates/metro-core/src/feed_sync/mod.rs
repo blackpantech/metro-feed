@@ -16,7 +16,7 @@
 //!     worker 1  …   worker N  (std::thread::scope, N ≤ concurrency)
 //!     FeedFetcher::fetch (network only, panics caught)     │
 //!          │             │             │                   │
-//!          └──── mpsc::Sender<FetchMessage> ───────────────┘
+//!          └──── mpsc channel (pool.rs) ───────────────────┘
 //!                        ▼
 //!          calling thread = single DB writer (writer.rs)
 //!          one IMMEDIATE transaction per feed
@@ -25,11 +25,9 @@
 //!          RefreshEvent progress channel (optional) + RefreshReport
 //! ```
 //!
-//! - **Worker pool**: plain `std::thread` scoped threads, no async
-//!   runtime (the HTTP client is blocking and refresh is infrequent, so an
-//!   async runtime would only double the dependency surface). The pool size defaults to [`DEFAULT_CONCURRENCY`] (8) and is
-//!   capped by the number of due feeds. Workers pull the next job from a
-//!   shared atomic index, so a slow feed never blocks the others.
+//! - **Worker pool**: `pool` runs the fetches on scoped threads and hands
+//!   each result back to the calling thread. The pool size defaults to
+//!   [`DEFAULT_CONCURRENCY`] (8) and is capped by the number of due feeds.
 //! - **Single writer**: workers never touch SQLite. The thread that called
 //!   [`refresh_feeds`] owns the [`Connection`] and persists each result as it
 //!   arrives (see `writer` for exactly which columns are written on `200`,
@@ -80,23 +78,16 @@
 
 pub mod backoff;
 mod dedup;
+mod pool;
 mod subscribe;
 mod writer;
 
 #[cfg(all(test, feature = "test-utils"))]
 mod test_support;
 
-use std::{
-    any::Any,
-    collections::HashSet,
-    panic::{self, AssertUnwindSafe},
-    sync::{
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-        mpsc::{self, Receiver, Sender},
-    },
-    thread::{self, Builder as ThreadBuilder},
-};
+use std::{collections::HashSet, sync::mpsc::Sender};
 
+use pool::FetchRequest;
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 pub use subscribe::{FeedPreview, SubscribeOutcome, subscribe_feed, subscribe_url};
 
@@ -429,6 +420,17 @@ struct FeedJob {
     next_retry: Option<i64>,
 }
 
+impl FeedJob {
+    /// The conditional request that fetches this feed.
+    fn request(&self) -> FetchRequest<'_> {
+        FetchRequest {
+            url: &self.url,
+            etag: self.etag.as_deref(),
+            last_modified: self.last_modified.as_deref(),
+        }
+    }
+}
+
 /// Columns selected for a [`FeedJob`], in [`StoredJob::from_row`] order.
 const JOB_COLUMNS: &str = "id, url, etag, last_modified, next_retry";
 
@@ -539,17 +541,9 @@ fn partition_by_backoff(candidates: Vec<FeedJob>, now: i64) -> (Vec<FeedJob>, Ve
     (due, skipped)
 }
 
-/// A fetch result handed from a worker to the writer.
-struct FetchMessage {
-    /// Index of the job in the due-jobs slice.
-    index: usize,
-    /// The fetch outcome (panics already converted to errors).
-    fetched: Result<FetchResult, MetroError>,
-}
-
-/// Fetch `jobs` on `workers` scoped threads and persist results as they
-/// arrive on the calling thread. `cutoff` is the refresh's window cutoff
-/// (entries dated before it are not inserted).
+/// Fetch `jobs` on `workers` threads and persist each result on the calling
+/// thread as it arrives, sending one progress event per feed. `cutoff` is the
+/// refresh's window cutoff (entries dated before it are not inserted).
 fn run_pool<F: FeedFetcher>(
     conn: &mut Connection,
     fetcher: &F,
@@ -558,116 +552,15 @@ fn run_pool<F: FeedFetcher>(
     cutoff: i64,
     progress: Option<&Sender<RefreshEvent>>,
 ) -> Result<Vec<FeedRefresh>, MetroError> {
-    if jobs.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let next_job = AtomicUsize::new(0);
-    let stop = AtomicBool::new(false);
-    let (sender, receiver) = mpsc::channel::<FetchMessage>();
-
-    thread::scope(|scope| {
-        for worker in 0..workers {
-            // mpsc is multi-producer by cloning the sender; there is no
-            // borrow-based alternative for handing one to each thread.
-            let sender = sender.clone();
-            let (next_job, stop) = (&next_job, &stop);
-            let spawned = ThreadBuilder::new()
-                .name(format!("metro-refresh-{worker}"))
-                .spawn_scoped(scope, move || {
-                    worker_loop(fetcher, jobs, next_job, stop, &sender);
-                });
-            if let Err(error) = spawned {
-                stop.store(true, Ordering::Relaxed);
-                return Err(MetroError::Generic(format!(
-                    "failed to spawn refresh worker: {error}"
-                )));
-            }
-        }
-        // Only worker-owned senders remain, so the receiver ends once every
-        // worker has finished.
-        drop(sender);
-
-        let written = write_results(conn, jobs, &receiver, cutoff, progress);
-        if written.is_err() {
-            // Stop handing out jobs; in-flight fetches finish and are
-            // discarded when the scope joins the workers.
-            stop.store(true, Ordering::Relaxed);
-        }
-        written
-    })
-}
-
-/// Worker body: fetch jobs until none remain or the writer asks to stop.
-fn worker_loop<F: FeedFetcher>(
-    fetcher: &F,
-    jobs: &[FeedJob],
-    next_job: &AtomicUsize,
-    stop: &AtomicBool,
-    results: &Sender<FetchMessage>,
-) {
-    while !stop.load(Ordering::Relaxed) {
-        let index = next_job.fetch_add(1, Ordering::Relaxed);
-        let Some(job) = jobs.get(index) else {
-            return;
-        };
-        let outcome = fetch_isolated(fetcher, job);
-        if results
-            .send(FetchMessage {
-                index,
-                fetched: outcome,
-            })
-            .is_err()
-        {
-            // The writer is gone (it hit a database error).
-            return;
-        }
-    }
-}
-
-/// Fetch one job, converting a panic in the fetcher into an error so a
-/// single misbehaving feed cannot take down the refresh.
-fn fetch_isolated<F: FeedFetcher>(fetcher: &F, job: &FeedJob) -> Result<FetchResult, MetroError> {
-    panic::catch_unwind(AssertUnwindSafe(|| {
-        fetcher.fetch(&job.url, job.etag.as_deref(), job.last_modified.as_deref())
-    }))
-    .unwrap_or_else(|payload| {
-        Err(MetroError::Generic(format!(
-            "fetching {} panicked: {}",
-            job.url,
-            panic_message(payload.as_ref())
-        )))
-    })
-}
-
-/// Best-effort extraction of a panic payload's message.
-fn panic_message(payload: &(dyn Any + Send)) -> &str {
-    payload
-        .downcast_ref::<&str>()
-        .copied()
-        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("unknown panic")
-}
-
-/// Writer loop: persist each fetch result and emit progress.
-fn write_results(
-    conn: &mut Connection,
-    jobs: &[FeedJob],
-    receiver: &Receiver<FetchMessage>,
-    cutoff: i64,
-    progress: Option<&Sender<RefreshEvent>>,
-) -> Result<Vec<FeedRefresh>, MetroError> {
+    let requests: Vec<FetchRequest<'_>> = jobs.iter().map(FeedJob::request).collect();
     let total = jobs.len();
     let mut results = Vec::with_capacity(total);
 
-    for message in receiver {
-        let job = jobs.get(message.index).ok_or_else(|| {
-            MetroError::Generic(format!(
-                "refresh worker reported unknown job index {}",
-                message.index
-            ))
+    pool::fetch_concurrently(fetcher, &requests, workers, |index, fetched| {
+        let job = jobs.get(index).ok_or_else(|| {
+            MetroError::Generic(format!("refresh worker reported unknown job index {index}"))
         })?;
-        let outcome = persist(conn, job, message.fetched, cutoff)?;
+        let outcome = persist(conn, job, fetched, cutoff)?;
 
         emit(
             progress,
@@ -682,7 +575,8 @@ fn write_results(
             feed_id: job.id,
             outcome,
         });
-    }
+        Ok(())
+    })?;
 
     Ok(results)
 }

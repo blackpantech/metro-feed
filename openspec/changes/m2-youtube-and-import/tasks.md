@@ -159,7 +159,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils feed_sync::`; `cargo test -p metro-core --features test-utils --test refresh_integration`.
 - **Done when**: refresh behaves exactly as before and the pool has its own tests.
 
-- [ ] 15.1 Move the scoped-thread pool, `fetch_isolated` and the stop flag from `feed_sync/mod.rs` into `pool.rs` as `pub(crate) fetch_concurrently(fetcher, requests: &[FetchRequest], workers, on_result)`, with `on_result` running on the calling thread; make `run_pool` call it with `persist` as the handler; document the module — verify all refresh, backoff and progress tests unchanged, plus pool tests: every request fetched once, a panicking fetch isolated, a failing handler stops the pool
+- [x] 15.1 Move the scoped-thread pool, `fetch_isolated` and the stop flag from `feed_sync/mod.rs` into `pool.rs` as `pub(crate) fetch_concurrently(fetcher, requests: &[FetchRequest], workers, on_result)`, with `on_result` running on the calling thread; make `run_pool` call it with `persist` as the handler; document the module — verify all refresh, backoff and progress tests unchanged, plus pool tests: every request fetched once, a panicking fetch isolated, a failing handler stops the pool
 
 ## 16. `refactor: sharing the new-feed write path`
 

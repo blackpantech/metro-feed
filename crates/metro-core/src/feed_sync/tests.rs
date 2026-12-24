@@ -1,7 +1,7 @@
 //! Unit tests for the refresh worker pool and writer (mock fetcher, in-memory
 //! database).
 
-use std::time::Duration;
+use std::{sync::mpsc, time::Duration};
 
 use rusqlite::params;
 
