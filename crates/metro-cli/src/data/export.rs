@@ -26,7 +26,7 @@
 //! # Writing the file
 //!
 //! The file is replaced as a whole or not at all. The document is written to
-//! `.<name>.tmp-<pid>` in the same directory, then renamed over the target. If
+//! `.metro-export-<pid>.tmp` in the same directory, then renamed over the target. If
 //! anything fails, the temporary file is removed and an existing target keeps
 //! its content. Consequences and choices:
 //!
@@ -66,7 +66,6 @@
 //! | unknown scope or format                                    | 2    |
 
 use std::{
-    ffi::OsString,
     fs::{self, File, Metadata, Permissions},
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
@@ -323,20 +322,20 @@ fn write_and_rename(
     result
 }
 
-/// `.<name>.tmp-<pid>` in the directory of `target`: a rename is only atomic
-/// within one file system. The process id keeps two exports apart.
+/// `.metro-export-<pid>.tmp` in the directory of `target`: a rename is only
+/// atomic within one file system. The process id keeps two exports apart.
+///
+/// The name of the target is not a part of it: file systems limit the length of
+/// a name, so a longer one could be refused where that of the target is not.
 ///
 /// # Errors
 ///
 /// If `target` does not end with a file name, such as `missing/..`.
 fn temporary_path(target: &Path) -> io::Result<PathBuf> {
-    let name = target
-        .file_name()
-        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "not a file name"))?;
-    let mut temporary = OsString::from(".");
-    temporary.push(name);
-    temporary.push(format!(".tmp-{}", process::id()));
-    Ok(target.with_file_name(temporary))
+    if target.file_name().is_none() {
+        return Err(io::Error::new(ErrorKind::InvalidInput, "not a file name"));
+    }
+    Ok(target.with_file_name(format!(".metro-export-{}.tmp", process::id())))
 }
 
 /// Set the permissions of a new file, write its content and close it, which
@@ -438,7 +437,7 @@ mod tests {
     /// A bare name gives a bare name, hence a file in the current directory.
     #[test]
     fn test_temporary_path_is_a_hidden_sibling() {
-        let name = format!(".subs.opml.tmp-{}", process::id());
+        let name = format!(".metro-export-{}.tmp", process::id());
         for (target, expected) in [
             ("subs.opml", PathBuf::from(&name)),
             ("backup/subs.opml", Path::new("backup").join(&name)),
@@ -758,6 +757,22 @@ mod command_tests {
         let document = fs::read_to_string(&file).unwrap();
         assert_eq!(undated(&document), expected_document(&mut conn));
         assert_eq!(dir.names(), ["subs.opml"]);
+    }
+
+    /// 255 bytes is the limit of most file systems, for the temporary file too.
+    #[test]
+    fn test_longest_file_name_is_accepted() {
+        let dir = TempDir::new();
+        let name = format!("{}.opml", "a".repeat(250));
+
+        let (_, result) = exec(
+            &mut sample_conn(),
+            OutputFormat::Tabular,
+            Some(&dir.join(&name)),
+        );
+
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(dir.names(), [name]);
     }
 
     #[test]
