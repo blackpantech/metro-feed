@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic OPML 2.0 export: two top-level feeds and one folder of three. -->
+<opml version="2.0">
+  <head>
+    <title>Subscriptions &amp; more</title>
+    <dateCreated>Wed, 02 Dec 2026 10:00:00 GMT</dateCreated>
+  </head>
+  <body>
+    <outline type="rss" text="Example News" title="Example News" xmlUrl="https://news.example.com/rss.xml" htmlUrl="https://news.example.com/"/>
+    <outline type="rss" text="Q &amp; A: &quot;Why?&quot; &#8212; it&apos;s &lt;here&gt;" xmlUrl="https://qa.example.org/feed?format=atom&amp;lang=en"></outline>
+    <outline text="Tech" title="Tech">
+      <outline type="rss" text="Ignored text" title="Compilers Weekly" xmlUrl="https://compilers.example.com/feed.xml" htmlUrl="https://compilers.example.com/"/>
+      <outline type="rss" text="Café réseau" xmlUrl="https://cafe.example.net/atom.xml"/>
+      <outline type="rss" xmlUrl="https://untitled.example.com/feed.json"/>
+    </outline>
+  </body>
+</opml>

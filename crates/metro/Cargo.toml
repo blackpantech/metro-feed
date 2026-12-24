@@ -7,7 +7,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -23,6 +22,12 @@ metro-core = { workspace = true, optional = true }
 
 [features]
 test-utils = ["metro-core/test-utils"]
+
+# Runs the real binary, with the temporary paths of `test-utils`. Cargo skips
+# the target when the feature is off.
+[[test]]
+name = "arguments"
+required-features = ["test-utils"]
 
 [lints]
 workspace = true

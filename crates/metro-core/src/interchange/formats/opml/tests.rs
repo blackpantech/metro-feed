@@ -1,0 +1,102 @@
+//! Exports read back through the import engine. They are here, and not next to
+//! the export, because the parser and the writer have to agree.
+
+use rusqlite::Connection;
+
+use crate::{
+    http::client::FetchResult,
+    interchange::{self, ExportSummary, ImportItem, ImportOptions, ParsedImport, formats::opml},
+    models::{FeedKind, FolderKind},
+    store::folders,
+    test_utils::{self, MockFetcher},
+    youtube::samples::CHANNEL_FEED,
+};
+
+/// Answer any URL with a feed whose format depends on the URL.
+fn serve(url: &str) -> FetchResult {
+    let kind = if url.contains("atom") || url.contains("youtube") {
+        FeedKind::Atom
+    } else if url.contains("json") {
+        FeedKind::Json
+    } else {
+        FeedKind::Rss
+    };
+    test_utils::modified(
+        kind,
+        Some("Declared Title"),
+        None,
+        vec![test_utils::entry(&format!("{url}#1"), None)],
+    )
+}
+
+fn import(conn: &mut Connection, parsed: ParsedImport) {
+    let fetcher = MockFetcher::new(|url, _, _| Ok(serve(url)));
+    let options = ImportOptions::default();
+    let report = interchange::import_feeds(conn, &fetcher, parsed, &options).unwrap();
+    assert_eq!(report.failed, []);
+    assert_eq!(report.skipped, []);
+}
+
+#[test]
+fn test_export_imports_into_the_same_subscriptions() {
+    let items = [
+        (
+            "https://rss.example.com/feed?a=1&b=2",
+            "Q & A: <\"it's\">",
+            None,
+        ),
+        (
+            "https://atom.example.com/feed",
+            "Two\nlines\tand a tab",
+            None,
+        ),
+        (
+            "https://json.example.com/feed",
+            "Café 日本 🚇",
+            Some("Tech"),
+        ),
+        (CHANNEL_FEED, "A channel", Some("Vidéos & <co>")),
+        ("https://tab.example.com/feed", "tech", Some("With\ttab")),
+    ];
+    let mut original = test_utils::test_conn();
+    import(
+        &mut original,
+        ParsedImport {
+            items: items
+                .into_iter()
+                .map(|(url, title, folder)| ImportItem {
+                    url: url.to_string(),
+                    title: Some(title.to_string()),
+                    folder: folder.map(str::to_string),
+                })
+                .collect(),
+            failures: Vec::new(),
+        },
+    );
+    folders::create_folder(&mut original, "Empty", FolderKind::Feeds).unwrap();
+
+    let mut document = Vec::new();
+    let summary = interchange::export_feeds_opml(&mut original, &mut document).unwrap();
+    let mut copy = test_utils::test_conn();
+    import(&mut copy, opml::parse_opml(&document).unwrap());
+
+    assert_eq!(
+        summary,
+        ExportSummary {
+            feeds: 5,
+            folders: 3
+        }
+    );
+    let expected = test_utils::subscriptions(&original);
+    assert_eq!(expected.len(), 5);
+    let kinds: Vec<FeedKind> = expected.iter().map(|(_, _, kind, _)| *kind).collect();
+    for kind in [
+        FeedKind::Rss,
+        FeedKind::Atom,
+        FeedKind::Json,
+        FeedKind::Youtube,
+    ] {
+        assert!(kinds.contains(&kind), "{kind:?}");
+    }
+    assert_eq!(test_utils::subscriptions(&copy), expected);
+}

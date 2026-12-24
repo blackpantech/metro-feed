@@ -32,15 +32,15 @@ When the body is neither a feed nor a page advertising a supported feed link, a 
 When the body is not a feed, the system SHALL parse it as HTML for `<link>` tags whose `rel` token list contains `alternate` and whose `type` matches RSS (`application/rss+xml`), Atom (`application/atom+xml`), or JSON Feed (`application/feed+json`), with a non-empty `href`, and return the first such link in document order. `rel` and `type` SHALL be matched case-insensitively, ignoring media type parameters.
 
 #### Scenario: RSS autodiscovery finds feed
-- **WHEN** `discover_feed_url("https://blog.example.com")` is called on a page with `<link rel="alternate" type="application/rss+xml" href="https://blog.example.com/feed.xml">`
+- **WHEN** discovery is run on `https://blog.example.com`, a page with `<link rel="alternate" type="application/rss+xml" href="https://blog.example.com/feed.xml">`
 - **THEN** the RSS feed URL is returned
 
 #### Scenario: Atom autodiscovery finds feed
-- **WHEN** `discover_feed_url("https://blog.example.com")` is called on a page with Atom autodiscovery
+- **WHEN** discovery is run on `https://blog.example.com`, a page with Atom autodiscovery
 - **THEN** the Atom feed URL is returned
 
 #### Scenario: JSON Feed autodiscovery finds feed
-- **WHEN** `discover_feed_url("https://blog.example.com")` is called on a page with JSON Feed autodiscovery
+- **WHEN** discovery is run on `https://blog.example.com`, a page with JSON Feed autodiscovery
 - **THEN** the JSON Feed URL is returned
 
 #### Scenario: First feed link in document order wins
@@ -48,15 +48,15 @@ When the body is not a feed, the system SHALL parse it as HTML for `<link>` tags
 - **THEN** the Atom feed URL is returned
 
 #### Scenario: No feed link returns not found
-- **WHEN** `discover_feed_url("https://blog.example.com")` is called on an HTML page with no supported `<link rel="alternate">` feed tag
+- **WHEN** discovery is run on `https://blog.example.com`, an HTML page with no supported `<link rel="alternate">` feed tag
 - **THEN** a "no feed found" not-found error (exit code 3) is returned
 
 #### Scenario: Direct feed URL passes through
-- **WHEN** `discover_feed_url("https://example.com/feed.xml")` is called on a URL whose body parses as a feed
-- **THEN** the URL is returned unchanged
+- **WHEN** discovery is run on `https://example.com/feed.xml`, whose body parses as a feed
+- **THEN** the URL itself is the feed, and no other URL is returned
 
 #### Scenario: Invalid homepage URL is a usage error
-- **WHEN** `discover_feed_url` is called with an empty or non-`http(s)` URL
+- **WHEN** discovery is run with an empty or non-`http(s)` URL
 - **THEN** a usage error (exit code 2) is returned without any request
 
 ### Requirement: Discovered URL resolution

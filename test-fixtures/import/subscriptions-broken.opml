@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic truncated download: the feeds are complete, the end is missing. -->
+<opml version="2.0">
+  <head>
+    <title>Truncated subscriptions</title>
+  </head>
+  <body>
+    <outline type="rss" text="First" xmlUrl="https://first.example.com/rss"/>
+    <outline text="Tech">
+      <outline type="rss" text="Second" xmlUrl="https://second.example.com/rss"/>

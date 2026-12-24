@@ -2,28 +2,43 @@
 //!
 //! All product logic shared by the CLI and TUI frontends. Modules are grouped
 //! by the question they answer, and dependencies point one way
-//! (`feed_sync` → `http` / `parse` / `store` → `db` / `url` / `models`):
+//! (`interchange` → `feed_sync` → `http` / `parse` / `store` → `db` / `url` /
+//! `html` / `youtube` / `models`):
 //!
 //! - [`db`]: how we connect (open, pragmas, migrations, row decoders).
 //! - [`store`]: what we persist and the rules on it (folders, feeds, entries,
 //!   pruning).
-//! - [`http`]: how we talk to the network (the fetch client, autodiscovery).
+//! - [`http`]: how we talk to the network (the fetch client, autodiscovery,
+//!   `YouTube` channel resolution).
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
 //! - [`url`]: feed URL normalization, with no I/O.
+//! - `html` (private): reading the elements of a page and their attributes, for
+//!   autodiscovery and `YouTube` channel pages, with no I/O.
+//! - [`youtube`]: channel ids, input classification, channel URLs and reading
+//!   the id from a channel page, with no I/O.
 //! - [`feed_sync`]: getting fetched data into the database (refresh,
 //!   subscribe, dedup, backoff).
+//! - [`interchange`]: importing subscriptions from other readers' files, and
+//!   exporting them as OPML.
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.
+//! - `test_server`, `test_utils`: the local HTTP server and the helpers that the
+//!   tests of every crate share, only compiled for tests (`test-utils` feature).
 
 pub mod config;
 pub mod db;
 pub mod error;
 pub mod feed_sync;
+mod html;
 pub mod http;
+pub mod interchange;
 pub mod models;
 pub mod parse;
 pub mod store;
 pub mod url;
+pub mod youtube;
 
+#[cfg(any(test, feature = "test-utils"))]
+pub mod test_server;
 #[cfg(feature = "test-utils")]
 pub mod test_utils;
 

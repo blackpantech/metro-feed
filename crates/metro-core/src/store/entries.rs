@@ -30,11 +30,14 @@
 //! Reads never write: listing entries does not mark them read (marking is
 //! the job of `metro read` / `metro mark`, later milestones).
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
 
-use crate::MetroError;
-use crate::db::rows::{feed_id_from_row_id, timestamp_from_row};
-use crate::models::{Entry, EntryId, FeedId};
+use crate::{
+    MetroError,
+    db::rows,
+    models::{Entry, EntryId, FeedId},
+    store::feeds,
+};
 
 /// Number of entries [`EntryLimit::Recent`] returns.
 ///
@@ -65,6 +68,18 @@ pub enum EntryLimit {
 }
 
 impl EntryLimit {
+    /// Check the limit without a database.
+    ///
+    /// [`list_feed_entries`] applies the same check. Callers that must reject
+    /// a bad limit before opening the database can call it up front.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MetroError::Usage`] for [`EntryLimit::AtMost`]`(0)`.
+    pub fn validate(self) -> Result<(), MetroError> {
+        self.sql_limit().map(|_| ())
+    }
+
     /// The SQL `LIMIT` value, where `-1` means "no limit" in SQLite.
     fn sql_limit(self) -> Result<i64, MetroError> {
         let count = match self {
@@ -120,7 +135,7 @@ pub fn list_feed_entries(
     filter: &EntryFilter,
 ) -> Result<Vec<Entry>, MetroError> {
     let limit = filter.limit.sql_limit()?;
-    ensure_feed_exists(conn, feed_id)?;
+    feeds::ensure_feed_exists(conn, feed_id)?;
 
     let unread_clause = match filter.read {
         ReadFilter::Any => "",
@@ -138,17 +153,6 @@ pub fn list_feed_entries(
         entries.push(row?.into_entry()?);
     }
     Ok(entries)
-}
-
-/// Fail with [`MetroError::NotFound`] unless the feed exists.
-fn ensure_feed_exists(conn: &Connection, feed_id: FeedId) -> Result<(), MetroError> {
-    conn.query_row(
-        "SELECT 1 FROM feeds WHERE id = ?1",
-        params![feed_id.inner()],
-        |_| Ok(()),
-    )
-    .optional()?
-    .ok_or_else(|| MetroError::NotFound(format!("feed {feed_id} not found")))
 }
 
 /// Raw entry columns as stored in SQLite, before conversion to [`Entry`].
@@ -189,12 +193,12 @@ impl StoredEntry {
         })?;
         Ok(Entry {
             id,
-            feed_id: feed_id_from_row_id(self.feed_id)?,
+            feed_id: rows::feed_id_from_row_id(self.feed_id)?,
             guid: self.guid,
             url: self.url,
             title: self.title,
             author: self.author,
-            published: timestamp_from_row(self.published)?,
+            published: rows::timestamp_from_row(self.published)?,
             summary: self.summary,
             content: self.content,
             is_read: self.is_read,
@@ -229,18 +233,10 @@ mod limit_tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db::migrations::run_migrations;
-    use crate::db::open_in_memory;
-    use crate::store::feeds::add_feed;
-
-    fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
-        conn
-    }
+    use crate::test_utils;
 
     fn feed(conn: &mut Connection, url: &str) -> FeedId {
-        add_feed(conn, url, None, None).unwrap().id
+        feeds::add_feed(conn, url, None, None).unwrap().id
     }
 
     /// Insert an entry with explicit dates and read state; returns its ID.
@@ -275,7 +271,7 @@ mod tests {
 
     #[test]
     fn test_entries_are_newest_first_by_effective_date() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         insert(&conn, id, "old", Some(100), 999, false);
         insert(&conn, id, "undated", None, 0, false);
@@ -293,7 +289,7 @@ mod tests {
 
     #[test]
     fn test_entry_fields_round_trip() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         let entry_id = insert(&conn, id, "g", Some(42), 7, true);
 
@@ -311,7 +307,7 @@ mod tests {
 
     #[test]
     fn test_unread_filter() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         insert(&conn, id, "read", Some(300), 1, true);
         insert(&conn, id, "unread-old", Some(100), 1, false);
@@ -327,7 +323,7 @@ mod tests {
 
     #[test]
     fn test_limits() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         for n in 0..25 {
             insert(&conn, id, &format!("g{n:02}"), Some(n), 1, n % 2 == 0);
@@ -354,7 +350,7 @@ mod tests {
 
     #[test]
     fn test_only_the_requested_feed_is_listed() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = feed(&mut conn, "https://one.example.com/feed.xml");
         let second = feed(&mut conn, "https://two.example.com/feed.xml");
         insert(&conn, first, "a", Some(1), 1, false);
@@ -372,14 +368,14 @@ mod tests {
 
     #[test]
     fn test_unknown_feed_is_not_found() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let err = list_feed_entries(&conn, FeedId::new(9), &EntryFilter::default()).unwrap_err();
         assert!(matches!(err, MetroError::NotFound(_)), "{err:?}");
     }
 
     #[test]
     fn test_zero_limit_is_usage_error_before_lookup() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let filter = EntryFilter {
             limit: EntryLimit::AtMost(0),
             ..EntryFilter::default()

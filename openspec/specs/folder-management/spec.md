@@ -7,7 +7,7 @@ Manages feed folders as a flat, case-insensitive namespace with CRUD operations 
 ## Requirements
 
 ### Requirement: Create folder
-The system SHALL create a folder with a given name and kind. The name SHALL be trimmed and MUST NOT be empty. If a folder with the same (kind, name) already exists, `create_folder` SHALL return the existing folder's ID instead of creating a duplicate. Feed folders and saved folders SHALL be separate namespaces.
+The system SHALL create a folder with a given name and kind. The name SHALL be trimmed, MUST NOT be empty and MUST NOT be longer than 1,000 bytes of UTF-8, the longest folder name an import accepts. If a folder with the same (kind, name) already exists, `create_folder` SHALL return the existing folder's ID instead of creating a duplicate. Feed folders and saved folders SHALL be separate namespaces.
 
 #### Scenario: Create a new folder succeeds
 - **WHEN** `create_folder("Tech", Feeds)` is called
@@ -25,6 +25,10 @@ The system SHALL create a folder with a given name and kind. The name SHALL be t
 - **WHEN** `create_folder("  ", Feeds)` is called
 - **THEN** the operation fails with a usage error
 
+#### Scenario: Overlong name is rejected
+- **WHEN** a folder is created with, or renamed to, a name longer than 1,000 bytes
+- **THEN** the operation fails with a usage error naming the limit
+
 ### Requirement: Strict folder creation
 The system SHALL provide `create_new_folder`, which follows the same name rules as `create_folder` but fails with a conflict error when a folder of the same kind already uses the name. It backs user-initiated creation (`metro folders add`).
 
@@ -33,7 +37,7 @@ The system SHALL provide `create_new_folder`, which follows the same name rules 
 - **THEN** the operation fails with a conflict error and nothing is created
 
 ### Requirement: Find folder by name
-The system SHALL resolve a folder of a given kind by name, using the same trimming and case-insensitive comparison as creation. An unknown name SHALL be a not-found error.
+The system SHALL resolve a folder of a given kind by name, using the same trimming and case-insensitive comparison as creation. An unknown name SHALL be a not-found error. The length limit of new names SHALL NOT apply, so that a folder stored before the limit existed can be found and renamed.
 
 #### Scenario: Find folder with different casing
 - **WHEN** `find_folder("TECH", Feeds)` is called where "Tech" exists
@@ -55,7 +59,7 @@ The system SHALL return all folders of a given kind, sorted by name case-insensi
 - **THEN** an empty list is returned
 
 ### Requirement: Rename folder
-The system SHALL update a folder's name. The new name SHALL be trimmed, MUST NOT be empty, and MUST NOT conflict with another folder of the same kind. Renaming a folder to its own name (including a casing change) SHALL succeed.
+The system SHALL update a folder's name. The new name SHALL follow the rules of creation (trimmed, not empty, at most 1,000 bytes) and MUST NOT conflict with another folder of the same kind. Renaming a folder to its own name (including a casing change) SHALL succeed.
 
 #### Scenario: Rename a folder succeeds
 - **WHEN** `rename_folder(id, "Technology")` is called

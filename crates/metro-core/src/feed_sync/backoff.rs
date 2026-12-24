@@ -3,9 +3,9 @@
 //! A feed whose fetch fails is not retried on every refresh: the refresh
 //! writer stores a `next_retry` deadline computed by [`next_retry_at`] and
 //! the refresh pipeline skips the feed until that deadline has passed
-//! (`backoff` spec). The delay depends only on the
-//! feed's `consecutive_failures` counter **after** it was incremented for
-//! the current failure, and grows along [`BACKOFF_SCHEDULE`]:
+//! (`backoff` spec). The delay depends only on the feed's
+//! `consecutive_failures` counter **after** it was incremented for the current
+//! failure, and grows along [`BACKOFF_SCHEDULE`]:
 //!
 //! | `consecutive_failures` | delay before the next attempt |
 //! |---|---|
@@ -18,11 +18,10 @@
 //! | 6 or more | 24 hours (cap) |
 //!
 //! The delay is relative to the failure time, so a stale deadline left by a
-//! long offline period resolves naturally on the next run (design risk
-//! table). A failing feed is never deleted automatically; only the counter
-//! and the deadline change, and a success resets both. These functions are
-//! pure (no clock, no database) so the schedule is unit-testable in
-//! isolation.
+//! long offline period resolves naturally on the next run. A failing feed is
+//! never deleted automatically; only the counter and the deadline change, and a
+//! success resets both. These functions are pure (no clock, no database) so the
+//! schedule is unit-testable in isolation.
 
 use std::time::Duration;
 

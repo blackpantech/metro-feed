@@ -1,0 +1,4 @@
+# Tests compare what is parsed from these files, so they must have the same
+# bytes on every platform. Git for Windows would otherwise convert their line
+# endings to CRLF at checkout.
+test-fixtures/** -text

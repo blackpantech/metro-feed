@@ -7,15 +7,31 @@ Enables the application to load configuration from a TOML file with platform-app
 ## Requirements
 
 ### Requirement: Config directory uses XDG-style paths
-The application SHALL use the `directories` crate to resolve the config directory. The config directory name SHALL be `metro` (not `metro-feed`). On Linux, the default config path SHALL be `$XDG_CONFIG_HOME/metro` or `~/.config/metro`. On macOS, `~/Library/Application Support/metro`. On Windows, `%APPDATA%/metro`.
+The application SHALL use the `directories` crate to resolve the config directory. In release builds, the config directory name SHALL be `metro` (not `metro-feed`). On Linux, the default config path SHALL be `$XDG_CONFIG_HOME/metro` or `~/.config/metro`. On macOS, `~/Library/Application Support/metro`. On Windows, `%APPDATA%/metro`.
 
 #### Scenario: Config path resolved on Linux
-- **WHEN** the application runs on Linux with `XDG_CONFIG_HOME` unset
+- **WHEN** a release build runs on Linux with `XDG_CONFIG_HOME` unset
 - **THEN** the config directory resolves to `~/.config/metro`
 
 #### Scenario: Config path respects XDG_CONFIG_HOME
-- **WHEN** the application runs on Linux with `XDG_CONFIG_HOME=/custom/path`
+- **WHEN** a release build runs on Linux with `XDG_CONFIG_HOME=/custom/path`
 - **THEN** the config directory resolves to `/custom/path/metro`
+
+### Requirement: Debug builds use separate directories
+The data directory, which holds the default database, SHALL have the same name as the config directory, under the platform data root. Debug builds SHALL name both directories `metro-dev` instead of `metro`, on every platform, so that they never touch the data of an installed release build. An explicit `--db <path>` SHALL win over the default database in every build.
+
+#### Scenario: Debug build uses its own directories
+- **WHEN** a debug build runs on Linux with `XDG_CONFIG_HOME=/custom/config` and `XDG_DATA_HOME=/custom/data`
+- **THEN** the config directory resolves to `/custom/config/metro-dev`
+- **AND** the default database is `/custom/data/metro-dev/metro.db`
+
+#### Scenario: Release build keeps the installed app's directories
+- **WHEN** a release build runs on Linux with `XDG_DATA_HOME=/custom/data`
+- **THEN** the default database is `/custom/data/metro/metro.db`
+
+#### Scenario: Explicit database path wins in every build
+- **WHEN** a debug or release build runs with `--db /custom/file.db`
+- **THEN** the application uses `/custom/file.db`
 
 ### Requirement: Config file is TOML format
 The configuration file SHALL be named `config.toml` and SHALL be parseable by the `toml` crate with `serde` deserialization.

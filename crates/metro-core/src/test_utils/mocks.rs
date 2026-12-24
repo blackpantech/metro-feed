@@ -1,0 +1,184 @@
+//! Stand-ins for the network, answering from a closure.
+
+use std::{
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+use crate::{
+    MetroError,
+    feed_sync::FeedFetcher,
+    http::{client::FetchResult, youtube::ChannelResolver},
+    youtube::{self, ChannelId, ChannelPage},
+};
+
+/// One recorded call to [`MockFetcher::fetch`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchCall {
+    pub url: String,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+/// A fetcher answering from a closure, recording calls and concurrency.
+pub struct MockFetcher<R> {
+    respond: R,
+    delay: Duration,
+    calls: Mutex<Vec<FetchCall>>,
+    in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
+}
+
+impl<R> MockFetcher<R>
+where
+    R: Fn(&str, Option<&str>, Option<&str>) -> Result<FetchResult, MetroError> + Sync,
+{
+    /// Build a mock answering every fetch with `respond(url, etag, lm)`.
+    pub fn new(respond: R) -> Self {
+        Self {
+            respond,
+            delay: Duration::ZERO,
+            calls: Mutex::new(Vec::new()),
+            in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+        }
+    }
+
+    /// Sleep for `delay` inside each fetch, to make overlap observable.
+    #[must_use]
+    pub fn with_delay(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
+    }
+
+    /// All recorded calls, in call order.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn calls(&self) -> Vec<FetchCall> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    /// The URLs of the recorded calls, in call order.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn urls(&self) -> Vec<String> {
+        self.calls().into_iter().map(|call| call.url).collect()
+    }
+
+    /// Highest number of fetches observed running at the same time.
+    pub fn max_in_flight(&self) -> usize {
+        self.max_in_flight.load(Ordering::SeqCst)
+    }
+}
+
+impl<R> FeedFetcher for MockFetcher<R>
+where
+    R: Fn(&str, Option<&str>, Option<&str>) -> Result<FetchResult, MetroError> + Sync,
+{
+    fn fetch(
+        &self,
+        url: &str,
+        etag: Option<&str>,
+        last_modified: Option<&str>,
+    ) -> Result<FetchResult, MetroError> {
+        let running = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(running, Ordering::SeqCst);
+        self.calls.lock().unwrap().push(FetchCall {
+            url: url.to_string(),
+            etag: etag.map(str::to_string),
+            last_modified: last_modified.map(str::to_string),
+        });
+        if !self.delay.is_zero() {
+            thread::sleep(self.delay);
+        }
+        let result = (self.respond)(url, etag, last_modified);
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        result
+    }
+}
+
+/// A [`MockFetcher`] whose answers depend on nothing but the URL.
+#[expect(
+    clippy::type_complexity,
+    reason = "a type alias cannot name the closure, and every caller infers the type"
+)]
+pub fn url_fetcher<R>(
+    respond: R,
+) -> MockFetcher<impl Fn(&str, Option<&str>, Option<&str>) -> Result<FetchResult, MetroError> + Sync>
+where
+    R: Fn(&str) -> Result<FetchResult, MetroError> + Sync,
+{
+    MockFetcher::new(move |url: &str, _: Option<&str>, _: Option<&str>| respond(url))
+}
+
+/// A channel resolver answering from a closure and recording its calls.
+pub struct MockResolver<R> {
+    respond: R,
+    calls: Mutex<Vec<String>>,
+}
+
+impl<R> MockResolver<R>
+where
+    R: Fn(ChannelPage<'_>) -> Result<ChannelId, MetroError>,
+{
+    /// Build a mock answering every resolution with `respond(page)`.
+    pub fn new(respond: R) -> Self {
+        Self {
+            respond,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Paths of the pages asked for (`/@foo`, `/c/foo`, `/user/foo`), in
+    /// call order. Its length is the number of requests a real resolver would
+    /// have made.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl<R> ChannelResolver for MockResolver<R>
+where
+    R: Fn(ChannelPage<'_>) -> Result<ChannelId, MetroError>,
+{
+    fn resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
+        self.calls.lock().unwrap().push(youtube::page_url("", page));
+        (self.respond)(page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::youtube::LegacyKind;
+
+    #[test]
+    fn test_mock_resolver_records_calls_and_answers() {
+        let resolver = MockResolver::new(|page| match page {
+            ChannelPage::Handle(_) => "UCmetroFixtureChannel001".parse(),
+            ChannelPage::LegacyName { .. } => Err(MetroError::NotFound("gone".to_string())),
+        });
+
+        let found = resolver.resolve(ChannelPage::Handle("foo")).unwrap();
+        let missing = resolver.resolve(ChannelPage::LegacyName {
+            kind: LegacyKind::User,
+            name: "bar",
+        });
+
+        assert_eq!(found.as_str(), "UCmetroFixtureChannel001");
+        assert!(matches!(missing, Err(MetroError::NotFound(_))));
+        assert_eq!(resolver.calls(), ["/@foo", "/user/bar"]);
+    }
+}

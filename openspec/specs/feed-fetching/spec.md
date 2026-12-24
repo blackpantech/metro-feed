@@ -10,19 +10,19 @@ Fetches feed content from remote URLs using HTTP with conditional GET support, p
 The system SHALL fetch a feed URL using `ureq`, sending `If-None-Match` when a cached ETag is available and `If-Modified-Since` when a cached Last-Modified value is available. Only absolute `http(s)` URLs SHALL be accepted; anything else is a usage error.
 
 #### Scenario: Full fetch with no cached values
-- **WHEN** `fetch_feed(url, None, None)` is called
+- **WHEN** a feed is fetched without a cached ETag or Last-Modified
 - **THEN** a full GET request is made and the parsed feed is returned with the ETag and Last-Modified from the response
 
 #### Scenario: 304 Not Modified returns empty entries
-- **WHEN** `fetch_feed(url, Some(etag), Some(last_modified))` is called and the server returns 304
+- **WHEN** a feed is fetched with a cached ETag and Last-Modified and the server returns 304
 - **THEN** a not-modified result with no feed metadata and an empty entry list is returned, and the cached ETag/Last-Modified are preserved unless the 304 response repeats a validator, which then takes precedence
 
 #### Scenario: New content returns updated entries
-- **WHEN** `fetch_feed(url, Some(etag), Some(last_modified))` is called and the server returns 200 with new content
+- **WHEN** a feed is fetched with a cached ETag and Last-Modified and the server returns 200 with new content
 - **THEN** the entries are returned and the validators are replaced by those of the response (absent when the server no longer sends them)
 
 #### Scenario: Invalid URL is a usage error
-- **WHEN** `fetch_feed` is called with an empty, malformed, or non-`http(s)` URL
+- **WHEN** a feed is fetched with an empty, malformed, or non-`http(s)` URL
 - **THEN** a usage error (exit code 2) is returned without any request
 
 ### Requirement: Fetch timeouts and limits
@@ -68,18 +68,38 @@ The system SHALL parse the fetched body using `feed-rs` (RSS 0.9x/1.0/2.0, Atom,
 - **THEN** a generic parse error (exit code 1) is returned
 
 ### Requirement: Entry field normalization
-Each parsed entry SHALL carry: guid, url (the alternate link, else the first link, resolved against the final URL), title, author (first named author), published (Unix seconds of the published date, else the updated date), summary, and content. Blank text values SHALL be treated as absent.
+Each parsed entry SHALL carry: guid, url (the alternate link, else the first link, resolved against the final URL), title, author (first named author), published (Unix seconds of the published date, else the updated date), summary (the entry's summary, else its first non-blank media description), and content. Blank text values SHALL be treated as absent.
 
 #### Scenario: Atom entry without published uses updated
 - **WHEN** an Atom entry carries only `<updated>`
 - **THEN** its published value is the updated date
 
+#### Scenario: Summary falls back to the media description
+- **WHEN** an entry has no summary and a media item with a non-blank `media:description`, as in a YouTube channel feed
+- **THEN** its summary is that description, trimmed, and its content stays absent
+
+#### Scenario: Summary falls back to the podcast summary
+- **WHEN** an RSS item has no description and a non-blank `itunes:summary`
+- **THEN** its summary is the `itunes:summary` text
+
+#### Scenario: Blank media description stays absent
+- **WHEN** an entry has no summary and an empty `media:description`
+- **THEN** its summary is absent
+
+#### Scenario: Summary wins over the media description
+- **WHEN** an entry has both a summary and a `media:description`
+- **THEN** its summary is the entry's summary
+
+#### Scenario: Shorts links are kept
+- **WHEN** a YouTube feed entry's alternate link is `https://www.youtube.com/shorts/<id>`
+- **THEN** its url is kept as that `/shorts/` link
+
 ### Requirement: User-Agent header
-The system SHALL send a polite User-Agent header: `metro-feed/0.1 (terminal; local-first)`.
+The system SHALL send a polite User-Agent header: `metro-feed/<major>.<minor> (terminal; local-first)`, with the version of the running Metro.
 
 #### Scenario: User-Agent is set
 - **WHEN** a feed is fetched
-- **THEN** the request includes the `User-Agent: metro-feed/0.1 (terminal; local-first)` header
+- **THEN** Metro 0.2.0 includes the `User-Agent: metro-feed/0.2 (terminal; local-first)` header in the request
 
 ### Requirement: Error state on failure
 Fetching SHALL have no database access. When a feed's fetch fails, the refresh pipeline SHALL record on the feed the error message (`error_state`) and the failure time (`last_error_at`, Unix seconds), and SHALL clear both on the next successful fetch (200 or 304). A failure SHALL NOT change `last_fetch`.

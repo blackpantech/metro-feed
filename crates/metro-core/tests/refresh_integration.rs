@@ -1,6 +1,5 @@
-//! End-to-end tests of the refresh workflow (task 14 of the `m1-feeds-core`
-//! change; M1 exit criteria "50 feeds refreshed in parallel, 304s on second
-//! refresh"; refresh and pruning specs).
+//! End-to-end tests of the refresh workflow (M1 exit criteria "50 feeds
+//! refreshed in parallel, 304s on second refresh"; refresh and pruning specs).
 //!
 //! # What is exercised
 //!
@@ -58,28 +57,34 @@
 //! ([`REFRESH_BUDGET`]). The measured duration is printed (visible with
 //! `-- --nocapture`).
 
-use std::collections::HashSet;
-use std::fmt::Write as _;
-use std::io::{BufRead, BufReader, Write as _};
-use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
-
-use jiff::Timestamp;
-use jiff::fmt::rfc2822::DateTimePrinter;
-use metro_core::db;
-use metro_core::feed_sync::{
-    DEFAULT_CONCURRENCY, FeedOutcome, RefreshOptions, RefreshReport, RefreshTarget, refresh_feeds,
+use std::{
+    collections::HashSet,
+    fmt::Write as _,
+    io::{BufRead, BufReader, Write as _},
+    net::{SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    },
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
 };
-use metro_core::http::client::{FetchConfig, Fetcher};
-use metro_core::models::{Feed, FeedId, FeedKind};
-use metro_core::store::entries::{EntryFilter, EntryLimit, ReadFilter, list_feed_entries};
-use metro_core::store::feeds::{add_feed, list_feeds};
-use metro_core::store::prune::DEFAULT_WINDOW_DAYS;
-use metro_core::test_utils::temp_db_path;
+
+use jiff::{Timestamp, fmt::rfc2822::DateTimePrinter};
+use metro_core::{
+    db,
+    feed_sync::{
+        self, DEFAULT_CONCURRENCY, FeedOutcome, RefreshOptions, RefreshReport, RefreshTarget,
+    },
+    http::client::{FetchConfig, Fetcher},
+    models::{Feed, FeedId, FeedKind},
+    store::{
+        entries::{self, EntryFilter, EntryLimit, ReadFilter},
+        feeds,
+        prune::DEFAULT_WINDOW_DAYS,
+    },
+    test_utils::TempPath,
+};
 use rusqlite::Connection;
 
 /// Number of feeds in the M1 exit-criteria scenario.
@@ -278,8 +283,10 @@ fn handle_connection(mut stream: TcpStream, stats: &ServerStats, now: i64) {
     thread::sleep(RESPONSE_DELAY);
 
     let response = build_response(&request, stats, now);
-    let _ = stream.write_all(response.as_bytes());
+    // Before the response is sent: once a client has it, its next request can
+    // arrive before this thread runs again, and would be counted on top.
     stats.in_flight.fetch_sub(1, Ordering::SeqCst);
+    let _ = stream.write_all(response.as_bytes());
 }
 
 /// Route a request to a feed and apply conditional-GET semantics.
@@ -430,27 +437,13 @@ fn feed_document(index: usize, now: i64) -> (&'static str, String) {
 // Test harness
 // ---------------------------------------------------------------------------
 
-/// Deletes a temp database and its WAL sidecar files on drop.
-struct TempDb(PathBuf);
-
-impl Drop for TempDb {
-    fn drop(&mut self) {
-        let path = self.0.as_os_str();
-        for suffix in ["", "-wal", "-shm"] {
-            let mut file = path.to_owned();
-            file.push(suffix);
-            let _ = std::fs::remove_file(file);
-        }
-    }
-}
-
 /// A migrated temp database subscribed to every feed of a running server.
 ///
 /// Field order matters: the connection is dropped before the database files
 /// are removed (required on Windows).
 struct Harness {
     conn: Connection,
-    _db: TempDb,
+    _db: TempPath,
     server: FeedServer,
     /// Feed IDs, indexed by feed number.
     feed_ids: Vec<FeedId>,
@@ -459,13 +452,13 @@ struct Harness {
 impl Harness {
     fn new() -> Self {
         let server = FeedServer::start();
-        let path = temp_db_path();
-        let mut conn = db::open_migrated(&path).unwrap();
-        let db = TempDb(path);
+        let db = TempPath::new();
+        let mut conn = db::open_migrated(db.path()).unwrap();
 
         let feed_ids = (0..FEED_COUNT)
             .map(|index| {
-                let outcome = add_feed(&mut conn, &server.feed_url(index), None, None).unwrap();
+                let outcome =
+                    feeds::add_feed(&mut conn, &server.feed_url(index), None, None).unwrap();
                 assert!(outcome.is_new());
                 outcome.id
             })
@@ -495,14 +488,16 @@ impl Harness {
         };
 
         let started = Instant::now();
-        let report = refresh_feeds(&mut self.conn, &fetcher, RefreshTarget::All, &options).unwrap();
+        let report =
+            feed_sync::refresh_feeds(&mut self.conn, &fetcher, RefreshTarget::All, &options)
+                .unwrap();
         (report, started.elapsed())
     }
 
     /// The stored feed row of feed number `index`.
     fn feed(&self, index: usize) -> Feed {
         let id = self.feed_ids[index];
-        list_feeds(&self.conn, None)
+        feeds::list_feeds(&self.conn, None)
             .unwrap()
             .into_iter()
             .find(|feed| feed.id() == id)
@@ -515,7 +510,7 @@ impl Harness {
             read: ReadFilter::Any,
             limit: EntryLimit::Unlimited,
         };
-        list_feed_entries(&self.conn, self.feed_ids[index], &filter)
+        entries::list_feed_entries(&self.conn, self.feed_ids[index], &filter)
             .unwrap()
             .into_iter()
             .map(|entry| entry.guid().to_owned())
@@ -696,14 +691,15 @@ fn real_network_refresh_smoke() {
     /// The Rust blog's Atom feed: long-lived, served over HTTPS with validators.
     const PUBLIC_FEED: &str = "https://blog.rust-lang.org/feed.xml";
 
-    let path = temp_db_path();
-    let mut conn = db::open_migrated(&path).unwrap();
-    let _db = TempDb(path);
-    let feed_id = add_feed(&mut conn, PUBLIC_FEED, None, None).unwrap().id;
+    let db = TempPath::new();
+    let mut conn = db::open_migrated(db.path()).unwrap();
+    let feed_id = feeds::add_feed(&mut conn, PUBLIC_FEED, None, None)
+        .unwrap()
+        .id;
     let fetcher = Fetcher::default();
     let options = RefreshOptions::default();
 
-    let first = refresh_feeds(
+    let first = feed_sync::refresh_feeds(
         &mut conn,
         &fetcher,
         RefreshTarget::Feeds(&[feed_id]),
@@ -719,7 +715,7 @@ fn real_network_refresh_smoke() {
 
     // The second refresh must succeed; whether it is a 304 depends on the
     // publisher's caching, so only success is asserted.
-    let second = refresh_feeds(
+    let second = feed_sync::refresh_feeds(
         &mut conn,
         &fetcher,
         RefreshTarget::Feeds(&[feed_id]),
@@ -727,5 +723,4 @@ fn real_network_refresh_smoke() {
     )
     .unwrap();
     assert!(second.exit_status().is_ok(), "{:?}", second.results);
-    drop(conn);
 }

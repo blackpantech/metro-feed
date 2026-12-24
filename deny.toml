@@ -1,0 +1,70 @@
+# Checks of the dependencies: `cargo deny check`, also run by CI.
+# Every setting: https://embarkstudios.github.io/cargo-deny/checks/cfg.html
+
+[graph]
+# No list of targets: the dependencies of every platform are checked.
+targets = []
+all-features = false
+no-default-features = false
+
+[output]
+feature-depth = 1
+
+[advisories]
+ignore = []
+
+[licenses]
+allow = [
+    # Permissive licenses, all compatible with metro-feed's Apache-2.0.
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.8
+exceptions = [
+    # MPL-2.0 is file-level copyleft: fine while these crates are used
+    # unmodified. Allowed per crate so any new MPL dependency gets reviewed.
+    # Pulled in by `scraper` (HTML feed discovery).
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+    # Pulled in by `directories` (config directory resolution).
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    # Mozilla root CA bundle used by `ureq` for TLS; permissive data license.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+]
+
+[licenses.private]
+ignore = false
+registries = []
+
+[bans]
+multiple-versions = "warn"
+wildcards = "allow"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+allow-workspace = false
+deny = []
+skip = [
+    # Transitive duplicates outside our control; remove each entry once the
+    # upstream crate catches up (cargo-deny warns about unused skips).
+    { crate = "syn@2", reason = "derive_more and phf proc-macros not yet on syn 3" },
+]
+skip-tree = []
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[sources.allow-org]
+github = []
+gitlab = []
+bitbucket = []

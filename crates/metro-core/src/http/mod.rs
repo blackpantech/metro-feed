@@ -5,9 +5,12 @@
 //!   [`crate::parse`].
 //! - [`discovery`]: URL autodiscovery for `metro feeds add`, built on the
 //!   same client.
+//! - [`youtube`]: `YouTube` handles and legacy names resolved to channel ids
+//!   from the channel page.
 //!
 //! Nothing here touches the database; recording outcomes on feed rows is the
 //! job of [`crate::feed_sync`].
 
 pub mod client;
 pub mod discovery;
+pub mod youtube;

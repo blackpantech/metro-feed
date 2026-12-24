@@ -1,0 +1,18 @@
+<!DOCTYPE html><html lang="en" dir="ltr"><head><!--
+  Synthetic YouTube consent wall (https://consent.youtube.com/m?continue=…).
+  Fully made up: no live consent form could be captured on 2026-12-23. From an
+  EU network, a cookieless request got a 302 to consent.youtube.com/m, which
+  answered with a 303 straight back to the channel page (with ?cbrd=1&ucbcb=1)
+  instead of serving a form, even with a browser User-Agent. The page below
+  models the form YouTube serves when it does stop there: two POST forms to
+  consent.youtube.com/save (reject all, accept all), with the original URL in
+  a hidden continue field.
+
+  Traits relied on by tests:
+  - None of the channel-id markers is present: no canonical link, no
+    itemprop identifier meta, no RSS alternate link, no externalId key.
+  - The continue field holds the requested handle URL, which carries no
+    channel id, so a resolver must answer "not found, pass the UC… id".
+  - It is served from the consent.youtube.com host; a resolver detects the
+    wall from the final URL, not from this body.
+--><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Before you continue to YouTube</title><link rel="icon" href="https://www.youtube.com/s/desktop/fixture/img/favicon.ico"><style nonce="fixture">body{font-family:Roboto,Arial,sans-serif;margin:0}main{max-width:600px;margin:48px auto;padding:0 24px}.buttons{display:flex;gap:8px;margin-top:24px}</style></head><body><main><h1>Before you continue to YouTube</h1><p>We use cookies and data to deliver and maintain services, track outages and protect against spam, fraud and abuse, and measure audience engagement.</p><p>If you choose to "Accept all", we will also use cookies and data to develop and improve new services and show personalised content and ads.</p><div class="buttons"><form action="https://consent.youtube.com/save" method="POST"><input type="hidden" name="gl" value="FR"><input type="hidden" name="m" value="0"><input type="hidden" name="app" value="0"><input type="hidden" name="pc" value="yt"><input type="hidden" name="continue" value="https://www.youtube.com/@metrofixture?cbrd=1"><input type="hidden" name="x" value="6"><input type="hidden" name="bl" value="boq_identityfrontenduiserver_fixture"><input type="hidden" name="hl" value="en"><input type="hidden" name="src" value="1"><input type="hidden" name="cm" value="2"><input type="hidden" name="set_eom" value="true"><button type="submit" aria-label="Reject the use of cookies and other data for the purposes described">Reject all</button></form><form action="https://consent.youtube.com/save" method="POST"><input type="hidden" name="gl" value="FR"><input type="hidden" name="m" value="0"><input type="hidden" name="app" value="0"><input type="hidden" name="pc" value="yt"><input type="hidden" name="continue" value="https://www.youtube.com/@metrofixture?cbrd=1"><input type="hidden" name="x" value="6"><input type="hidden" name="bl" value="boq_identityfrontenduiserver_fixture"><input type="hidden" name="hl" value="en"><input type="hidden" name="src" value="1"><input type="hidden" name="cm" value="2"><input type="hidden" name="set_eom" value="false"><button type="submit" aria-label="Accept the use of cookies and other data for the purposes described">Accept all</button></form></div><p><a href="https://consent.youtube.com/d?continue=https://www.youtube.com/@metrofixture%3Fcbrd%3D1&amp;gl=FR&amp;m=0&amp;pc=yt&amp;cm=2&amp;hl=en&amp;src=1">More options</a></p></main></body></html>

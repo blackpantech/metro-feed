@@ -1,6 +1,7 @@
 //! Error types for Metro.
 
 use thiserror::Error;
+use toml::{de, ser};
 
 /// Metro error types with exit code mapping.
 #[derive(Error, Debug)]
@@ -40,6 +41,23 @@ impl MetroError {
             MetroError::PartialSuccess(_) => 5,
         }
     }
+
+    /// The message without the name of the error class.
+    ///
+    /// For a message shown where the class is wrong or already given: a bad
+    /// entry of an imported file is not a usage error, and clap introduces
+    /// the message of an invalid argument itself.
+    #[must_use]
+    pub fn into_message(self) -> String {
+        match self {
+            MetroError::Ok => self.to_string(),
+            MetroError::Generic(message)
+            | MetroError::Usage(message)
+            | MetroError::NotFound(message)
+            | MetroError::Network(message)
+            | MetroError::PartialSuccess(message) => message,
+        }
+    }
 }
 
 impl From<rusqlite::Error> for MetroError {
@@ -48,14 +66,14 @@ impl From<rusqlite::Error> for MetroError {
     }
 }
 
-impl From<toml::de::Error> for MetroError {
-    fn from(err: toml::de::Error) -> Self {
+impl From<de::Error> for MetroError {
+    fn from(err: de::Error) -> Self {
         MetroError::Usage(err.to_string())
     }
 }
 
-impl From<toml::ser::Error> for MetroError {
-    fn from(err: toml::ser::Error) -> Self {
+impl From<ser::Error> for MetroError {
+    fn from(err: ser::Error) -> Self {
         MetroError::Generic(err.to_string())
     }
 }
@@ -75,5 +93,19 @@ mod tests {
             MetroError::PartialSuccess("test".to_string()).exit_code(),
             5
         );
+    }
+
+    #[test]
+    fn test_into_message_drops_the_error_class() {
+        for class in [
+            MetroError::Generic,
+            MetroError::Usage,
+            MetroError::NotFound,
+            MetroError::Network,
+            MetroError::PartialSuccess,
+        ] {
+            assert_eq!(class("test".to_string()).into_message(), "test");
+        }
+        assert_eq!(MetroError::Ok.into_message(), "OK");
     }
 }

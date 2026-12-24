@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Synthetic YouTube channel Atom feed (https://www.youtube.com/feeds/videos.xml?channel_id=UC…).
+  Structure copied from a live feed captured on 2026-12-23; channel, videos,
+  titles, descriptions and statistics are fictional.
+
+  Real-feed traits kept on purpose:
+  - The `self` link uses http://, while the alternate link and the canonical
+    feed URL use https://.
+  - The feed-level <id> and <yt:channelId> drop the "UC" prefix of the
+    channel id; the entry-level <yt:channelId> keeps it.
+  - Entries carry no <summary> or <content>: the video description only lives
+    in <media:group><media:description>.
+  - Shorts link to /shorts/<id> and have an empty <media:description></media:description>;
+    regular videos link to /watch?v=<id>.
+  - <updated> is later than <published> on every entry.
+
+  Entries: 1 = Short (empty description), 2 = regular video with a
+  multi-line description, 3 = regular video whose description contains
+  escaped characters (&amp;, &lt;, &gt;) and a URL.
+  Changing values here requires updating the tests that load this fixture.
+-->
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+ <link rel="self" href="http://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001"/>
+ <id>yt:channel:metroFixtureChannel001</id>
+ <yt:channelId>metroFixtureChannel001</yt:channelId>
+ <title>Metro Fixture Channel</title>
+ <link rel="alternate" href="https://www.youtube.com/channel/UCmetroFixtureChannel001"/>
+ <author>
+  <name>Metro Fixture Channel</name>
+  <uri>https://www.youtube.com/channel/UCmetroFixtureChannel001</uri>
+ </author>
+ <entry>
+  <id>yt:video:mfShort0001</id>
+  <yt:videoId>mfShort0001</yt:videoId>
+  <yt:channelId>UCmetroFixtureChannel001</yt:channelId>
+  <title>A fixture Short about terminal colours</title>
+  <link rel="alternate" href="https://www.youtube.com/shorts/mfShort0001"/>
+  <author>
+   <name>Metro Fixture Channel</name>
+   <uri>https://www.youtube.com/channel/UCmetroFixtureChannel001</uri>
+  </author>
+  <published>2026-12-23T18:00:30+00:00</published>
+  <updated>2026-12-23T18:11:16+00:00</updated>
+  <media:group>
+   <media:title>A fixture Short about terminal colours</media:title>
+   <media:content url="https://www.youtube.com/v/mfShort0001?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i1.ytimg.com/vi/mfShort0001/hqdefault.jpg" width="480" height="360"/>
+   <media:description></media:description>
+   <media:community>
+    <media:starRating count="80" average="5.00" min="1" max="5"/>
+    <media:statistics views="2115"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:mfVideo0001</id>
+  <yt:videoId>mfVideo0001</yt:videoId>
+  <yt:channelId>UCmetroFixtureChannel001</yt:channelId>
+  <title>Building a feed reader, part 1</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=mfVideo0001"/>
+  <author>
+   <name>Metro Fixture Channel</name>
+   <uri>https://www.youtube.com/channel/UCmetroFixtureChannel001</uri>
+  </author>
+  <published>2026-12-22T17:00:20+00:00</published>
+  <updated>2026-12-23T02:40:05+00:00</updated>
+  <media:group>
+   <media:title>Building a feed reader, part 1</media:title>
+   <media:content url="https://www.youtube.com/v/mfVideo0001?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i2.ytimg.com/vi/mfVideo0001/hqdefault.jpg" width="480" height="360"/>
+   <media:description>In this first episode we parse RSS, Atom and JSON Feed.
+
+Chapters:
+00:00 Intro
+02:10 Parsing</media:description>
+   <media:community>
+    <media:starRating count="312" average="5.00" min="1" max="5"/>
+    <media:statistics views="18734"/>
+   </media:community>
+  </media:group>
+ </entry>
+ <entry>
+  <id>yt:video:mfVideo0002</id>
+  <yt:videoId>mfVideo0002</yt:videoId>
+  <yt:channelId>UCmetroFixtureChannel001</yt:channelId>
+  <title>Q&amp;A: feeds &lt;3 terminals</title>
+  <link rel="alternate" href="https://www.youtube.com/watch?v=mfVideo0002"/>
+  <author>
+   <name>Metro Fixture Channel</name>
+   <uri>https://www.youtube.com/channel/UCmetroFixtureChannel001</uri>
+  </author>
+  <published>2026-12-20T21:00:32+00:00</published>
+  <updated>2026-12-21T08:12:44+00:00</updated>
+  <media:group>
+   <media:title>Q&amp;A: feeds &lt;3 terminals</media:title>
+   <media:content url="https://www.youtube.com/v/mfVideo0002?version=3" type="application/x-shockwave-flash" width="640" height="390"/>
+   <media:thumbnail url="https://i3.ytimg.com/vi/mfVideo0002/hqdefault.jpg" width="480" height="360"/>
+   <media:description>Your questions &amp; our answers. Notes: https://example.com/notes?a=1&amp;b=2 (5 &gt; 3)</media:description>
+   <media:community>
+    <media:starRating count="95" average="5.00" min="1" max="5"/>
+    <media:statistics views="4021"/>
+   </media:community>
+  </media:group>
+ </entry>
+</feed>

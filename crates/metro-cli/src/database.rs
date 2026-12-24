@@ -6,9 +6,9 @@
 //! "open + create parent directory + migrate" both live in
 //! `metro_core::db`, so the TUI opens exactly the same file the same way.
 //!
-//! The database is opened lazily by the commands that need it, never during
-//! argument parsing, so `--help`, `--version` and usage errors never create
-//! files.
+//! The database is opened lazily by the commands that need it, once their
+//! arguments are parsed and checked, so `--help`, `--version` and usage errors
+//! never create files.
 //!
 //! The default `Unsorted` folder is *not* created here: per the
 //! `folder-management` spec it appears on first use (the first feed added
@@ -17,8 +17,7 @@
 
 use std::path::Path;
 
-use metro_core::MetroError;
-use metro_core::db::{open_migrated, resolve_path};
+use metro_core::{MetroError, db};
 use rusqlite::Connection;
 
 /// Open the migrated database, honoring the `--db` override.
@@ -28,6 +27,10 @@ use rusqlite::Connection;
 /// [`MetroError::Generic`] when the path cannot be resolved, the directory or
 /// database cannot be created/opened, or a migration fails.
 pub fn open(db_override: Option<&Path>) -> Result<Connection, MetroError> {
-    let path = resolve_path(db_override)?;
-    open_migrated(&path)
+    let path = db::resolve_path(db_override).ok_or_else(|| {
+        MetroError::Generic(
+            "cannot determine the data directory; pass --db <path> explicitly".to_string(),
+        )
+    })?;
+    db::open_migrated(&path)
 }

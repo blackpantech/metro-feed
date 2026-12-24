@@ -1,5 +1,10 @@
 //! Enumerations for folder and feed types.
 
+use std::{
+    fmt::{self, Display, Formatter},
+    str::FromStr,
+};
+
 use serde::{Deserialize, Serialize};
 
 /// Folder kind - distinguishes between feed folders and saved items
@@ -26,13 +31,13 @@ impl FolderKind {
     }
 }
 
-impl std::fmt::Display for FolderKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for FolderKind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
 }
 
-impl std::str::FromStr for FolderKind {
+impl FromStr for FolderKind {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -71,13 +76,13 @@ impl FeedKind {
     }
 }
 
-impl std::fmt::Display for FeedKind {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Display for FeedKind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
 }
 
-impl std::str::FromStr for FeedKind {
+impl FromStr for FeedKind {
     type Err = String;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {

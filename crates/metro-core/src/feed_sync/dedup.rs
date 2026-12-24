@@ -4,8 +4,8 @@
 //! content hash**, and every tier is scoped **per feed**: two feeds that
 //! publish the same guid or URL each keep their own entry. This module turns
 //! a [`FetchedEntry`] into the single key stored in the `entries.guid`
-//! column, whose `UNIQUE(feed_id, guid)` constraint then
-//! lets `INSERT OR IGNORE` skip duplicates within a feed atomically:
+//! column, whose `UNIQUE(feed_id, guid)` constraint then lets
+//! `INSERT OR IGNORE` skip duplicates within a feed atomically:
 //!
 //! 1. the entry's own guid, trimmed, when it is not blank;
 //! 2. otherwise the entry's URL, trimmed, when it is not blank;
@@ -18,7 +18,7 @@
 //!
 //! The URL tier is **also** enforced independently of the key by the writer
 //! (an entry whose URL is already stored for the same feed is skipped even
-//! when its guid is new); see `refresh::writer`.
+//! when its guid is new); see `feed_sync::writer`.
 //!
 //! # Hash stability
 //!
@@ -31,7 +31,7 @@
 
 use std::borrow::Cow;
 
-use crate::parse::FetchedEntry;
+use crate::parse::{self, FetchedEntry};
 
 /// Prefix marking keys produced by the content-hash tier.
 const HASH_KEY_PREFIX: &str = "hash:";
@@ -47,10 +47,10 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// Borrows from the entry for the guid and URL tiers so the common case does
 /// not allocate. See the module documentation for the tier order.
 pub(crate) fn dedup_key(entry: &FetchedEntry) -> Cow<'_, str> {
-    if let Some(guid) = non_blank(Some(entry.guid.as_str())) {
+    if let Some(guid) = parse::non_blank(Some(entry.guid.as_str())) {
         return Cow::Borrowed(guid);
     }
-    if let Some(url) = non_blank(entry.url.as_deref()) {
+    if let Some(url) = parse::non_blank(entry.url.as_deref()) {
         return Cow::Borrowed(url);
     }
     Cow::Owned(format!("{HASH_KEY_PREFIX}{:016x}", content_hash(entry)))
@@ -62,12 +62,7 @@ pub(crate) fn dedup_key(entry: &FetchedEntry) -> Cow<'_, str> {
 /// `entries.url` column is `NOT NULL`, and the writer treats the empty string
 /// as "no URL" (it never deduplicates on it).
 pub(crate) fn entry_url(entry: &FetchedEntry) -> &str {
-    non_blank(entry.url.as_deref()).unwrap_or_default()
-}
-
-/// Trim a value and map blank strings to `None`.
-fn non_blank(value: Option<&str>) -> Option<&str> {
-    value.map(str::trim).filter(|value| !value.is_empty())
+    parse::non_blank(entry.url.as_deref()).unwrap_or_default()
 }
 
 /// Hash the content fields of an entry with FNV-1a.

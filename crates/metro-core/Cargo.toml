@@ -5,7 +5,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -20,6 +19,8 @@ directories = { workspace = true }
 jiff = { workspace = true }
 ureq = { workspace = true }
 feed-rs = { workspace = true }
+quick-xml = { workspace = true }
+csv = { workspace = true }
 scraper = { workspace = true }
 url = { workspace = true }
 
@@ -36,6 +37,14 @@ required-features = ["test-utils"]
 
 [[test]]
 name = "feed_fixtures"
+required-features = ["test-utils"]
+
+[[test]]
+name = "import_integration"
+required-features = ["test-utils"]
+
+[[test]]
+name = "youtube_live"
 required-features = ["test-utils"]
 
 [lints]

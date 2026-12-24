@@ -9,13 +9,14 @@
 //! - [`Cli`] / [`Commands`]: the argument model. Global flags live on
 //!   [`Cli`]; each command family is one [`Commands`] variant whose argument
 //!   types and handler live in their own module (`feeds`, `folders`,
-//!   `refresh` for `refresh` and `view`), each exposing a handler taking
-//!   `(args, conn, output)`.
-//! - stderr carries errors and, for `refresh` only, a progress line drawn
-//!   when stderr is a terminal and `--json` is off; stdout only carries
-//!   results.
+//!   `refresh` for `refresh` and `view`, `data` for `import` and `export`), each
+//!   exposing a handler taking `(args, conn, output)`.
+//! - stderr carries errors and, for `refresh` and `import` only, a progress
+//!   line (`progress`) drawn when stderr is a terminal and `--json` is off;
+//!   stdout only carries results, or the document of an `export` without `-o`.
 //! - `database`: opens the migrated database (`--db` override or the
 //!   platform default), delegating to `metro_core::db`.
+//! - `folder_flag`: the optional `--folder` of `feeds` and `refresh`.
 //! - `output`: the human / tab-separated / NDJSON renderings every command
 //!   shares, selected once from `--json` and whether stdout is a terminal.
 //!
@@ -27,24 +28,50 @@
 //!
 //! - argument errors are reported by `clap`, whose exit code is 2 for usage
 //!   errors (matching `MetroError::Usage`) and 0 for `--help` / `--version`;
+//! - arguments that parse but break a rule of the core (a blank name, `--jobs
+//!   0`) are refused by the family's `check`, before the database is opened.
+//!   `clap` does not run these checks, because its messages quote the value as
+//!   it is, control characters included;
 //! - command failures are `MetroError`s, printed to stderr as
-//!   `metro: <error>` and mapped with `MetroError::exit_code`.
+//!   `metro: <error>` and mapped with `MetroError::exit_code`. Messages can
+//!   quote imported files, servers and paths, so they are sanitized like
+//!   results.
+//!
+//! # Arguments that are not Unicode
+//!
+//! File names can be any bytes on Unix, so [`run`] takes `OsString`s. Path
+//! arguments (`--db`, the file of `import`, `-o` of `export`) must therefore
+//! stay `PathBuf`s. Windows also has file names that are not Unicode, but
+//! `SQLite` needs a Unicode path there, so such a `--db` is an error (exit code
+//! 1). Every other argument is text, for which `clap` reports a usage error.
+//! Results and messages show a path with U+FFFD in place of what is not Unicode.
 
-use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::{
+    ffi::OsString,
+    io::{self, IsTerminal, Write},
+    path::PathBuf,
+};
 
 use clap::{ArgAction, CommandFactory, Parser, Subcommand};
 use metro_core::MetroError;
 
-use crate::feeds::FeedsArgs;
-use crate::folders::FoldersArgs;
-use crate::output::{IgnoreBrokenPipe, Output, OutputFormat, write_error};
-use crate::refresh::{RefreshArgs, ViewArgs, run_refresh, run_view};
+use crate::{
+    data::{ExportArgs, ImportArgs},
+    feeds::FeedsArgs,
+    folders::FoldersArgs,
+    output::{IgnoreBrokenPipe, Output, OutputFormat},
+    refresh::{RefreshArgs, ViewArgs},
+};
 
+#[cfg(test)]
+mod command_line;
+mod data;
 mod database;
 mod feeds;
+mod folder_flag;
 mod folders;
 mod output;
+mod progress;
 mod refresh;
 
 /// Metro feed manager
@@ -65,7 +92,7 @@ pub struct Cli {
     #[arg(long = "json", global = true)]
     pub json: bool,
 
-    /// Database file to use instead of the default `<data dir>/metro/metro.db`
+    /// Database file to use instead of the default `metro.db` in the data directory
     #[arg(long = "db", global = true, value_name = "PATH")]
     pub db: Option<PathBuf>,
 
@@ -84,14 +111,22 @@ pub enum Commands {
     Refresh(RefreshArgs),
     /// List a feed's entries, newest first
     View(ViewArgs),
+    /// Subscribe to the feeds listed in a file.
+    // Explicit text: the backticks clippy's doc_markdown wants around
+    // "NewPipe" would show in the help.
+    #[command(about = "Import feed subscriptions from an OPML, NewPipe or Google Takeout file")]
+    Import(ImportArgs),
+    /// Export feed subscriptions and their folders as an OPML document
+    Export(ExportArgs),
 }
 
 /// Run the CLI with the full argv (including the program name) and return
 /// the process exit code.
 ///
-/// Writes results to stdout and errors to stderr.
+/// Writes results to stdout and errors to stderr. No argument makes it panic,
+/// valid Unicode or not.
 #[must_use]
-pub fn run(args: &[String]) -> i32 {
+pub fn run(args: &[OsString]) -> i32 {
     let cli = match Cli::try_parse_from(args) {
         Ok(cli) => cli,
         Err(err) => {
@@ -103,15 +138,15 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    let stdout = std::io::stdout();
+    let stdout = io::stdout();
     let stdout_is_terminal = stdout.is_terminal();
     let mut out = IgnoreBrokenPipe::new(stdout.lock());
-    // stderr is not locked for the whole run: the refresh progress line is
-    // written from a helper thread through its own handle, which would
+    // stderr is not locked for the whole run: the progress line is written
+    // from a helper thread through its own handle, which would
     // deadlock on a lock held here. `Stderr` is unbuffered, so the two
     // handles never interleave partial lines.
-    let mut err = std::io::stderr();
-    let mut progress = std::io::stderr();
+    let mut err = io::stderr();
+    let mut progress = io::stderr();
     let progress: Option<&mut (dyn Write + Send)> = if progress.is_terminal() {
         Some(&mut progress)
     } else {
@@ -137,19 +172,22 @@ fn execute(
 ) -> i32 {
     let result = match &cli.command {
         // `metro <global flags>` without a command: show the top-level help.
-        None => write!(out, "{}", Cli::command().render_help()).map_err(|e| write_error(&e)),
+        None => {
+            write!(out, "{}", Cli::command().render_help()).map_err(|e| output::write_error(&e))
+        }
         Some(command) => {
             let format = OutputFormat::select(cli.json, stdout_is_terminal);
             dispatch(cli, command, &mut Output::new(out, format), progress)
         }
     }
-    .and_then(|()| out.flush().map_err(|e| write_error(&e)));
+    .and_then(|()| out.flush().map_err(|e| output::write_error(&e)));
 
     match result {
         Ok(()) => MetroError::Ok.exit_code(),
         Err(error) => {
             // Nothing more useful can be done if stderr itself is broken.
-            let _ = writeln!(err, "metro: {error}");
+            let message = error.to_string();
+            let _ = writeln!(err, "metro: {}", output::sanitize(&message));
             error.exit_code()
         }
     }
@@ -159,7 +197,8 @@ fn execute(
 ///
 /// Each arm opens the database only if the command needs it, then hands the
 /// family's arguments, the connection and the shared output to the family
-/// module's `run`.
+/// module's `run`. Opening creates the file, so usage errors (the family's
+/// `check`) and unreadable import files are reported before it.
 fn dispatch(
     cli: &Cli,
     command: &Commands,
@@ -168,60 +207,78 @@ fn dispatch(
 ) -> Result<(), MetroError> {
     match command {
         Commands::Feeds(args) => {
+            feeds::check(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
             feeds::run(args, &mut conn, output)
         }
         Commands::Folders(args) => {
+            folders::check(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
             folders::run(args, &mut conn, output)
         }
         Commands::Refresh(args) => {
+            refresh::check_refresh(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
             // `--json` output is for machines: no progress noise at all.
             let progress = progress.filter(|_| !cli.json);
-            run_refresh(args, &mut conn, output, progress)
+            refresh::run_refresh(args, &mut conn, output, progress)
         }
         Commands::View(args) => {
+            refresh::check_view(args)?;
             let conn = database::open(cli.db.as_deref())?;
-            run_view(args, &conn, output)
+            refresh::run_view(args, &conn, output)
+        }
+        Commands::Import(args) => {
+            // A bad file must not create a database, so it is read first.
+            let subscriptions = data::read_import(args)?;
+            let mut conn = database::open(cli.db.as_deref())?;
+            let progress = progress.filter(|_| !cli.json);
+            data::run_import(args, subscriptions, &mut conn, output, progress)
+        }
+        Commands::Export(args) => {
+            let mut conn = database::open(cli.db.as_deref())?;
+            data::run_export(args, &mut conn, output)
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
+    use clap::error::ErrorKind;
+
     use super::*;
 
     #[test]
     fn test_version_exits_successfully() {
-        let err = Cli::try_parse_from(["metro", "--version"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+        let err = command_line::try_parse(&["--version"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::DisplayVersion);
         assert_eq!(err.exit_code(), MetroError::Ok.exit_code());
     }
 
     #[test]
     fn test_verbose_flag_accepted() {
-        let cli = Cli::try_parse_from(["metro", "-v", "folders", "list"]).unwrap();
+        let cli = command_line::try_parse(&["-v", "folders", "list"]).unwrap();
         assert_eq!(cli.verbose, 1);
     }
 
     #[test]
     fn test_log_flag_accepted() {
-        let cli = Cli::try_parse_from(["metro", "--log", "debug", "folders", "list"]).unwrap();
+        let cli = command_line::try_parse(&["--log", "debug", "folders", "list"]).unwrap();
         assert_eq!(cli.log.as_deref(), Some("debug"));
     }
 
     #[test]
     fn test_global_flags_accepted_after_subcommand() {
-        let cli =
-            Cli::try_parse_from(["metro", "folders", "list", "--json", "--db", "x.db"]).unwrap();
+        let cli = command_line::try_parse(&["folders", "list", "--json", "--db", "x.db"]).unwrap();
         assert!(cli.json);
-        assert_eq!(cli.db.as_deref(), Some(std::path::Path::new("x.db")));
+        assert_eq!(cli.db.as_deref(), Some(Path::new("x.db")));
     }
 
     #[test]
     fn test_usage_error_exit_code_matches_core_contract() {
-        let err = Cli::try_parse_from(["metro", "nope"]).unwrap_err();
+        let err = command_line::try_parse(&["nope"]).unwrap_err();
         assert_eq!(
             err.exit_code(),
             MetroError::Usage(String::new()).exit_code()
@@ -230,8 +287,8 @@ mod tests {
 
     #[test]
     fn test_folders_help_works() {
-        let err = Cli::try_parse_from(["metro", "folders", "--help"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+        let err = command_line::try_parse(&["folders", "--help"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         assert_eq!(err.exit_code(), 0);
         let help = err.to_string();
         for sub in ["list", "add", "rename", "remove"] {
@@ -241,19 +298,28 @@ mod tests {
 
     #[test]
     fn test_feeds_help_works() {
-        let err = Cli::try_parse_from(["metro", "feeds", "--help"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+        let err = command_line::try_parse(&["feeds", "--help"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         assert_eq!(err.exit_code(), 0);
         let help = err.to_string();
         for sub in ["add", "list", "remove", "move", "rename", "info"] {
             assert!(help.contains(sub), "missing {sub} in:\n{help}");
         }
 
-        let err = Cli::try_parse_from(["metro", "feeds", "add", "--help"]).unwrap_err();
-        assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+        let err = command_line::try_parse(&["feeds", "add", "--help"]).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::DisplayHelp);
         let help = err.to_string();
         for flag in ["--folder", "--title", "--dry-run"] {
             assert!(help.contains(flag), "missing {flag} in:\n{help}");
+        }
+        for form in [
+            "Feed URL",
+            "blog homepage",
+            "YouTube channel URL",
+            "@handle",
+            "UC… id",
+        ] {
+            assert!(help.contains(form), "missing {form} in:\n{help}");
         }
     }
 
@@ -263,8 +329,8 @@ mod tests {
             ("refresh", &["--folder", "--jobs", "FEED_ID"][..]),
             ("view", &["--all", "--unread", "--limit", "FEED_ID"][..]),
         ] {
-            let err = Cli::try_parse_from(["metro", command, "--help"]).unwrap_err();
-            assert_eq!(err.kind(), clap::error::ErrorKind::DisplayHelp);
+            let err = command_line::try_parse(&[command, "--help"]).unwrap_err();
+            assert_eq!(err.kind(), ErrorKind::DisplayHelp);
             assert_eq!(err.exit_code(), 0);
             let help = err.to_string();
             for flag in flags {
@@ -275,7 +341,7 @@ mod tests {
 
     #[test]
     fn test_no_subcommand_prints_help() {
-        let cli = Cli::try_parse_from(["metro", "-v"]).unwrap();
+        let cli = command_line::try_parse(&["-v"]).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         assert_eq!(execute(&cli, &mut out, &mut err, false, None), 0);
         let out = String::from_utf8(out).unwrap();
@@ -283,6 +349,8 @@ mod tests {
         assert!(out.contains("feeds"), "{out}");
         assert!(out.contains("refresh"), "{out}");
         assert!(out.contains("view"), "{out}");
+        assert!(out.contains("import"), "{out}");
+        assert!(out.contains("export"), "{out}");
         assert_eq!(err, b"");
     }
 
@@ -294,24 +362,32 @@ mod tests {
 
 /// End-to-end tests: argv → exit code + captured stdout/stderr, against a
 /// temporary on-disk database passed with `--db`.
+///
+/// A test that exports to a file does it in its own [`TempDir`]: the export
+/// first writes a temporary file next to its target, under a name that is the
+/// same for the whole process, so tests sharing a directory would collide.
 #[cfg(all(test, feature = "test-utils"))]
 mod end_to_end_tests {
-    use metro_core::test_utils::{cleanup_temp_db, temp_db_path};
+    #[cfg(unix)]
+    use std::os::unix::{self, ffi::OsStrExt};
+    use std::{ffi::OsStr, fs, path::Path};
+
+    use metro_core::{
+        db,
+        interchange::{self, ImportFormat},
+        store::{feeds, folders::MAX_FOLDER_NAME_BYTES},
+        test_server::{self, Reply},
+        test_utils::{self, TempDir, TempPath},
+    };
+    use serde_json::Value;
 
     use super::*;
 
-    /// A temporary database removed (with its WAL side files) on drop.
-    struct TempDb(PathBuf);
-
-    impl Drop for TempDb {
-        fn drop(&mut self) {
-            cleanup_temp_db(&self.0);
-            for suffix in ["-wal", "-shm"] {
-                let mut side = self.0.as_os_str().to_owned();
-                side.push(suffix);
-                let _ = std::fs::remove_file(side);
-            }
-        }
+    /// A temporary path whose file name is not Unicode. Only for Linux: the
+    /// file systems of macOS may refuse such names.
+    #[cfg(target_os = "linux")]
+    fn path_that_is_not_unicode() -> TempPath {
+        TempPath::with_suffix(OsStr::from_bytes(b"\xff"))
     }
 
     struct Run {
@@ -320,14 +396,26 @@ mod end_to_end_tests {
         err: String,
     }
 
-    fn metro(db: &TempDb, args: &[&str]) -> Run {
-        let db_arg = db.0.to_string_lossy();
-        let command_line = ["metro", "--db", db_arg.as_ref()]
-            .into_iter()
-            .chain(args.iter().copied());
+    fn metro<S: AsRef<OsStr>>(db: &TempPath, args: &[S]) -> Run {
+        metro_with_progress(db, args, None)
+    }
+
+    /// [`metro`] with a progress sink, as when stderr is a terminal.
+    fn metro_with_progress<S: AsRef<OsStr>>(
+        db: &TempPath,
+        args: &[S],
+        progress: Option<&mut (dyn Write + Send)>,
+    ) -> Run {
+        let command_line = [
+            OsStr::new("metro"),
+            OsStr::new("--db"),
+            db.path().as_os_str(),
+        ]
+        .into_iter()
+        .chain(args.iter().map(AsRef::as_ref));
         let cli = Cli::try_parse_from(command_line).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let code = execute(&cli, &mut out, &mut err, false, None);
+        let code = execute(&cli, &mut out, &mut err, false, progress);
         Run {
             code,
             out: String::from_utf8(out).unwrap(),
@@ -337,7 +425,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_folders_round_trip() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
 
         let run = metro(&db, &["folders", "add", "Tech"]);
         assert_eq!(run.code, 0, "{}", run.err);
@@ -350,13 +438,47 @@ mod end_to_end_tests {
         assert_eq!(run.code, 0, "{}", run.err);
 
         let run = metro(&db, &["--json", "folders", "list"]);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["name"], "Technology");
         assert_eq!(value["kind"], "feeds");
 
         let run = metro(&db, &["folders", "remove", "technology"]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(metro(&db, &["folders", "list"]).out, "");
+    }
+
+    /// Standard output is buffered, so a full disk may only show at the end.
+    #[test]
+    fn test_output_that_cannot_be_flushed_exits_1() {
+        /// Takes everything, then fails to pass it on.
+        struct LostBuffer;
+
+        impl Write for LostBuffer {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+        }
+
+        let db = TempPath::new();
+        let command_line = [
+            OsStr::new("metro"),
+            OsStr::new("--db"),
+            db.path().as_os_str(),
+        ]
+        .into_iter()
+        .chain([OsStr::new("folders"), OsStr::new("list")]);
+        let cli = Cli::try_parse_from(command_line).unwrap();
+        let mut err = Vec::new();
+
+        let code = execute(&cli, &mut LostBuffer, &mut err, false, None);
+
+        assert_eq!(code, 1);
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.contains("failed to write output"), "{err}");
     }
 
     /// A local HTTP server answering `connections` requests by path, so
@@ -378,35 +500,13 @@ mod end_to_end_tests {
         routes: Vec<(&'static str, &'static str, &'static str, String)>,
         connections: usize,
     ) -> String {
-        use std::io::{BufRead, BufReader};
-        use std::net::TcpListener;
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        std::thread::spawn(move || {
-            for stream in listener.incoming().take(connections) {
-                let Ok(mut stream) = stream else { return };
-                let mut reader = BufReader::new(&stream);
-                let mut request_line = String::new();
-                let _ = reader.read_line(&mut request_line);
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
+        let (base, _requests) = test_server::serve_times(connections, move |head| {
+            let path = test_server::request_path(head);
+            match routes.iter().find(|(route, _, _, _)| *route == path) {
+                Some((_, status, content_type, body)) => {
+                    Reply::new(status, body).header("Content-Type", *content_type)
                 }
-                let path = request_line.split_whitespace().nth(1).unwrap_or("");
-                let route = routes.iter().find(|(p, _, _, _)| *p == path);
-                let (status, content_type, body) = route.map_or(
-                    ("404 Not Found", "text/plain", ""),
-                    |(_, status, content_type, body)| (*status, *content_type, body.as_str()),
-                );
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
+                None => Reply::new("404 Not Found", ""),
             }
         });
         base
@@ -424,7 +524,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_add_with_autodiscovery_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         // Two requests: discovery (`/`), then the feed fetch (`/feed.xml`).
         let base = serve_blog();
 
@@ -436,7 +536,7 @@ mod end_to_end_tests {
         );
 
         let run = metro(&db, &["--json", "feeds", "list"]);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["url"], format!("{base}/feed.xml"));
         assert_eq!(value["kind"], "rss");
         assert_eq!(value["folder_name"], "Unsorted");
@@ -447,7 +547,7 @@ mod end_to_end_tests {
         assert_eq!(id, "f1");
         let run = metro(&db, &["--json", "feeds", "info", id]);
         assert_eq!(run.code, 0, "{}", run.err);
-        let info: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let info: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(info["id"], id);
 
         // Already subscribed: reported without any network access (the
@@ -491,7 +591,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_add_dry_run_and_failures_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         let base = serve(
             vec![
                 ("/feed.xml", "application/rss+xml", rss()),
@@ -531,7 +631,7 @@ mod end_to_end_tests {
     /// single request; a page without a feed link still exits 3.
     #[test]
     fn test_feeds_add_detects_feeds_by_body_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         let page = "<html><head><title>No feed</title></head><body></body></html>";
         // Exactly one request per `feeds add`: a second request for the
         // same feed would be refused once these three are served.
@@ -576,7 +676,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_feeds_usage_and_not_found_exit_codes() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         assert_eq!(metro(&db, &["feeds", "info", "f9"]).code, 3);
         assert_eq!(metro(&db, &["feeds", "remove", "f9"]).code, 3);
         assert_eq!(
@@ -599,18 +699,50 @@ mod end_to_end_tests {
         );
     }
 
+    /// The `YouTube` outcomes that need no request, with the production
+    /// network implementations: links that are not channels, and a channel
+    /// that is already subscribed.
+    #[test]
+    fn test_feeds_add_youtube_exit_codes_without_network() {
+        let db = TempPath::new();
+
+        for url in [
+            "https://youtu.be/xyz",
+            "https://www.youtube.com/watch?v=xyz",
+        ] {
+            let run = metro(&db, &["feeds", "add", url]);
+            assert_eq!(run.code, 2, "{url}: {}", run.err);
+            assert_eq!(run.out, "", "{url}");
+            assert!(run.err.starts_with("metro: "), "{}", run.err);
+            for form in ["channel URL", "@handle", "UC…"] {
+                assert!(run.err.contains(form), "missing {form} in: {}", run.err);
+            }
+        }
+        assert_eq!(metro(&db, &["feeds", "list"]).out, "");
+
+        let feed_url =
+            "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+        add_feeds_offline(&db, &[feed_url.to_string()]);
+        // Any request would fail the command: no such channel exists.
+        let run = metro(&db, &["feeds", "add", "UCmetroFixtureChannel001"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert!(run.out.starts_with("Already subscribed: f1"), "{}", run.out);
+        assert!(run.out.contains(feed_url), "{}", run.out);
+        assert_eq!(run.err, "");
+    }
+
     /// Subscribe to `urls` without network access (core `add_feed`), so a
     /// refresh can then hit feeds that would fail at `feeds add` time.
-    fn add_feeds_offline(db: &TempDb, urls: &[String]) {
-        let mut conn = metro_core::db::open_migrated(&db.0).unwrap();
+    fn add_feeds_offline(db: &TempPath, urls: &[String]) {
+        let mut conn = db::open_migrated(db.path()).unwrap();
         for url in urls {
-            metro_core::store::feeds::add_feed(&mut conn, url, None, None).unwrap();
+            feeds::add_feed(&mut conn, url, None, None).unwrap();
         }
     }
 
     #[test]
     fn test_refresh_and_view_exit_codes_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         // First refresh: 3 requests; second refresh: only the healthy feed
         // is due again (the failing ones are in backoff): 1 request.
         let base = serve_with_status(
@@ -655,7 +787,7 @@ mod end_to_end_tests {
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(run.out, format!("e1\t-\tunread\tOne\t{base}/1\n"));
         let run = metro(&db, &["--json", "view", "f1", "--unread"]);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["guid"], "g1");
         assert_eq!(value["id"], "e1");
         // The entry's `feed_id`, copied verbatim, addresses its feed again.
@@ -667,7 +799,7 @@ mod end_to_end_tests {
         // Failed feeds are now in backoff: skipped, not failures, exit 0.
         let run = metro(&db, &["--json", "refresh"]);
         assert_eq!(run.code, 0, "{}", run.err);
-        let value: serde_json::Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        let value: Value = serde_json::from_str(run.out.trim_end()).unwrap();
         assert_eq!(value["fetched"], 1);
         assert_eq!(value["skipped"], 2);
         assert_eq!(value["feeds"][0]["id"], "f1");
@@ -683,7 +815,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_refresh_all_feeds_failing_exits_1_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         let base = serve_with_status(
             vec![(
                 "/error.xml",
@@ -715,7 +847,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_refresh_without_feeds_exits_0_end_to_end() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         let run = metro(&db, &["refresh"]);
         assert_eq!(run.code, 0, "{}", run.err);
         assert!(run.out.starts_with("Refreshed 0 feeds"), "{}", run.out);
@@ -723,7 +855,7 @@ mod end_to_end_tests {
 
     #[test]
     fn test_folders_errors_map_to_exit_codes_on_stderr() {
-        let db = TempDb(temp_db_path());
+        let db = TempPath::new();
         assert_eq!(metro(&db, &["folders", "add", "Tech"]).code, 0);
 
         let duplicate = metro(&db, &["folders", "add", "tech"]);
@@ -737,5 +869,474 @@ mod end_to_end_tests {
 
         let empty = metro(&db, &["folders", "add", " "]);
         assert_eq!(empty.code, 2);
+    }
+
+    /// Every usage error that can be told without the database is reported
+    /// before one is created.
+    #[test]
+    fn test_usage_errors_create_no_database_end_to_end() {
+        let too_long = "x".repeat(MAX_FOLDER_NAME_BYTES + 1);
+        let url = "https://example.com/feed";
+        let cases: &[&[&str]] = &[
+            &["feeds", "add", ""],
+            &["feeds", "add", "@"],
+            &["feeds", "add", "@a\u{1b}[31mb c"],
+            &["feeds", "add", "UCshort"],
+            &["feeds", "add", "https://youtu.be/x"],
+            &["feeds", "add", "not a url"],
+            &["feeds", "add", "ftp://example.com/feed"],
+            &["feeds", "add", url, "--title", " "],
+            &["feeds", "add", "@name", "--title", " "],
+            &["feeds", "add", url, "--folder", " "],
+            &["feeds", "list", "--folder", " "],
+            &["feeds", "move", "f1", "--folder", " "],
+            &["feeds", "rename", "f1", " "],
+            &["folders", "add", " "],
+            &["folders", "add", &too_long],
+            &["folders", "rename", " ", "Tech"],
+            &["folders", "rename", "Tech", " "],
+            &["folders", "rename", "Tech", &too_long],
+            &["folders", "remove", " "],
+            &["refresh", "--jobs", "0"],
+            &["refresh", "--folder", " "],
+            &["view", "f1", "--limit", "0"],
+            &["--json", "view", "f1", "--limit", "0"],
+        ];
+        for args in cases {
+            let db = TempPath::new();
+            let run = metro(&db, args);
+            assert_eq!(run.code, 2, "{args:?}: {}", run.err);
+            assert!(!db.path().exists(), "{args:?}");
+            assert_eq!(run.out, "", "{args:?}");
+            assert!(
+                run.err.starts_with("metro: Usage error: "),
+                "{args:?}: {}",
+                run.err
+            );
+            assert!(!run.err.contains('\u{1b}'), "{args:?}: {:?}", run.err);
+        }
+    }
+
+    /// Whole-file errors of `import`: the exit code, and a message on stderr
+    /// that names the problem.
+    #[test]
+    fn test_import_file_errors_end_to_end() {
+        let db = TempPath::new();
+        let opml = test_utils::fixture_path("import/subscriptions.opml");
+        let page = test_utils::fixture_path("not-a-feed.html");
+        let missing = test_utils::fixture_path("import/missing.opml");
+        // A directory cannot be read as a file by any user on any platform,
+        // unlike a file without read permission.
+        let directory = test_utils::fixtures_dir();
+
+        for (file, flags, code, message) in [
+            (&missing, &[][..], 3, "missing.opml"),
+            (&directory, &[][..], 1, "test-fixtures"),
+            (&page, &[][..], 2, "--format"),
+            (&opml, &["--format", "newpipe"][..], 1, "invalid JSON"),
+        ] {
+            let file = file.to_string_lossy();
+            let run = metro(&db, &[&["import", file.as_ref()], flags].concat());
+            assert_eq!(run.code, code, "{file} {flags:?}: {}", run.err);
+            assert_eq!(run.out, "", "{file} {flags:?}");
+            assert!(run.err.starts_with("metro: "), "{}", run.err);
+            assert!(run.err.contains(message), "{}", run.err);
+            assert!(!db.path().exists(), "{file} {flags:?}");
+        }
+    }
+
+    #[test]
+    fn test_import_flag_errors_exit_2_end_to_end() {
+        let db = TempPath::new();
+        let db_path = db.path().to_string_lossy();
+        for (flag, value) in [("--format", "pocket"), ("--folder", " ")] {
+            let args = ["metro", "--db", &db_path, "import", "subs", flag, value];
+            assert_eq!(run(&args.map(OsString::from)), 2, "{flag}");
+            assert!(!db.path().exists(), "{flag}");
+        }
+    }
+
+    /// Paths and parse errors can hold control characters, which must not
+    /// reach the terminal.
+    #[test]
+    fn test_import_errors_are_sanitized_end_to_end() {
+        let db = TempPath::new();
+
+        // The exit code depends on whether the platform allows such a name.
+        let run = metro(&db, &["import", "no\u{1b}[2J\nfile"]);
+        assert_ne!(run.code, 0);
+        assert!(run.err.contains("no [2J file"), "{:?}", run.err);
+        assert_eq!(run.err.lines().count(), 1, "{:?}", run.err);
+
+        let file = TempPath::new();
+        fs::write(file.path(), "<opml><a\u{1b}[2J/></opml>").unwrap();
+        let run = metro(&db, &["import", &file.path().to_string_lossy()]);
+        assert_eq!(run.code, 1, "{}", run.err);
+        assert!(run.err.contains("invalid OPML"), "{:?}", run.err);
+        assert!(!run.err.contains('\u{1b}'), "{:?}", run.err);
+    }
+
+    /// Any request would fail an item: the hosts do not exist.
+    #[test]
+    fn test_import_of_subscribed_feeds_end_to_end() {
+        let db = TempPath::new();
+        let urls = [
+            "https://news.example.com/rss.xml",
+            "https://qa.example.org/feed?format=atom&lang=en",
+            "https://compilers.example.com/feed.xml",
+            "https://cafe.example.net/atom.xml",
+            "https://untitled.example.com/feed.json",
+        ];
+        add_feeds_offline(&db, &urls.map(str::to_string));
+        let file = test_utils::fixture_path("import/subscriptions.opml");
+        let file = file.to_string_lossy();
+        let rows: Vec<String> = urls
+            .iter()
+            .zip(1..)
+            .map(|(url, id)| format!("skipped\t{url}\tf{id}\tUnsorted\n"))
+            .collect();
+        let rows = rows.concat();
+
+        for flags in [&[][..], &["--dry-run"][..]] {
+            let run = metro(&db, &[&["import", file.as_ref()], flags].concat());
+            assert_eq!(run.code, 0, "{}", run.err);
+            assert_eq!(
+                run.out,
+                format!("{rows}0 added, 5 skipped, 0 failed; 0 new entries\n")
+            );
+            assert_eq!(run.err, "");
+        }
+
+        let run = metro(&db, &["--json", "import", &file]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        let report: Value = serde_json::from_str(run.out.trim_end()).unwrap();
+        assert_eq!(report["skipped"].as_array().unwrap().len(), 5);
+        assert_eq!(report["skipped"][0]["id"], "f1");
+        assert_eq!(run.err, "");
+    }
+
+    /// The document alone is on stdout, and `--json` does not change it.
+    #[test]
+    fn test_export_to_stdout_end_to_end() {
+        let db = TempPath::new();
+        let url = "https://news.example.com/rss.xml?a=1&b=2";
+        add_feeds_offline(&db, &[url.to_string()]);
+
+        for args in [
+            &["export"][..],
+            &["export", "feeds", "--format", "opml"][..],
+            &["--json", "export"][..],
+        ] {
+            let run = metro(&db, args);
+            assert_eq!(run.code, 0, "{args:?}: {}", run.err);
+            assert_eq!(run.err, "", "{args:?}");
+            assert!(run.out.starts_with("<?xml"), "{}", run.out);
+            assert!(run.out.ends_with("</opml>\n"), "{}", run.out);
+            let parsed = interchange::parse_import(run.out.as_bytes(), ImportFormat::Opml).unwrap();
+            assert!(parsed.failures.is_empty(), "{}", run.out);
+            let urls: Vec<&str> = parsed.items.iter().map(|item| item.url.as_str()).collect();
+            assert_eq!(urls, [url], "{args:?}");
+        }
+    }
+
+    /// File errors of `export`: exit 1, a message naming the path, and nothing
+    /// created.
+    #[test]
+    fn test_export_file_errors_end_to_end() {
+        let db = TempPath::new();
+        let missing = db.path().with_extension("missing");
+        // Cannot be replaced by any user on any platform.
+        let directory = test_utils::fixtures_dir();
+
+        for file in [&missing.join("out.opml"), &directory] {
+            let file = file.to_string_lossy();
+            let run = metro(&db, &["export", "-o", &file]);
+            assert_eq!(run.code, 1, "{file}: {}", run.err);
+            assert_eq!(run.out, "", "{file}");
+            assert!(run.err.starts_with("metro: "), "{}", run.err);
+            assert!(run.err.contains(file.as_ref()), "{}", run.err);
+        }
+        assert!(!missing.exists());
+        assert!(directory.is_dir());
+    }
+
+    /// Export from `db` to `file`, a path that leads to `db` itself: refused,
+    /// and the database still works.
+    fn assert_export_spares_the_database(db: &TempPath, file: &Path) {
+        assert_eq!(metro(db, &["folders", "add", "Tech"]).code, 0);
+
+        let file = file.to_string_lossy();
+        let run = metro(db, &["export", "-o", &file]);
+
+        assert_eq!(run.code, 1, "{}", run.err);
+        assert_eq!(run.out, "");
+        let message = format!("cannot write {file}: it is the database Metro is using");
+        assert!(run.err.contains(&message), "{}", run.err);
+        let run = metro(db, &["folders", "list"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out, "Tech\n");
+    }
+
+    #[test]
+    fn test_export_over_the_database_is_refused_end_to_end() {
+        let db = TempPath::new();
+        assert_export_spares_the_database(&db, db.path());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_export_over_a_link_to_the_database_is_refused_end_to_end() {
+        let db = TempPath::new();
+        // Not a database itself, but removed the same way.
+        let link = TempPath::new();
+        unix::fs::symlink(db.path(), link.path()).unwrap();
+
+        assert_export_spares_the_database(&db, link.path());
+
+        assert!(link.path().is_symlink());
+    }
+
+    #[test]
+    fn test_export_unsupported_values_exit_2_end_to_end() {
+        let db = TempPath::new();
+        let db_path = db.path().to_string_lossy();
+        for args in [
+            &["export", "saved"][..],
+            &["export", "all"][..],
+            &["export", "--format", "json"][..],
+        ] {
+            let args: Vec<OsString> = ["metro", "--db", &db_path]
+                .iter()
+                .chain(args)
+                .map(OsString::from)
+                .collect();
+            assert_eq!(run(&args), 2, "{args:?}");
+        }
+        assert!(!db.path().exists());
+    }
+
+    /// Names, URLs, ids, formats and unknown flags are text: `clap` refuses
+    /// them before any database is created.
+    #[cfg(unix)]
+    #[test]
+    fn test_text_arguments_that_are_not_unicode_exit_2_end_to_end() {
+        let db = TempPath::new();
+        let text = OsStr::from_bytes(b"caf\xe9");
+        for args in [
+            &["folders", "add"][..],
+            &["feeds", "add"][..],
+            &["feeds", "info"][..],
+            &["feeds", "rename", "f1"][..],
+            &["refresh", "--folder"][..],
+            &["view"][..],
+            &["import", "subs", "--format"][..],
+            &["import", "subs", "--folder"][..],
+            &["export"][..],
+            &["export", "--format"][..],
+            &["--log"][..],
+            &[][..],
+        ] {
+            let args: Vec<OsString> = [
+                OsStr::new("metro"),
+                OsStr::new("--db"),
+                db.path().as_os_str(),
+            ]
+            .into_iter()
+            .chain(args.iter().map(OsStr::new))
+            .chain([text])
+            .map(OsStr::to_os_string)
+            .collect();
+            assert_eq!(run(&args), 2, "{args:?}");
+        }
+        for flag in [&b"-\xe9"[..], b"--\xe9", b"--json=\xe9"] {
+            let args = [OsStr::new("metro"), OsStr::from_bytes(flag)].map(OsStr::to_os_string);
+            assert_eq!(run(&args), 2, "{args:?}");
+        }
+        assert!(!db.path().exists());
+    }
+
+    /// The database, the export and the import, all under names that are not
+    /// Unicode. The feed is already subscribed, so nothing is fetched.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_paths_that_are_not_unicode_work_end_to_end() {
+        let db = path_that_is_not_unicode();
+        let dir = TempDir::new();
+        let file = dir.join(OsStr::from_bytes(b"subs-\xff.opml"));
+        let url = "https://news.example.com/rss.xml";
+        add_feeds_offline(&db, &[url.to_string()]);
+        assert!(db.path().exists());
+        let shown = file.display().to_string();
+        assert!(shown.contains('\u{fffd}'), "{shown}");
+
+        let export = [OsStr::new("export"), OsStr::new("-o"), file.as_os_str()];
+        let run = metro(&db, &export);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(
+            run.out,
+            format!("Wrote {shown} with 1 feed and 0 folders\n")
+        );
+        assert!(fs::read_to_string(&file).unwrap().contains(url));
+
+        let run = metro(&db, &[OsStr::new("import"), file.as_os_str()]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(
+            run.out,
+            format!("skipped\t{url}\tf1\tUnsorted\n0 added, 1 skipped, 0 failed; 0 new entries\n")
+        );
+    }
+
+    /// JSON can only hold Unicode. The path is altered rather than refused, as
+    /// the file is already written when the result is printed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_export_json_with_a_path_that_is_not_unicode_end_to_end() {
+        let db = TempPath::new();
+        let dir = TempDir::new();
+        let file = dir.join(OsStr::from_bytes(b"subs-\xff.opml"));
+        let args = [
+            OsStr::new("--json"),
+            OsStr::new("export"),
+            OsStr::new("-o"),
+            file.as_os_str(),
+        ];
+        // The second run replaces the file of the first.
+        for _ in 0..2 {
+            let run = metro(&db, &args);
+            assert_eq!(run.code, 0, "{}", run.err);
+            assert_eq!(run.err, "");
+            let written: Value = serde_json::from_str(run.out.trim_end()).unwrap();
+            assert_eq!(written["path"], file.display().to_string());
+            assert!(file.exists());
+        }
+    }
+
+    /// Errors name the path, and an export never replaces a database that it
+    /// cannot tell from its target.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_errors_on_paths_that_are_not_unicode_end_to_end() {
+        let db = path_that_is_not_unicode();
+        assert_eq!(metro(&db, &["folders", "add", "Tech"]).code, 0);
+
+        let run = metro(
+            &db,
+            &[
+                OsStr::new("export"),
+                OsStr::new("-o"),
+                db.path().as_os_str(),
+            ],
+        );
+        assert_eq!(run.code, 1, "{}", run.err);
+        assert_eq!(run.out, "");
+        let message = format!(
+            "cannot write {}: it may be the database Metro is using",
+            db.path().display()
+        );
+        assert!(run.err.contains(&message), "{}", run.err);
+        assert_eq!(metro(&db, &["folders", "list"]).out, "Tech\n");
+
+        let missing = path_that_is_not_unicode();
+        let run = metro(&db, &[OsStr::new("import"), missing.path().as_os_str()]);
+        assert_eq!(run.code, 3, "{}", run.err);
+        let message = format!("cannot read {}", missing.path().display());
+        assert!(run.err.contains(&message), "{}", run.err);
+
+        // A directory cannot be opened as a database.
+        let directory = missing;
+        fs::create_dir(directory.path()).unwrap();
+        let run = metro(&directory, &["folders", "list"]);
+        fs::remove_dir(directory.path()).unwrap();
+        assert_eq!(run.code, 1, "{}", run.err);
+        let shown = directory.path().display().to_string();
+        assert!(run.err.contains(&shown), "{}", run.err);
+    }
+
+    /// Both commands as the user runs them; the import fetches the feeds from a
+    /// local server.
+    #[test]
+    fn test_export_then_import_end_to_end() {
+        let source = TempPath::new();
+        // One request per feed, made by the import.
+        let base = serve(
+            vec![
+                ("/a.xml", "application/rss+xml", rss()),
+                ("/b.xml", "application/rss+xml", rss()),
+            ],
+            2,
+        );
+        add_feeds_offline(&source, &[format!("{base}/a.xml"), format!("{base}/b.xml")]);
+        for args in [
+            &["feeds", "rename", "f1", "Q&A <daily>"][..],
+            &["feeds", "rename", "f2", "Café"][..],
+            &["folders", "add", "R&D"][..],
+            &["feeds", "move", "f2", "--folder", "R&D"][..],
+        ] {
+            assert_eq!(metro(&source, args).code, 0, "{args:?}");
+        }
+
+        let dir = TempDir::new();
+        let file = dir.join("subs.opml");
+        let file = file.to_string_lossy();
+        let run = metro(&source, &["export", "-o", &file]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out, format!("Wrote {file} with 2 feeds and 1 folder\n"));
+        assert_eq!(run.err, "");
+
+        let target = TempPath::new();
+        let run = metro(&target, &["import", &file]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out, "2 added, 0 skipped, 0 failed; 2 new entries\n");
+        for (folder, title, path) in [("Unsorted", "Q&A <daily>", "a"), ("R&D", "Café", "b")] {
+            for db in [&source, &target] {
+                let list = metro(db, &["feeds", "list", "--folder", folder]).out;
+                let (_, feed) = list.split_once('\t').unwrap();
+                assert_eq!(feed, format!("{title}\t{base}/{path}.xml\n"));
+            }
+        }
+    }
+
+    /// The progress line is drawn on the sink of a terminal, but never with
+    /// `--json`, whose output is for machines.
+    #[test]
+    fn test_progress_line_is_off_with_json_end_to_end() {
+        let db = TempPath::new();
+        // One request per command below.
+        let base = serve(vec![("/feed.xml", "application/rss+xml", rss())], 4);
+        let feed_url = format!("{base}/feed.xml");
+        let file = TempPath::new();
+        let opml = format!(
+            "<opml version=\"2.0\"><body>\
+             <outline type=\"rss\" text=\"Local Blog\" xmlUrl=\"{feed_url}\"/>\
+             </body></opml>"
+        );
+        fs::write(file.path(), opml).unwrap();
+        let file = file.path().to_string_lossy();
+
+        // The dry run saves nothing, so the second import fetches again.
+        let import = ["import", file.as_ref(), "--dry-run"];
+        assert_progress(&db, &import, "\rFetching feeds: 1/1\n");
+
+        add_feeds_offline(&db, &[feed_url]);
+        assert_progress(
+            &db,
+            &["refresh"],
+            "\rRefreshing feeds: 0/1\rRefreshing feeds: 1/1\n",
+        );
+    }
+
+    /// Run a command that fetches, without and then with `--json`: `line` is
+    /// drawn the first time and nothing the second.
+    fn assert_progress(db: &TempPath, args: &[&str], line: &str) {
+        for (flags, expected) in [(&[][..], line), (&["--json"][..], "")] {
+            let mut sink = Vec::new();
+            let run = metro_with_progress(db, &[args, flags].concat(), Some(&mut sink));
+            assert_eq!(run.code, 0, "{args:?} {flags:?}: {}", run.err);
+            assert_eq!(
+                String::from_utf8(sink).unwrap(),
+                expected,
+                "{args:?} {flags:?}"
+            );
+        }
     }
 }

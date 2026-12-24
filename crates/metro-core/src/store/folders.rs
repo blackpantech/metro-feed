@@ -14,6 +14,9 @@
 //!   differ only in ASCII casing are the same folder. The display casing of
 //!   the first creation is preserved in the database; a later creation with
 //!   different casing resolves to the existing folder.
+//! - **Limited length**: a new name has at most [`MAX_FOLDER_NAME_BYTES`]
+//!   bytes. Metro 0.1.0 had no limit, so a stored name can be longer: it can
+//!   still be looked up, to rename or delete the folder.
 //! - **Idempotent creation**: [`create_folder`] returns the existing folder's
 //!   ID when a folder with the same (kind, name) already exists instead of
 //!   creating a duplicate. This is what makes [`ensure_default`] safe to call
@@ -51,6 +54,12 @@
 //! 5-second busy timeout configured by [`crate::db::open`], concurrent
 //! writers wait for each other instead of failing fast.
 //!
+//! A caller that creates a folder as one step of a larger write uses the
+//! transaction-scoped forms, `find_or_create_feed_folder_in`,
+//! `ensure_default_in` and `requested_or_default_in`. They run in the caller's
+//! transaction, so a write that is rolled back leaves no empty folder behind.
+//! The public functions are the same code in a transaction of their own.
+//!
 //! # Usage notes for callers
 //!
 //! Callers must pass a migrated connection (see
@@ -61,35 +70,49 @@ use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
-use crate::MetroError;
-use crate::db::rows::folder_id_from_row_id;
-use crate::models::{Folder, FolderId, FolderKind};
+use crate::{
+    MetroError,
+    db::rows,
+    models::{Folder, FolderId, FolderKind},
+};
 
 /// Name of the default folder that receives feeds added without an explicit
 /// folder.
 ///
 /// The default folder is of kind [`DEFAULT_FOLDER_KIND`] and is created
 /// idempotently by [`ensure_default`]. It is protected: [`delete_folder`] and
-/// [`rename_folder`] refuse it (see [`is_default_folder`]).
+/// [`rename_folder`] refuse it (see `is_default_folder`).
 pub const DEFAULT_FOLDER_NAME: &str = "Unsorted";
 
-/// Kind of the default folder named [`DEFAULT_FOLDER_NAME`].
+/// Kind of the default folder named [`DEFAULT_FOLDER_NAME`]. It is created
+/// like any other feed folder.
 ///
 /// Only the feed-folder namespace has a default in M1; a saved folder named
 /// `Unsorted` is an ordinary folder. (The saved-items default, `Inbox`,
 /// arrives with M3.)
 pub const DEFAULT_FOLDER_KIND: FolderKind = FolderKind::Feeds;
 
+/// Longest name a folder can be given, in bytes of UTF-8.
+///
+/// An import copies the name of its folder for every feed, so without a limit
+/// a 1 MB OPML file (one long name, many short feeds) could need gigabytes.
+/// With it, the copies take less than 50 times the size of the file, as the
+/// shortest feed outline has 21 bytes. The OPML parser refuses longer names, so
+/// the same limit applies to every new folder: what Metro exports, it can
+/// import. Names people give to folders are far shorter: there is room for 250
+/// characters even if each takes 4 bytes.
+pub const MAX_FOLDER_NAME_BYTES: usize = 1_000;
+
 /// Whether `folder` is the protected default folder.
 ///
 /// This is the single definition of "the default folder", shared by
 /// [`ensure_default`] (through [`DEFAULT_FOLDER_NAME`] and
-/// [`DEFAULT_FOLDER_KIND`]) and the deletion/rename guards. The name is
-/// compared ASCII case-insensitively, exactly like SQLite's `lower()` used
+/// [`DEFAULT_FOLDER_KIND`]), the deletion/rename guards and the export. The
+/// name is compared ASCII case-insensitively, exactly like SQLite's `lower()` used
 /// by the creation lookup, so whatever casing the stored row has (for
 /// example a user-created `unsorted` that [`ensure_default`] later reused),
 /// it is recognized.
-fn is_default_folder(folder: &Folder) -> bool {
+pub(crate) fn is_default_folder(folder: &Folder) -> bool {
     folder.kind() == DEFAULT_FOLDER_KIND && folder.name().eq_ignore_ascii_case(DEFAULT_FOLDER_NAME)
 }
 
@@ -97,8 +120,15 @@ fn is_default_folder(folder: &Folder) -> bool {
 ///
 /// Mutating functions call this inside their `IMMEDIATE` transaction (a
 /// [`Transaction`] derefs to [`Connection`]) so the existence and
-/// default-folder checks are atomic with the write that follows.
-fn folder_by_id(conn: &Connection, id: FolderId) -> Result<Folder, MetroError> {
+/// default-folder checks are atomic with the write that follows. So does the
+/// check of the folder a feed is put in (`feeds::ensure_feed_folder`).
+///
+/// # Errors
+///
+/// - [`MetroError::NotFound`] if no folder has the given ID.
+/// - [`MetroError::Generic`] if the database query fails or the stored row is
+///   invalid.
+pub(crate) fn folder_by_id(conn: &Connection, id: FolderId) -> Result<Folder, MetroError> {
     let row: Option<(i64, String, String)> = conn
         .query_row(
             "SELECT id, name, kind FROM folders WHERE id = ?1",
@@ -123,8 +153,40 @@ fn folder_from_columns(row_id: i64, name: String, kind_text: &str) -> Result<Fol
             "invalid folder kind {kind_text:?} stored in database"
         ))
     })?;
-    let id = folder_id_from_row_id(row_id)?;
+    let id = rows::folder_id_from_row_id(row_id)?;
     Ok(Folder::new(id, name, kind))
+}
+
+/// Look up a folder by kind and name, with the stored casing in the result.
+///
+/// The one definition of "the same folder name", shared by [`find_folder`],
+/// [`rename_folder`] and every creation: names are compared ASCII
+/// case-insensitively within a kind. `name` must already be trimmed.
+///
+/// # Errors
+///
+/// [`MetroError::Generic`] if the database query fails or the stored row is
+/// invalid.
+fn folder_by_name(
+    conn: &Connection,
+    name: &str,
+    kind: FolderKind,
+) -> Result<Option<Folder>, MetroError> {
+    let row: Option<(i64, String)> = conn
+        .query_row(
+            "SELECT id, name FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
+            params![kind.as_str(), name],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    row.map(|(row_id, stored_name)| {
+        Ok(Folder::new(
+            rows::folder_id_from_row_id(row_id)?,
+            stored_name,
+            kind,
+        ))
+    })
+    .transpose()
 }
 
 /// Insert a new folder row inside an open transaction and return its ID.
@@ -141,7 +203,7 @@ fn insert_folder(
         "INSERT INTO folders (name, kind) VALUES (?1, ?2)",
         params![name, kind.as_str()],
     )?;
-    folder_id_from_row_id(tx.last_insert_rowid())
+    rows::folder_id_from_row_id(tx.last_insert_rowid())
 }
 
 /// What a creation does when a folder with the same (kind, name) exists.
@@ -158,12 +220,50 @@ enum OnExisting {
     Reject,
 }
 
-/// Validate and trim a folder name.
+/// Validate and trim the name of a folder to create, or the new name of one.
+///
+/// Every function that stores a folder name applies it. Callers that must
+/// reject a bad name before doing anything else can call it up front.
+///
+/// # Errors
+///
+/// - [`MetroError::Usage`] if the trimmed name is empty or longer than
+///   [`MAX_FOLDER_NAME_BYTES`].
+pub fn validated_name(name: &str) -> Result<&str, MetroError> {
+    let name = trimmed_name(name)?;
+    check_name_length(name).map_err(MetroError::Usage)?;
+    Ok(name)
+}
+
+/// Check that a folder name is not longer than [`MAX_FOLDER_NAME_BYTES`].
+///
+/// The one definition of the limit, shared by [`validated_name`] and the OPML
+/// parser. The caller picks the class of the error, and trims the name first
+/// if the spaces around it do not count.
+///
+/// # Errors
+///
+/// Returns a description of the problem if the name is too long.
+pub(crate) fn check_name_length(name: &str) -> Result<(), String> {
+    if name.len() > MAX_FOLDER_NAME_BYTES {
+        return Err(format!(
+            "the folder name has {} bytes, more than the {MAX_FOLDER_NAME_BYTES} allowed",
+            name.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Trim the name of a folder to look up. Its length does not matter, see the
+/// module documentation.
+///
+/// [`find_folder`] applies it. Callers that must reject a blank name before
+/// opening the database can call it up front.
 ///
 /// # Errors
 ///
 /// - [`MetroError::Usage`] if the trimmed name is empty.
-fn validated_name(name: &str) -> Result<&str, MetroError> {
+pub fn trimmed_name(name: &str) -> Result<&str, MetroError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(MetroError::Usage(
@@ -173,70 +273,134 @@ fn validated_name(name: &str) -> Result<&str, MetroError> {
     Ok(name)
 }
 
-/// Shared implementation of [`create_folder`] and [`create_new_folder`].
+/// Look up or insert a folder inside the caller's write transaction.
+///
+/// The one implementation behind every folder creation. `name` must already
+/// be validated with [`validated_name`]. Returns the stored folder, whose name
+/// keeps the casing of its first creation. The caller commits.
+///
+/// # Errors
+///
+/// - [`MetroError::Generic`] if the folder exists and `on_existing` is
+///   [`OnExisting::Reject`], or if the database lookup or insert fails.
+fn create_folder_in(
+    tx: &Transaction<'_>,
+    name: &str,
+    kind: FolderKind,
+    on_existing: OnExisting,
+) -> Result<Folder, MetroError> {
+    match (folder_by_name(tx, name, kind)?, on_existing) {
+        (None, _) => Ok(Folder::new(insert_folder(tx, name, kind)?, name, kind)),
+        (Some(folder), OnExisting::Reuse) => Ok(folder),
+        (Some(_), OnExisting::Reject) => Err(MetroError::Generic(format!(
+            "a {kind} folder named {name:?} already exists"
+        ))),
+    }
+}
+
+/// Shared implementation of [`create_folder`] and [`create_new_folder`]:
+/// [`create_folder_in`] in its own `IMMEDIATE` transaction.
 fn create_folder_with(
     conn: &mut Connection,
     name: &str,
     kind: FolderKind,
     on_existing: OnExisting,
-) -> Result<FolderId, MetroError> {
+) -> Result<Folder, MetroError> {
     let name = validated_name(name)?;
 
     // IMMEDIATE takes the write lock up front so the duplicate check and the
-    // insert are atomic with respect to other processes.
+    // insert are atomic with respect to other processes. An error drops the
+    // transaction, which rolls it back.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-    let existing_id: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
-            params![kind.as_str(), name],
-            |row| row.get(0),
-        )
-        .optional()?;
-
-    let folder_id = match (existing_id, on_existing) {
-        (None, _) => insert_folder(&tx, name, kind)?,
-        (Some(row_id), OnExisting::Reuse) => folder_id_from_row_id(row_id)?,
-        (Some(_), OnExisting::Reject) => {
-            // Dropping the transaction rolls it back; nothing was written.
-            return Err(MetroError::Generic(format!(
-                "a {kind} folder named {name:?} already exists"
-            )));
-        }
-    };
-
+    let folder = create_folder_in(&tx, name, kind, on_existing)?;
     tx.commit()?;
-    Ok(folder_id)
+    Ok(folder)
+}
+
+/// Find the feed folder called `name`, or create it, inside the caller's
+/// write transaction.
+///
+/// For callers that create folders as part of a larger write: if they roll
+/// back, the folder disappears with the rest. Same name rules as
+/// [`create_folder`] (trimmed, ASCII case-insensitive). A saved folder of the
+/// same name is ignored, since the two namespaces are separate. Returns the
+/// stored folder, whose name keeps the casing of its first creation.
+///
+/// # Errors
+///
+/// - [`MetroError::Usage`] if the trimmed name is empty or too long.
+/// - [`MetroError::Generic`] if the database lookup or insert fails.
+pub(crate) fn find_or_create_feed_folder_in(
+    tx: &Transaction<'_>,
+    name: &str,
+) -> Result<Folder, MetroError> {
+    create_folder_in(
+        tx,
+        validated_name(name)?,
+        FolderKind::Feeds,
+        OnExisting::Reuse,
+    )
+}
+
+/// [`ensure_default`] inside the caller's write transaction, so that a
+/// default folder created for a write that is rolled back does not outlive it.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Generic`] if the database lookup or insert fails.
+pub(crate) fn ensure_default_in(tx: &Transaction<'_>) -> Result<Folder, MetroError> {
+    find_or_create_feed_folder_in(tx, DEFAULT_FOLDER_NAME)
+}
+
+/// The folder of a new feed: `requested`, or the default folder, created inside
+/// the caller's write transaction if needed.
+///
+/// Call it once the feed is known to be new, so that neither a duplicate nor a
+/// failed insert leaves an empty folder. `requested` is not checked here:
+/// inserting the feed does it.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Generic`] if the database lookup or insert fails.
+pub(crate) fn requested_or_default_in(
+    tx: &Transaction<'_>,
+    requested: Option<FolderId>,
+) -> Result<FolderId, MetroError> {
+    match requested {
+        Some(id) => Ok(id),
+        None => Ok(ensure_default_in(tx)?.id()),
+    }
 }
 
 /// Create a folder, or return the existing folder's ID if it already exists.
 ///
-/// The name is trimmed before use and must be non-empty. Names are compared
-/// case-insensitively (ASCII only) within the given kind, so this function
-/// is idempotent: creating `"Tech"` twice yields the same folder, and a
-/// `Feeds` folder never collides with a `Saved` folder of the same name. The
-/// display casing of the first creation is preserved for later listings.
+/// The name is trimmed before use, and must be neither empty nor longer than
+/// [`MAX_FOLDER_NAME_BYTES`]. Names are compared case-insensitively (ASCII
+/// only) within the given kind, so this function is idempotent: creating
+/// `"Tech"` twice yields the same folder, and a `Feeds` folder never collides
+/// with a `Saved` folder of the same name. The display casing of the first
+/// creation is preserved for later listings.
 ///
 /// Use [`create_new_folder`] instead when an existing folder must be
 /// reported as an error (the `folders add` command).
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if the trimmed name is empty.
+/// - [`MetroError::Usage`] if the trimmed name is empty or too long.
 /// - [`MetroError::Generic`] if the database lookup or insert fails.
 pub fn create_folder(
     conn: &mut Connection,
     name: &str,
     kind: FolderKind,
 ) -> Result<FolderId, MetroError> {
-    create_folder_with(conn, name, kind, OnExisting::Reuse)
+    create_folder_with(conn, name, kind, OnExisting::Reuse).map(|folder| folder.id())
 }
 
 /// Create a folder, failing if one with the same (kind, name) already exists,
 /// and return the stored [`Folder`] (trimmed name, new ID).
 ///
-/// Same name rules as [`create_folder`] (trimmed, non-empty, ASCII
-/// case-insensitive within a kind), but strict: this is the user-facing
+/// Same name rules as [`create_folder`] (trimmed, neither empty nor too long,
+/// ASCII case-insensitive within a kind), but strict: this is the user-facing
 /// creation behind `metro folders add`, whose contract (`feeds-cli` spec,
 /// "Duplicate folder name fails") is to report a duplicate instead of
 /// silently succeeding. The duplicate check and the insert run in one
@@ -244,7 +408,7 @@ pub fn create_folder(
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if the trimmed name is empty.
+/// - [`MetroError::Usage`] if the trimmed name is empty or too long.
 /// - [`MetroError::Generic`] if a folder of the same kind already uses the
 ///   name (the same variant [`rename_folder`] uses for name conflicts), or
 ///   if the database lookup or insert fails.
@@ -253,10 +417,7 @@ pub fn create_new_folder(
     name: &str,
     kind: FolderKind,
 ) -> Result<Folder, MetroError> {
-    let id = create_folder_with(conn, name, kind, OnExisting::Reject)?;
-    // `create_folder_with` stores exactly the validated (trimmed) name, so the
-    // record can be built without a second query.
-    Ok(Folder::new(id, validated_name(name)?, kind))
+    create_folder_with(conn, name, kind, OnExisting::Reject)
 }
 
 /// Find a folder of the given kind by name.
@@ -274,19 +435,9 @@ pub fn create_new_folder(
 /// - [`MetroError::Generic`] if the database query fails or the stored row
 ///   is invalid.
 pub fn find_folder(conn: &Connection, name: &str, kind: FolderKind) -> Result<Folder, MetroError> {
-    let name = validated_name(name)?;
-
-    let row: Option<(i64, String, String)> = conn
-        .query_row(
-            "SELECT id, name, kind FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
-            params![kind.as_str(), name],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .optional()?;
-
-    let (row_id, stored_name, kind_text) =
-        row.ok_or_else(|| MetroError::NotFound(format!("no {kind} folder named {name:?}")))?;
-    folder_from_columns(row_id, stored_name, &kind_text)
+    let name = trimmed_name(name)?;
+    folder_by_name(conn, name, kind)?
+        .ok_or_else(|| MetroError::NotFound(format!("no {kind} folder named {name:?}")))
 }
 
 /// List all folders of the given kind, sorted by name.
@@ -319,10 +470,11 @@ pub fn list_folders(conn: &Connection, kind: FolderKind) -> Result<Vec<Folder>, 
 
 /// Rename a folder.
 ///
-/// The new name is trimmed before use and must be non-empty. Renaming to the
-/// folder's own name (including a differently-cased variant of it) succeeds
-/// as a no-op. Renaming fails when another folder of the same kind already
-/// uses the new name (compared case-insensitively, ASCII only).
+/// The new name is trimmed before use, and must be neither empty nor longer
+/// than [`MAX_FOLDER_NAME_BYTES`]. Renaming to the folder's own name (including
+/// a differently-cased variant of it) succeeds as a no-op. Renaming fails when
+/// another folder of the same kind already uses the new name (compared
+/// case-insensitively, ASCII only).
 ///
 /// The default folder ([`DEFAULT_FOLDER_NAME`]) cannot be renamed, not even
 /// to a differently-cased spelling of its own name. Renaming another folder
@@ -330,7 +482,7 @@ pub fn list_folders(conn: &Connection, kind: FolderKind) -> Result<Vec<Folder>, 
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if the trimmed new name is empty.
+/// - [`MetroError::Usage`] if the trimmed new name is empty or too long.
 /// - [`MetroError::NotFound`] if no folder exists with the given ID.
 /// - [`MetroError::Generic`] if the folder is the default folder, if the new
 ///   name conflicts with an existing folder of the same kind, or if the
@@ -356,15 +508,9 @@ pub fn rename_folder(
         )));
     }
 
-    let conflicting_id: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM folders WHERE kind = ?1 AND lower(name) = lower(?2) AND id != ?3",
-            params![folder.kind().as_str(), new_name, id.inner()],
-            |row| row.get(0),
-        )
-        .optional()?;
-
-    if conflicting_id.is_some() {
+    // The folder itself may already have the name, in another casing.
+    let same_name = folder_by_name(&tx, new_name, folder.kind())?;
+    if same_name.is_some_and(|other| other.id() != id) {
         return Err(MetroError::Generic(format!(
             "cannot rename folder {id} to {new_name:?}: a folder of the same kind already uses that name"
         )));
@@ -426,8 +572,9 @@ pub fn delete_folder(conn: &mut Connection, id: FolderId) -> Result<(), MetroErr
 /// Ensure the default `Unsorted` folder exists, returning its ID.
 ///
 /// Creates the default folder of kind [`DEFAULT_FOLDER_KIND`] on first use and
-/// returns the existing folder's ID on every subsequent call. Callers that
-/// add a feed without an explicit folder use this to obtain the target. The
+/// returns the existing folder's ID on every subsequent call. The folder is
+/// committed at once: a write that adds a feed to it uses `ensure_default_in`
+/// instead, so that the folder is only created together with the feed. The
 /// folder is protected from deletion and renaming (see [`delete_folder`] and
 /// [`rename_folder`]).
 ///
@@ -435,21 +582,16 @@ pub fn delete_folder(conn: &mut Connection, id: FolderId) -> Result<(), MetroErr
 ///
 /// Same as [`create_folder`].
 pub fn ensure_default(conn: &mut Connection) -> Result<FolderId, MetroError> {
-    create_folder(conn, DEFAULT_FOLDER_NAME, DEFAULT_FOLDER_KIND)
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let folder = ensure_default_in(&tx)?;
+    tx.commit()?;
+    Ok(folder.id())
 }
 
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db::migrations::run_migrations;
-    use crate::db::open_in_memory;
-
-    /// Open a migrated in-memory database for folder tests.
-    fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
-        conn
-    }
+    use crate::test_utils;
 
     /// Insert a minimal feed row into the given folder using direct SQL.
     ///
@@ -473,7 +615,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_returns_new_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         assert!(id.inner() > 0);
 
@@ -485,7 +627,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_duplicate_returns_existing_id() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let second = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         assert_eq!(first, second);
@@ -497,7 +639,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_same_name_different_kinds_are_separate() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feeds_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let saved_id = create_folder(&mut conn, "Tech", FolderKind::Saved).unwrap();
         assert_ne!(feeds_id, saved_id);
@@ -509,7 +651,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_case_insensitive_preserves_first_casing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let second = create_folder(&mut conn, "TECH", FolderKind::Feeds).unwrap();
         assert_eq!(first, second);
@@ -522,7 +664,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_trims_surrounding_whitespace() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "  Tech  ", FolderKind::Feeds).unwrap();
 
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
@@ -533,7 +675,7 @@ mod tests {
 
     #[test]
     fn test_create_folder_empty_name_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             create_folder(&mut conn, "", FolderKind::Feeds),
             Err(MetroError::Usage(_))
@@ -546,7 +688,7 @@ mod tests {
 
     #[test]
     fn test_list_folders_sorted_case_insensitive() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_folder(&mut conn, "banana", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "Apple", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "Cherry", FolderKind::Feeds).unwrap();
@@ -558,14 +700,14 @@ mod tests {
 
     #[test]
     fn test_list_folders_empty() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(folders.len(), 0);
     }
 
     #[test]
     fn test_list_folders_filters_by_kind() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "Tech", FolderKind::Saved).unwrap();
 
@@ -580,7 +722,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_succeeds() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         rename_folder(&mut conn, id, "Technology").unwrap();
@@ -593,7 +735,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_to_duplicate_name_fails() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let tech_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "News", FolderKind::Feeds).unwrap();
 
@@ -617,7 +759,7 @@ mod tests {
     fn test_rename_folder_to_same_kind_name_in_other_namespace_ok() {
         // A Saved folder named "News" does not conflict with renaming a
         // Feeds folder to "News": separate namespaces.
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let feeds_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_folder(&mut conn, "News", FolderKind::Saved).unwrap();
 
@@ -630,7 +772,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_to_own_name_is_noop() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         rename_folder(&mut conn, id, "tech").unwrap();
@@ -642,7 +784,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_nonexistent_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             rename_folder(&mut conn, FolderId::new(999), "Whatever"),
             Err(MetroError::NotFound(_))
@@ -651,7 +793,7 @@ mod tests {
 
     #[test]
     fn test_rename_folder_empty_name_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         assert!(matches!(
             rename_folder(&mut conn, id, "   "),
@@ -661,7 +803,7 @@ mod tests {
 
     #[test]
     fn test_delete_folder_empty_succeeds() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
         delete_folder(&mut conn, id).unwrap();
@@ -671,7 +813,7 @@ mod tests {
 
     #[test]
     fn test_delete_folder_non_empty_fails() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         insert_feed_row(&conn, id.inner());
 
@@ -681,15 +823,12 @@ mod tests {
         // The folder and its feed are still there.
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(folders.len(), 1);
-        let feed_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM feeds", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(feed_count, 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     #[test]
     fn test_delete_folder_nonexistent_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert!(matches!(
             delete_folder(&mut conn, FolderId::new(999)),
             Err(MetroError::NotFound(_))
@@ -698,7 +837,7 @@ mod tests {
 
     #[test]
     fn test_ensure_default_creates_unsorted_feeds_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = ensure_default(&mut conn).unwrap();
         assert!(id.inner() > 0);
 
@@ -711,7 +850,7 @@ mod tests {
 
     #[test]
     fn test_ensure_default_is_idempotent() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let first = ensure_default(&mut conn).unwrap();
         let second = ensure_default(&mut conn).unwrap();
         assert_eq!(first, second);
@@ -722,7 +861,7 @@ mod tests {
 
     #[test]
     fn test_delete_default_folder_refused() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = ensure_default(&mut conn).unwrap();
 
         // Refused even though it is empty, with the non-empty-deletion variant.
@@ -742,7 +881,7 @@ mod tests {
     fn test_delete_default_folder_refused_with_other_casing() {
         // A user-created "unsorted" is reused by ensure_default, so it is the
         // default folder too.
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "unsorted", FolderKind::Feeds).unwrap();
         assert_eq!(ensure_default(&mut conn).unwrap(), id);
 
@@ -755,7 +894,7 @@ mod tests {
 
     #[test]
     fn test_rename_default_folder_refused() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = ensure_default(&mut conn).unwrap();
 
         // Neither a new name nor a re-casing of its own name is allowed.
@@ -774,7 +913,7 @@ mod tests {
 
     #[test]
     fn test_default_protection_leaves_other_folders_unaffected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         ensure_default(&mut conn).unwrap();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         // A saved folder named "Unsorted" is not the default folder.
@@ -793,7 +932,7 @@ mod tests {
 
     #[test]
     fn test_rename_other_folder_to_default_name_conflicts() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         ensure_default(&mut conn).unwrap();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
 
@@ -809,7 +948,7 @@ mod tests {
     fn test_rename_other_folder_to_default_name_without_default_succeeds() {
         // Before the default exists, "Unsorted" is a free name; the renamed
         // folder then becomes the default that ensure_default reuses.
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         rename_folder(&mut conn, tech, DEFAULT_FOLDER_NAME).unwrap();
         assert_eq!(ensure_default(&mut conn).unwrap(), tech);
@@ -817,7 +956,7 @@ mod tests {
 
     #[test]
     fn test_create_new_folder_creates() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let created = create_new_folder(&mut conn, "  Tech ", FolderKind::Feeds).unwrap();
         assert_eq!(created.name(), "Tech");
         assert_eq!(created.kind(), FolderKind::Feeds);
@@ -827,7 +966,7 @@ mod tests {
 
     #[test]
     fn test_create_new_folder_duplicate_rejected_case_insensitive() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_new_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let err = create_new_folder(&mut conn, " tech ", FolderKind::Feeds).unwrap_err();
         assert!(matches!(err, MetroError::Generic(_)), "got {err:?}");
@@ -836,21 +975,21 @@ mod tests {
 
     #[test]
     fn test_create_new_folder_other_kind_is_separate() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_new_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         create_new_folder(&mut conn, "Tech", FolderKind::Saved).unwrap();
     }
 
     #[test]
     fn test_create_new_folder_empty_name_rejected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let err = create_new_folder(&mut conn, "  ", FolderKind::Feeds).unwrap_err();
         assert!(matches!(err, MetroError::Usage(_)), "got {err:?}");
     }
 
     #[test]
     fn test_find_folder_case_insensitive_returns_stored_casing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let folder = find_folder(&conn, "  TECH ", FolderKind::Feeds).unwrap();
         assert_eq!(folder.id(), id);
@@ -860,16 +999,144 @@ mod tests {
 
     #[test]
     fn test_find_folder_wrong_kind_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let err = find_folder(&conn, "Tech", FolderKind::Saved).unwrap_err();
         assert!(matches!(err, MetroError::NotFound(_)), "got {err:?}");
     }
 
+    /// The limit is in bytes, after trimming.
+    #[test]
+    fn test_overlong_name_is_rejected_by_every_write() {
+        let mut conn = test_utils::test_conn();
+        let longest = "é".repeat(MAX_FOLDER_NAME_BYTES / 2);
+        let id = create_folder(&mut conn, &format!("  {longest} "), FolderKind::Feeds).unwrap();
+
+        let too_long = format!("{longest}x");
+        for error in [
+            create_folder(&mut conn, &too_long, FolderKind::Feeds).unwrap_err(),
+            create_new_folder(&mut conn, &too_long, FolderKind::Saved).unwrap_err(),
+            rename_folder(&mut conn, id, &too_long).unwrap_err(),
+        ] {
+            assert!(matches!(error, MetroError::Usage(_)), "{error:?}");
+            assert!(error.to_string().contains("1001 bytes"), "{error}");
+        }
+        assert_eq!(list_folders(&conn, FolderKind::Feeds).unwrap().len(), 1);
+    }
+
+    /// A folder that predates the limit can be found, to give it another name.
+    #[test]
+    fn test_stored_overlong_name_can_be_replaced() {
+        let mut conn = test_utils::test_conn();
+        let long = "x".repeat(MAX_FOLDER_NAME_BYTES + 1);
+        conn.execute(
+            "INSERT INTO folders (name, kind) VALUES (?1, 'feeds')",
+            params![long],
+        )
+        .unwrap();
+
+        let folder = find_folder(&conn, &long, FolderKind::Feeds).unwrap();
+        rename_folder(&mut conn, folder.id(), "Short").unwrap();
+
+        assert!(find_folder(&conn, "Short", FolderKind::Feeds).is_ok());
+    }
+
     #[test]
     fn test_find_folder_empty_name_rejected() {
-        let conn = test_conn();
+        let conn = test_utils::test_conn();
         let err = find_folder(&conn, "", FolderKind::Feeds).unwrap_err();
         assert!(matches!(err, MetroError::Usage(_)), "got {err:?}");
+    }
+
+    /// All stored folders as `(name, kind)`, in creation order.
+    fn stored_folders(conn: &Connection) -> Vec<(String, String)> {
+        conn.prepare("SELECT name, kind FROM folders ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn write_transaction(conn: &mut Connection) -> Transaction<'_> {
+        conn.transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap()
+    }
+
+    #[test]
+    fn test_scoped_helpers_leave_nothing_after_rollback() {
+        let mut conn = test_utils::test_conn();
+
+        let tx = write_transaction(&mut conn);
+        ensure_default_in(&tx).unwrap();
+        find_or_create_feed_folder_in(&tx, "Tech").unwrap();
+        assert_eq!(stored_folders(&tx).len(), 2);
+        tx.rollback().unwrap();
+
+        assert_eq!(stored_folders(&conn), []);
+    }
+
+    #[test]
+    fn test_scoped_helpers_are_stored_by_the_callers_commit() {
+        let mut conn = test_utils::test_conn();
+
+        let tx = write_transaction(&mut conn);
+        let default = ensure_default_in(&tx).unwrap();
+        let tech = find_or_create_feed_folder_in(&tx, "  Tech ").unwrap();
+        // Repeated calls in the same transaction find what it created.
+        assert_eq!(ensure_default_in(&tx).unwrap(), default);
+        assert_eq!(find_or_create_feed_folder_in(&tx, "TECH").unwrap(), tech);
+        tx.commit().unwrap();
+
+        assert!(is_default_folder(&default));
+        assert_eq!(tech.name(), "Tech");
+        assert_eq!(
+            list_folders(&conn, FolderKind::Feeds).unwrap(),
+            [tech, default]
+        );
+    }
+
+    /// The returned folder carries the stored casing, not the requested one.
+    #[test]
+    fn test_scoped_helpers_reuse_existing_folders() {
+        let mut conn = test_utils::test_conn();
+        let default = create_folder(&mut conn, "unsorted", FolderKind::Feeds).unwrap();
+        let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+
+        let tx = write_transaction(&mut conn);
+
+        assert_eq!(
+            ensure_default_in(&tx).unwrap(),
+            Folder::new(default, "unsorted", FolderKind::Feeds)
+        );
+        assert_eq!(
+            find_or_create_feed_folder_in(&tx, "tech").unwrap(),
+            Folder::new(tech, "Tech", FolderKind::Feeds)
+        );
+    }
+
+    #[test]
+    fn test_find_or_create_feed_folder_in_ignores_saved_folder() {
+        let mut conn = test_utils::test_conn();
+        let saved = create_folder(&mut conn, "Reading", FolderKind::Saved).unwrap();
+
+        let tx = write_transaction(&mut conn);
+        let folder = find_or_create_feed_folder_in(&tx, "Reading").unwrap();
+
+        assert_ne!(folder.id(), saved);
+        assert_eq!(folder.kind(), FolderKind::Feeds);
+    }
+
+    #[test]
+    fn test_find_or_create_feed_folder_in_rejects_blank_name() {
+        let mut conn = test_utils::test_conn();
+        let tx = write_transaction(&mut conn);
+
+        for name in ["", "  \t"] {
+            let error = find_or_create_feed_folder_in(&tx, name).unwrap_err();
+            assert!(matches!(error, MetroError::Usage(_)), "{name:?}: {error}");
+        }
+
+        assert_eq!(stored_folders(&tx), []);
     }
 }

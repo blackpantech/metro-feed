@@ -5,7 +5,6 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme.workspace = true
 keywords.workspace = true
 categories.workspace = true
@@ -13,7 +12,6 @@ categories.workspace = true
 [dependencies]
 metro-core = { workspace = true }
 clap = { workspace = true }
-clap_complete = { workspace = true }
 jiff = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }

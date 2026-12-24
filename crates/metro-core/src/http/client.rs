@@ -3,7 +3,7 @@
 //! This module implements the `feed-fetching` capability of the M1 milestone:
 //! it downloads a feed over HTTP with [`ureq`], honours cached validators
 //! (`ETag` / `Last-Modified`) through conditional GET, and hands the body to
-//! [`parse_feed`] (see [`crate::parse`] for how entries are normalized).
+//! [`parse::parse_feed`] (see [`crate::parse`] for how entries are normalized).
 //!
 //! # Conditional GET
 //!
@@ -40,12 +40,26 @@
 //! without a second request. [`Fetcher::fetch`] is built on the same request
 //! path, so both apply identical limits, status mapping, and parsing.
 //!
+//! # Status-preserving requests
+//!
+//! [`Fetcher::get_with`] is for callers that give a status their own meaning,
+//! such as a missing `YouTube` channel page (`404`). It sends extra headers
+//! and returns an [`HttpResponse`] whatever the final status is; only
+//! transport failures and exceeded limits are errors. The status stays in
+//! this type rather than in [`MetroError`], whose variants are user-visible
+//! exit codes.
+//!
+//! Extra headers belong to one request, never to the [`Fetcher`], so they
+//! cannot leak into feed fetches. They follow redirects, except `Cookie` and
+//! `Authorization`: [`ureq`] drops both, so they only reach the URL they were
+//! meant for.
+//!
 //! # Errors
 //!
 //! - [`MetroError::Usage`] for an empty, malformed, or non-`http(s)` URL.
 //! - [`MetroError::Network`] for transport failures (DNS, TLS, connection,
 //!   timeouts), too many redirects, oversized bodies, and non-success HTTP
-//!   statuses other than `304`.
+//!   statuses other than `304` ([`Fetcher::get_with`] returns those instead).
 //! - [`MetroError::Generic`] when the body is not a parsable feed.
 //!
 //! Recording the failure on the feed row (`error_state`) is the caller's job
@@ -53,11 +67,14 @@
 
 use std::time::Duration;
 
-use ureq::ResponseExt;
-use url::Url;
+use ::url::Url;
+use ureq::{Agent, Body, ResponseExt, http::Response};
 
-use crate::MetroError;
-use crate::parse::{FeedMetadata, FetchedEntry, parse_feed};
+use crate::{
+    MetroError,
+    parse::{self, FeedMetadata, FetchedEntry},
+    url,
+};
 
 /// Default connect timeout for feed requests.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -71,8 +88,18 @@ pub const MAX_BODY_BYTES: u64 = 10 * 1024 * 1024;
 /// Default maximum number of redirects followed before failing.
 pub const MAX_REDIRECTS: u32 = 5;
 
-/// Polite User-Agent sent with every feed request.
-pub const USER_AGENT: &str = "metro-feed/0.1 (terminal; local-first)";
+/// Polite User-Agent sent with every feed request, such as
+/// `metro-feed/0.2 (terminal; local-first)`.
+///
+/// It names the major and minor version of the package, so a release cannot
+/// forget to update it.
+pub const USER_AGENT: &str = concat!(
+    "metro-feed/",
+    env!("CARGO_PKG_VERSION_MAJOR"),
+    ".",
+    env!("CARGO_PKG_VERSION_MINOR"),
+    " (terminal; local-first)"
+);
 
 /// HTTP status code for `304 Not Modified`.
 const STATUS_NOT_MODIFIED: u16 = 304;
@@ -173,7 +200,7 @@ impl FetchedDocument {
     /// document back, so the caller can still inspect it (for example scan
     /// it as HTML) without downloading it again.
     pub fn into_feed(self) -> Result<FetchResult, NotAFeed> {
-        match parse_feed(&self.body, Some(&self.final_url)) {
+        match parse::parse_feed(&self.body, Some(&self.final_url)) {
             Ok((feed, entries)) => Ok(FetchResult {
                 status: FetchStatus::Modified,
                 feed: Some(feed),
@@ -200,7 +227,21 @@ pub struct NotAFeed {
     pub document: Box<FetchedDocument>,
 }
 
-/// Outcome of the shared request path behind [`Fetcher::fetch`] and
+/// A response with any status, returned by [`Fetcher::get_with`].
+///
+/// The body has already been read under the fetcher's size cap and timeouts,
+/// error pages included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    /// HTTP status code of the final response.
+    pub status: u16,
+    /// URL of the response after redirects.
+    pub final_url: String,
+    /// Raw response body.
+    pub body: Vec<u8>,
+}
+
+/// Outcome of the shared status mapping behind [`Fetcher::fetch`] and
 /// [`Fetcher::get`].
 enum RawResponse {
     /// `304 Not Modified`, with the validators the server repeated (if any).
@@ -214,13 +255,13 @@ enum RawResponse {
 
 /// Reusable feed fetcher.
 ///
-/// A `Fetcher` owns a configured [`ureq::Agent`], so reusing one across many
+/// A `Fetcher` owns a configured [`Agent`], so reusing one across many
 /// fetches shares its connection pool. It is `Send + Sync` and can be shared
 /// by reference between worker threads.
 #[derive(Debug)]
 pub struct Fetcher {
     /// HTTP agent configured from a [`FetchConfig`].
-    agent: ureq::Agent,
+    agent: Agent,
     /// Maximum accepted body size, applied when reading each response.
     max_body_bytes: u64,
 }
@@ -235,7 +276,7 @@ impl Fetcher {
     /// Build a fetcher with the given limits.
     #[must_use]
     pub fn new(config: FetchConfig) -> Self {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let agent: Agent = Agent::config_builder()
             .timeout_connect(Some(config.connect_timeout))
             .timeout_recv_response(Some(config.read_timeout))
             .timeout_recv_body(Some(config.read_timeout))
@@ -272,7 +313,15 @@ impl Fetcher {
         etag: Option<&str>,
         last_modified: Option<&str>,
     ) -> Result<FetchResult, MetroError> {
-        match self.request(url, etag, last_modified)? {
+        let mut headers = Vec::new();
+        if let Some(value) = etag {
+            headers.push(("If-None-Match", value));
+        }
+        if let Some(value) = last_modified {
+            headers.push(("If-Modified-Since", value));
+        }
+
+        match self.request_document(url, &headers)? {
             RawResponse::NotModified {
                 etag: response_etag,
                 last_modified: response_last_modified,
@@ -301,7 +350,7 @@ impl Fetcher {
     ///   redirects, oversized bodies, or any non-success status (a `304` to
     ///   this unconditional request included).
     pub fn get(&self, url: &str) -> Result<FetchedDocument, MetroError> {
-        match self.request(url, None, None)? {
+        match self.request_document(url, &[])? {
             RawResponse::Document(document) => Ok(document),
             RawResponse::NotModified { .. } => Err(MetroError::Network(format!(
                 "failed to fetch {}: server returned HTTP 304 to an unconditional request",
@@ -310,41 +359,53 @@ impl Fetcher {
         }
     }
 
-    /// Send one GET (with optional conditional headers), map its status, and
-    /// download the body of a `2xx` answer under the size cap.
+    /// Send a GET with extra `headers` (name, value) and return the response
+    /// whatever its status.
+    ///
+    /// Applies the same limits as [`Fetcher::fetch`]; see
+    /// [Status-preserving requests](self#status-preserving-requests).
+    ///
+    /// # Errors
+    ///
+    /// - [`MetroError::Usage`] if `url` is not an absolute `http(s)` URL.
+    /// - [`MetroError::Network`] on transport failures, timeouts, too many
+    ///   redirects, oversized bodies, or a header that is not valid HTTP.
+    pub fn get_with(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<HttpResponse, MetroError> {
+        let (target, mut response) = self.request(url, headers)?;
+        Ok(HttpResponse {
+            status: response.status().as_u16(),
+            final_url: response.get_uri().to_string(),
+            body: self.read_body(&target, &mut response)?,
+        })
+    }
+
+    /// Send one GET, map its status, and download the body of a `2xx` answer.
+    ///
+    /// The body of any other answer is not read.
     ///
     /// # Errors
     ///
     /// [`MetroError::Usage`] for an invalid URL, [`MetroError::Network`] for
     /// transport failures, limits, and non-success statuses other than 304.
-    fn request(
+    fn request_document(
         &self,
         url: &str,
-        etag: Option<&str>,
-        last_modified: Option<&str>,
+        headers: &[(&str, &str)],
     ) -> Result<RawResponse, MetroError> {
-        let target = parse_feed_url(url)?;
-
-        let mut request = self.agent.get(target.as_str());
-        if let Some(value) = etag {
-            request = request.header("If-None-Match", value);
-        }
-        if let Some(value) = last_modified {
-            request = request.header("If-Modified-Since", value);
-        }
-
-        let mut response = request
-            .call()
-            .map_err(|error| network_error(target.as_str(), &error))?;
+        let (target, mut response) = self.request(url, headers)?;
 
         let status = response.status().as_u16();
-        let response_etag = header_value(&response, "etag");
-        let response_last_modified = header_value(&response, "last-modified");
+        let etag = header_value(&response, "etag");
+        let last_modified = header_value(&response, "last-modified");
 
         if status == STATUS_NOT_MODIFIED {
             return Ok(RawResponse::NotModified {
-                etag: response_etag,
-                last_modified: response_last_modified,
+                etag,
+                last_modified,
             });
         }
 
@@ -354,72 +415,62 @@ impl Fetcher {
             )));
         }
 
-        // Relative links in the document resolve against the final URL,
-        // which differs from the requested one after a redirect.
-        let final_url = response.get_uri().to_string();
-        let content_type = header_value(&response, "content-type");
-        let body = response
+        Ok(RawResponse::Document(FetchedDocument {
+            // Relative links in the document resolve against the final URL,
+            // which differs from the requested one after a redirect.
+            final_url: response.get_uri().to_string(),
+            content_type: header_value(&response, "content-type"),
+            etag,
+            last_modified,
+            body: self.read_body(&target, &mut response)?,
+        }))
+    }
+
+    /// Send one GET with extra `headers`, following redirects.
+    ///
+    /// The single place where requests are made. Returns the validated URL,
+    /// for error messages, and the response with its body still unread.
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Usage`] for an invalid URL, [`MetroError::Network`] for
+    /// transport failures, timeouts, and too many redirects.
+    fn request(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+    ) -> Result<(Url, Response<Body>), MetroError> {
+        let target = url::parse_http_url(url)?;
+
+        let mut request = self.agent.get(target.as_str());
+        for &(name, value) in headers {
+            request = request.header(name, value);
+        }
+        let response = request
+            .call()
+            .map_err(|error| network_error(target.as_str(), &error))?;
+
+        Ok((target, response))
+    }
+
+    /// Download a response body under the size cap.
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Network`] for transport failures, timeouts, and a body
+    /// over the cap.
+    fn read_body(
+        &self,
+        target: &Url,
+        response: &mut Response<Body>,
+    ) -> Result<Vec<u8>, MetroError> {
+        response
             .body_mut()
             .with_config()
             .limit(self.max_body_bytes)
             .read_to_vec()
-            .map_err(|error| network_error(target.as_str(), &error))?;
-
-        Ok(RawResponse::Document(FetchedDocument {
-            final_url,
-            content_type,
-            etag: response_etag,
-            last_modified: response_last_modified,
-            body,
-        }))
+            .map_err(|error| network_error(target.as_str(), &error))
     }
-}
-
-/// Fetch and parse a feed with the default limits.
-///
-/// Convenience wrapper around [`Fetcher::fetch`] on a default [`Fetcher`].
-/// Callers fetching many feeds should build one [`Fetcher`] and reuse it.
-///
-/// # Errors
-///
-/// See [`Fetcher::fetch`].
-pub fn fetch_feed(
-    url: &str,
-    etag: Option<&str>,
-    last_modified: Option<&str>,
-) -> Result<FetchResult, MetroError> {
-    Fetcher::default().fetch(url, etag, last_modified)
-}
-
-/// Parse and validate an absolute `http(s)` feed URL.
-///
-/// # Errors
-///
-/// Returns [`MetroError::Usage`] for empty input, unparsable URLs, non-`http`
-/// schemes, and URLs without a host.
-fn parse_feed_url(raw: &str) -> Result<Url, MetroError> {
-    let input = raw.trim();
-    if input.is_empty() {
-        return Err(MetroError::Usage("feed URL must not be empty".to_string()));
-    }
-
-    let url = Url::parse(input)
-        .map_err(|error| MetroError::Usage(format!("invalid feed URL {input:?}: {error}")))?;
-
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(MetroError::Usage(format!(
-            "unsupported feed URL scheme {:?}: only http and https are supported",
-            url.scheme()
-        )));
-    }
-
-    if url.host_str().is_none() {
-        return Err(MetroError::Usage(format!(
-            "invalid feed URL {input:?}: the URL has no host"
-        )));
-    }
-
-    Ok(url)
 }
 
 /// Map a `ureq` failure to a network error with request context.
@@ -436,110 +487,22 @@ fn network_error(url: &str, error: &ureq::Error) -> MetroError {
 }
 
 /// Read a response header as an owned, non-empty string.
-fn header_value<B>(response: &ureq::http::Response<B>, name: &str) -> Option<String> {
-    response
+fn header_value<B>(response: &Response<B>, name: &str) -> Option<String> {
+    let value = response
         .headers()
         .get(name)
-        .and_then(|value| value.to_str().ok())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_owned)
+        .and_then(|value| value.to_str().ok());
+    parse::non_blank(value).map(str::to_owned)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::fmt::Write as _;
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::sync::mpsc;
-    use std::thread;
-
-    use crate::models::FeedKind;
-    use crate::parse::samples::{ATOM_FEED, RSS_FEED};
-
-    /// A canned HTTP response written by the test server.
-    struct Reply {
-        status: &'static str,
-        headers: Vec<(&'static str, String)>,
-        body: String,
-        delay: Option<Duration>,
-    }
-
-    impl Reply {
-        fn new(status: &'static str, body: &str) -> Self {
-            Self {
-                status,
-                headers: Vec::new(),
-                body: body.to_owned(),
-                delay: None,
-            }
-        }
-
-        fn header(mut self, name: &'static str, value: impl Into<String>) -> Self {
-            self.headers.push((name, value.into()));
-            self
-        }
-    }
-
-    /// Spawn a local HTTP server answering `connections` requests.
-    ///
-    /// Each request's lowercase header block is sent on the returned channel
-    /// before `respond` builds the reply, so tests can assert on what the
-    /// fetcher sent. Returns the server base URL (`http://127.0.0.1:<port>`).
-    fn serve<F>(connections: usize, respond: F) -> (String, mpsc::Receiver<String>)
-    where
-        F: Fn(&str) -> Reply + Send + 'static,
-    {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let (sender, receiver) = mpsc::channel();
-
-        thread::spawn(move || {
-            for stream in listener.incoming().take(connections) {
-                let Ok(stream) = stream else { return };
-                let request = read_request_head(&stream);
-                let reply = respond(&request);
-                let _ = sender.send(request);
-                write_reply(stream, &reply);
-            }
-        });
-
-        (base, receiver)
-    }
-
-    /// Read the request line and headers (lowercased) from a connection.
-    fn read_request_head(stream: &TcpStream) -> String {
-        let mut reader = BufReader::new(stream);
-        let mut head = String::new();
-        loop {
-            let mut line = String::new();
-            if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                break;
-            }
-            head.push_str(&line.to_ascii_lowercase());
-        }
-        head
-    }
-
-    /// Write a reply and close the connection.
-    fn write_reply(mut stream: TcpStream, reply: &Reply) {
-        if let Some(delay) = reply.delay {
-            thread::sleep(delay);
-        }
-        let mut out = format!(
-            "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n",
-            reply.status,
-            reply.body.len()
-        );
-        for (name, value) in &reply.headers {
-            write!(out, "{name}: {value}\r\n").unwrap();
-        }
-        out.push_str("\r\n");
-        out.push_str(&reply.body);
-        let _ = stream.write_all(out.as_bytes());
-    }
+    use crate::{
+        models::FeedKind,
+        parse::samples::{ATOM_FEED, RSS_FEED},
+        test_server::{self, Reply},
+    };
 
     /// Fetcher with short timeouts so failing tests finish quickly.
     fn test_fetcher() -> Fetcher {
@@ -558,12 +521,21 @@ mod tests {
         assert_eq!(config.max_redirects, 5);
         assert_eq!(config.max_body_bytes, 10 * 1024 * 1024);
         assert_eq!(config.total_timeout, None);
-        assert_eq!(USER_AGENT, "metro-feed/0.1 (terminal; local-first)");
+        let (version, comment) = USER_AGENT
+            .strip_prefix("metro-feed/")
+            .and_then(|rest| rest.split_once(' '))
+            .unwrap();
+        assert!(
+            env!("CARGO_PKG_VERSION").starts_with(&format!("{version}.")),
+            "{USER_AGENT}"
+        );
+        assert_eq!(version.split('.').count(), 2, "{USER_AGENT}");
+        assert_eq!(comment, "(terminal; local-first)");
     }
 
     #[test]
     fn test_full_fetch_without_cached_values() {
-        let (base, requests) = serve(1, |_| {
+        let (base, requests) = test_server::serve_times(1, |_| {
             Reply::new("200 OK", RSS_FEED)
                 .header("Content-Type", "application/rss+xml")
                 .header("ETag", "\"v1\"")
@@ -575,8 +547,8 @@ mod tests {
             .unwrap();
 
         let request = requests.recv().unwrap();
-        assert!(request.starts_with("get /feed.xml http/1.1"));
-        assert!(request.contains("user-agent: metro-feed/0.1 (terminal; local-first)"));
+        assert!(request.starts_with("GET /feed.xml HTTP/1.1"));
+        assert!(request.contains(&format!("user-agent: {USER_AGENT}\r\n")));
         assert!(!request.contains("if-none-match"));
         assert!(!request.contains("if-modified-since"));
 
@@ -600,7 +572,7 @@ mod tests {
 
     #[test]
     fn test_not_modified_preserves_cached_validators() {
-        let (base, requests) = serve(1, |_| Reply::new("304 Not Modified", ""));
+        let (base, requests) = test_server::serve_times(1, |_| Reply::new("304 Not Modified", ""));
 
         let result = test_fetcher()
             .fetch(
@@ -612,7 +584,7 @@ mod tests {
 
         let request = requests.recv().unwrap();
         assert!(request.contains("if-none-match: \"v1\""));
-        assert!(request.contains("if-modified-since: thu, 01 jan 2026 00:00:00 gmt"));
+        assert!(request.contains("if-modified-since: Thu, 01 Jan 2026 00:00:00 GMT"));
 
         assert_eq!(result.status, FetchStatus::NotModified);
         assert!(result.is_not_modified());
@@ -627,7 +599,7 @@ mod tests {
 
     #[test]
     fn test_not_modified_prefers_validators_repeated_by_server() {
-        let (base, _requests) = serve(1, |_| {
+        let (base, _requests) = test_server::serve_times(1, |_| {
             Reply::new("304 Not Modified", "").header("ETag", "\"v1b\"")
         });
 
@@ -642,7 +614,7 @@ mod tests {
 
     #[test]
     fn test_new_content_updates_validators() {
-        let (base, _requests) = serve(1, |_| {
+        let (base, _requests) = test_server::serve_times(1, |_| {
             Reply::new("200 OK", ATOM_FEED)
                 .header("ETag", "\"v2\"")
                 .header("Last-Modified", "Fri, 02 Jan 2026 00:00:00 GMT")
@@ -667,7 +639,7 @@ mod tests {
 
     #[test]
     fn test_new_content_without_validators_clears_them() {
-        let (base, _requests) = serve(1, |_| Reply::new("200 OK", RSS_FEED));
+        let (base, _requests) = test_server::serve_times(1, |_| Reply::new("200 OK", RSS_FEED));
 
         let result = test_fetcher()
             .fetch(&format!("{base}/feed.xml"), Some("\"v1\""), Some("old"))
@@ -678,8 +650,43 @@ mod tests {
     }
 
     #[test]
+    fn test_blank_validators_are_ignored() {
+        for blank in ["", "  "] {
+            let (base, _requests) = test_server::serve_times(1, move |_| {
+                Reply::new("200 OK", RSS_FEED)
+                    .header("ETag", blank)
+                    .header("Last-Modified", blank)
+            });
+
+            let result = test_fetcher().fetch(&base, None, None).unwrap();
+
+            assert_eq!(result.etag, None, "{blank:?}");
+            assert_eq!(result.last_modified, None, "{blank:?}");
+        }
+    }
+
+    /// A blank validator repeated on a `304` does not replace the cached one.
+    #[test]
+    fn test_not_modified_with_blank_validators_keeps_the_cached_ones() {
+        let (base, _requests) = test_server::serve_times(1, |_| {
+            Reply::new("304 Not Modified", "")
+                .header("ETag", "")
+                .header("Last-Modified", "")
+        });
+        let date = "Mon, 06 Jul 2026 10:00:00 GMT";
+
+        let result = test_fetcher()
+            .fetch(&base, Some("\"v1\""), Some(date))
+            .unwrap();
+
+        assert_eq!(result.etag.as_deref(), Some("\"v1\""));
+        assert_eq!(result.last_modified.as_deref(), Some(date));
+    }
+
+    #[test]
     fn test_http_error_status_is_network_error() {
-        let (base, _requests) = serve(1, |_| Reply::new("500 Internal Server Error", "boom"));
+        let (base, _requests) =
+            test_server::serve_times(1, |_| Reply::new("500 Internal Server Error", "boom"));
 
         let error = test_fetcher()
             .fetch(&format!("{base}/feed.xml"), None, None)
@@ -691,7 +698,8 @@ mod tests {
 
     #[test]
     fn test_invalid_body_is_parse_error() {
-        let (base, _requests) = serve(1, |_| Reply::new("200 OK", "this is not a feed"));
+        let (base, _requests) =
+            test_server::serve_times(1, |_| Reply::new("200 OK", "this is not a feed"));
 
         let error = test_fetcher()
             .fetch(&format!("{base}/feed.xml"), None, None)
@@ -702,9 +710,8 @@ mod tests {
 
     #[test]
     fn test_read_timeout_is_network_error() {
-        let (base, _requests) = serve(1, |_| Reply {
-            delay: Some(Duration::from_millis(1500)),
-            ..Reply::new("200 OK", RSS_FEED)
+        let (base, _requests) = test_server::serve_times(1, |_| {
+            Reply::new("200 OK", RSS_FEED).delayed(Duration::from_millis(1500))
         });
         let fetcher = Fetcher::new(FetchConfig {
             read_timeout: Duration::from_millis(200),
@@ -720,8 +727,8 @@ mod tests {
 
     #[test]
     fn test_redirects_are_followed_within_limit() {
-        let (base, _requests) = serve(2, |request| {
-            if request.starts_with("get /old") {
+        let (base, _requests) = test_server::serve_times(2, |request| {
+            if request.starts_with("GET /old") {
                 Reply::new("301 Moved Permanently", "").header("Location", "/new")
             } else {
                 Reply::new("200 OK", RSS_FEED)
@@ -743,9 +750,9 @@ mod tests {
     #[test]
     fn test_redirect_limit_is_enforced() {
         // Six hops: /r0 -> /r1 -> ... -> /r6, one more than the limit of 5.
-        let (base, _requests) = serve(MAX_REDIRECTS as usize + 1, |request| {
+        let (base, _requests) = test_server::serve_times(MAX_REDIRECTS as usize + 1, |request| {
             let hop = request
-                .strip_prefix("get /r")
+                .strip_prefix("GET /r")
                 .and_then(|rest| rest.split(' ').next())
                 .and_then(|n| n.parse::<u32>().ok())
                 .unwrap_or(0);
@@ -763,7 +770,7 @@ mod tests {
 
     #[test]
     fn test_body_size_cap_is_enforced() {
-        let (base, _requests) = serve(1, |_| Reply::new("200 OK", RSS_FEED));
+        let (base, _requests) = test_server::serve_times(1, |_| Reply::new("200 OK", RSS_FEED));
         let fetcher = Fetcher::new(FetchConfig {
             max_body_bytes: 64,
             ..FetchConfig::default()
@@ -778,8 +785,8 @@ mod tests {
 
     #[test]
     fn test_get_returns_raw_document_after_redirect() {
-        let (base, requests) = serve(2, |request| {
-            if request.starts_with("get /old") {
+        let (base, requests) = test_server::serve_times(2, |request| {
+            if request.starts_with("GET /old") {
                 Reply::new("301 Moved Permanently", "").header("Location", "/new")
             } else {
                 Reply::new("200 OK", "<html></html>")
@@ -809,15 +816,16 @@ mod tests {
 
     #[test]
     fn test_get_maps_error_statuses_and_limits() {
-        let (base, _requests) = serve(1, |_| Reply::new("304 Not Modified", ""));
+        let (base, _requests) = test_server::serve_times(1, |_| Reply::new("304 Not Modified", ""));
         let error = test_fetcher().get(&base).unwrap_err();
         assert!(matches!(&error, MetroError::Network(message) if message.contains("304")));
 
-        let (base, _requests) = serve(1, |_| Reply::new("404 Not Found", "gone"));
+        let (base, _requests) =
+            test_server::serve_times(1, |_| Reply::new("404 Not Found", "gone"));
         let error = test_fetcher().get(&base).unwrap_err();
         assert!(matches!(&error, MetroError::Network(message) if message.contains("HTTP 404")));
 
-        let (base, _requests) = serve(1, |_| Reply::new("200 OK", RSS_FEED));
+        let (base, _requests) = test_server::serve_times(1, |_| Reply::new("200 OK", RSS_FEED));
         let error = Fetcher::new(FetchConfig {
             max_body_bytes: 64,
             ..FetchConfig::default()
@@ -828,10 +836,136 @@ mod tests {
     }
 
     #[test]
+    fn test_get_with_sends_headers_and_returns_the_response() {
+        let (base, requests) = test_server::serve_times(1, |_| {
+            Reply::new("200 OK", "<html></html>").header("Content-Type", "text/html")
+        });
+
+        let response = test_fetcher()
+            .get_with(&format!("{base}/page"), &[("Cookie", "a=1"), ("X-B", "2")])
+            .unwrap();
+
+        let request = requests.recv().unwrap();
+        assert!(request.starts_with("GET /page HTTP/1.1"));
+        assert!(request.contains("cookie: a=1\r\n"));
+        assert!(request.contains("x-b: 2\r\n"));
+        assert!(request.contains(&format!("user-agent: {USER_AGENT}\r\n")));
+        assert_eq!(
+            response,
+            HttpResponse {
+                status: 200,
+                final_url: format!("{base}/page"),
+                body: b"<html></html>".to_vec(),
+            }
+        );
+    }
+
+    #[test]
+    fn test_get_with_headers_do_not_outlive_the_request() {
+        let (base, requests) = test_server::serve_times(2, |_| Reply::new("200 OK", RSS_FEED));
+        let fetcher = test_fetcher();
+
+        fetcher.get_with(&base, &[("Cookie", "a=1")]).unwrap();
+        fetcher.fetch(&base, None, None).unwrap();
+
+        assert!(requests.recv().unwrap().contains("cookie:"));
+        assert!(!requests.recv().unwrap().contains("cookie:"));
+    }
+
+    #[test]
+    fn test_get_with_returns_error_statuses_with_their_body() {
+        for (status_line, status) in [
+            ("404 Not Found", 404),
+            ("500 Internal Server Error", 500),
+            ("304 Not Modified", 304),
+        ] {
+            let body = if status == 304 { "" } else { "error page" };
+            let (base, _requests) =
+                test_server::serve_times(1, move |_| Reply::new(status_line, body));
+
+            let response = test_fetcher().get_with(&base, &[]).unwrap();
+
+            assert_eq!(response.status, status);
+            assert_eq!(response.body, body.as_bytes());
+        }
+    }
+
+    /// The final URL is reported, and the cookie stays with the URL it was
+    /// given for while other headers follow the redirect.
+    #[test]
+    fn test_get_with_follows_redirects_without_the_cookie() {
+        let (base, requests) = test_server::serve_times(2, |request| {
+            if request.starts_with("GET /old") {
+                Reply::new("302 Found", "").header("Location", "/new")
+            } else {
+                Reply::new("200 OK", "page")
+            }
+        });
+
+        let response = test_fetcher()
+            .get_with(&format!("{base}/old"), &[("Cookie", "a=1"), ("X-B", "2")])
+            .unwrap();
+
+        assert_eq!(response.final_url, format!("{base}/new"));
+        let first = requests.recv().unwrap();
+        assert!(first.contains("cookie: a=1") && first.contains("x-b: 2"));
+        let second = requests.recv().unwrap();
+        assert!(!second.contains("cookie:") && second.contains("x-b: 2"));
+    }
+
+    #[test]
+    fn test_get_with_enforces_limits() {
+        // The cap covers error pages too.
+        for status in ["200 OK", "404 Not Found"] {
+            let (base, _requests) =
+                test_server::serve_times(1, move |_| Reply::new(status, RSS_FEED));
+            let error = Fetcher::new(FetchConfig {
+                max_body_bytes: 64,
+                ..FetchConfig::default()
+            })
+            .get_with(&base, &[])
+            .unwrap_err();
+            assert!(matches!(&error, MetroError::Network(message) if message.contains("limit")));
+        }
+
+        let (base, _requests) = test_server::serve_times(1, |_| {
+            Reply::new("200 OK", RSS_FEED).delayed(Duration::from_millis(1500))
+        });
+        let error = Fetcher::new(FetchConfig {
+            read_timeout: Duration::from_millis(200),
+            ..FetchConfig::default()
+        })
+        .get_with(&base, &[])
+        .unwrap_err();
+        assert!(matches!(&error, MetroError::Network(message) if message.contains("timed out")));
+
+        let (base, _requests) = test_server::serve_times(MAX_REDIRECTS as usize + 1, |_| {
+            Reply::new("302 Found", "").header("Location", "/again")
+        });
+        let error = test_fetcher().get_with(&base, &[]).unwrap_err();
+        assert!(
+            matches!(&error, MetroError::Network(message) if message.contains("too many redirects"))
+        );
+    }
+
+    #[test]
+    fn test_get_with_rejects_invalid_urls_and_headers() {
+        assert!(matches!(
+            test_fetcher().get_with("ftp://example.com", &[]),
+            Err(MetroError::Usage(_))
+        ));
+
+        let (base, _requests) = test_server::serve_times(1, |_| Reply::new("200 OK", ""));
+        assert!(matches!(
+            test_fetcher().get_with(&base, &[("Cookie", "a=1\r\nX-Injected: 1")]),
+            Err(MetroError::Network(_))
+        ));
+    }
+
+    #[test]
     fn test_total_timeout_is_enforced() {
-        let (base, _requests) = serve(1, |_| Reply {
-            delay: Some(Duration::from_millis(1500)),
-            ..Reply::new("200 OK", RSS_FEED)
+        let (base, _requests) = test_server::serve_times(1, |_| {
+            Reply::new("200 OK", RSS_FEED).delayed(Duration::from_millis(1500))
         });
         let fetcher = Fetcher::new(FetchConfig {
             total_timeout: Some(Duration::from_millis(200)),
@@ -878,7 +1012,10 @@ mod tests {
     fn test_fetch_rejects_invalid_urls_without_network() {
         for url in ["", "   ", "example.com/feed.xml", "ftp://example.com/feed"] {
             assert!(
-                matches!(fetch_feed(url, None, None), Err(MetroError::Usage(_))),
+                matches!(
+                    Fetcher::default().fetch(url, None, None),
+                    Err(MetroError::Usage(_))
+                ),
                 "expected usage error for {url:?}"
             );
         }

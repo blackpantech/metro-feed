@@ -57,7 +57,7 @@ One local database, one config file, one snappy TUI. No server, no account, no m
 | 10 | Reader images | **No images** in the MVP (rendered as `[image: alt]`). Terminal image rendering is a post-MVP idea. |
 | 11 | Workspace topology | **4 crates with dispatcher**: `metro` (bin), `metro-cli` (lib), `metro-tui` (lib), `metro-core` (lib). No `default-members`. |
 | 12 | Schema freeze point | v001 schema is revisable in place until v0.5 release at M4. From M5, changes are real v002+ migrations. |
-| 13 | Config directory | Uses `directories` crate, config dir name: `metro` (matches binary, not project name). |
+| 13 | Config directory | Uses `directories` crate, config dir name: `metro` (matches binary, not project name). Same name for the data directory. Debug builds use `metro-dev` for both, so they never touch the data of the installed app. |
 | 14 | Global flags | `--log` flag accepted from M0, inert until M1. Semantics pinned before M4. |
 
 ## 4. Principles and non-functional targets
@@ -78,7 +78,7 @@ One local database, one config file, one snappy TUI. No server, no account, no m
 | Object | Key fields | Notes |
 |---|---|---|
 | **Folder** | name, kind (`feeds` or `saved`) | Flat. Unique per (kind, name). |
-| **Feed** | url, title, site URL, kind (`rss`/`atom`/`json`/`youtube`), folder, etag, last_modified, last_fetch, error state | YouTube feeds store the resolved `channel_id`. |
+| **Feed** | url, title, site URL, kind (`rss`/`atom`/`json`/`youtube`), folder, etag, last_modified, last_fetch, error state | The `channel_id` of a YouTube feed is derived from its URL, not stored on its own. |
 | **Entry** | feed, guid, url, title, author, published, summary/content, read flag | Pruned after the feed window. |
 | **SavedItem** | normalized URL, original URL, title, kind (`article`/`video`), folder (exactly one), read flag, archived flag, saved_at, source entry (optional), tags (metadata only) | Independent snapshot: pruning an entry never touches saved items. |
 | **ContentCache** | item or entry ref, extracted text, fetched_at | TTL 90 days. Archived items are exempt (permanent). |
@@ -126,7 +126,13 @@ Full-text (FTS5) over saved items (title, URL, cached content) and entries (titl
 | Pocket export (CSV, legacy HTML) | Yes (migration tool) | No |
 | Full JSON (feeds, folders, saved items, state) | Yes (restore) | Yes |
 
+Pocket and full JSON arrive in M4.
+
 Imports are idempotent (duplicates skipped and reported), support `--dry-run`, and print a summary (added / skipped / failed).
+
+- Feed imports work like `feeds add`: every new feed is fetched before anything is written, so its real kind and entries are stored at once. Duplicates are not requested. A dry run makes the same requests and writes nothing.
+- A feed that cannot be fetched is rejected and reported as failed, and the others are still imported (exit code 5). Running the import again retries it.
+- The titles of the file are kept. The feed's own title is used only when the file has none.
 
 ### Folder name resolution
 Because feed and saved folders are separate namespaces, `--folder <name>` is resolved by command context: feed commands (`feeds`, `view`, `refresh`, `list feeds`) use feed folders; save commands (`save`, `move`, `list saved|archived`) use saved folders. For commands that can span both (`mark`, `search`, `folders`), the name is looked up in both kinds, and `--kind feeds|saved` disambiguates when it matches both.
@@ -175,8 +181,10 @@ metro search <query> [--in saved|entries|all] [--folder <n>] [--limit <n>]
 
 # Data
 metro import <file> [--format auto|opml|newpipe|takeout|pocket|json] [--folder <n>] [--dry-run]
+                                          pocket and json arrive in M4
 metro export [feeds|saved|all] [--format opml|json] [-o <file>]
                                           feeds → OPML by default; saved/all → JSON
+                                          M2 offers feeds and opml only; saved, all and json arrive in M4
 
 # Maintenance
 metro prune [--dry-run]                   apply window and cache TTL now
@@ -189,7 +197,7 @@ Notes:
 - `metro list feeds` is an alias of `metro feeds list`.
 - `metro list unread` lists unread feed entries.
 - Default folders: `metro save` without `--folder` uses `Inbox`; `metro feeds add` without `--folder` uses `Unsorted`.
-- `metro import` of Pocket data defaults to the `Pocket import` saved folder.
+- `metro import` of Pocket data (M4) defaults to the `Pocket import` saved folder.
 
 ## 8. TUI sketch (stage 2)
 
@@ -226,10 +234,11 @@ Notes:
 **M3, Saving and reading.** `save` with title fetch, URL normalization and duplicate handling, saved folders, archive, move, rm, `list`, `mark`, content extraction and cache (TTL, archive exemption), `read` and `open`, offline behavior.
 *Exit: save, read offline, archive, and survive a prune.*
 
-**M3.5, CLI completeness.** Items from §6–§7 deferred from M1: `folders remove --move-to <n>` (move a non-empty folder's feeds, then delete it), `feeds remove --keep-entries` (keep entries after unsubscribing, which needs a v001 schema decision before the M4 freeze), a duplicate `feeds add --folder <n>` moves the existing feed instead of only reporting it, a tree view for `feeds list` without `--folder` (human output only; piped and `--json` output stay flat), and the global flags `--config <path>`, `--no-color` (also honors `NO_COLOR`) and `-q/--quiet`.
+**M3.5, CLI completeness.** Items from §6–§7 deferred from M1: `folders remove --move-to <n>` (move a non-empty folder's feeds, then delete it), `feeds remove --keep-entries` (keep entries after unsubscribing, which needs a v001 schema decision before the M4 freeze), a duplicate `feeds add --folder <n>` moves the existing feed instead of only reporting it, a tree view for `feeds list` without `--folder` (human output only; piped and `--json` output stay flat), a `301 Moved Permanently` answer during refresh updates the stored feed URL (§6 Refresh; skipped when the new URL is already subscribed), and the global flags `--config <path>`, `--no-color` (also honors `NO_COLOR`) and `-q/--quiet`.
 *Exit: every command and flag of §7 for feeds and folders behaves as specified, before the CLI 1.0 surface is frozen in M4.*
 
 **M4, Search and CLI 1.0.** Full-text search, Pocket import, full JSON export/import, `--json` everywhere, exit codes, completions, `prune`, `config`, man page and docs.
+Note: `clap_complete` was removed from the dependencies while unused; consider adding it back to `metro-cli` if `metro completions` needs it to generate the shell scripts.
 *Exit: CLI-only release (v0.5), usable daily and scriptable.*
 
 **M5, TUI shell.** Layout, navigation, lists, background refresh with progress, mark read, save, move, archive, folder management, help overlay.

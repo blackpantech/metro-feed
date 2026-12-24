@@ -1,11 +1,10 @@
 [workspace]
 resolver = "3"
-package.version = "0.1.0"
+package.version = "0.2.0"
 package.edition = "2024"
 # Shared crates.io metadata, inherited by every crate via `*.workspace = true`.
 package.license = "Apache-2.0"
 package.repository = "https://github.com/blackpantech/metro-feed"
-package.homepage = "https://github.com/blackpantech/metro-feed"
 package.readme = "README.md"
 package.keywords = ["rss", "atom", "feed", "reader", "cli"]
 package.categories = ["command-line-utilities"]
@@ -21,21 +20,21 @@ members = [
 # crates. The `=` pin is deliberate: the four crates always ship together, so
 # it must equal `package.version` above. Bump all three alongside it (Cargo
 # refuses to build if they disagree, so a missed bump cannot slip through).
-metro-core = { path = "crates/metro-core", version = "=0.1.0" }
-metro-cli = { path = "crates/metro-cli", version = "=0.1.0" }
-metro-tui = { path = "crates/metro-tui", version = "=0.1.0" }
+metro-core = { path = "crates/metro-core", version = "=0.2.0" }
+metro-cli = { path = "crates/metro-cli", version = "=0.2.0" }
+metro-tui = { path = "crates/metro-tui", version = "=0.2.0" }
 clap = { version = "4.5", features = ["derive"] }
-clap_complete = "4.5"
-rusqlite = { version = "0.32", features = ["bundled", "time"] }
+rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-toml = "0.8"
+toml = "1.2"
 thiserror = "2.0"
-jiff = "0.2"
+jiff = "1.1"
 directories = "6.0"
 ureq = "3.5"
-rustls = "0.24"
-feed-rs = "3.0"
+feed-rs = "3.1"
+quick-xml = "0.42"
+csv = "1"
 scraper = "0.29"
 url = "2.5"
 

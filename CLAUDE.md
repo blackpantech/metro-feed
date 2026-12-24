@@ -15,6 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ```sh
 # Formatting
 cargo fmt --check
+cargo +nightly fmt --all -- --config imports_granularity=Crate,group_imports=StdExternalCrate   # import layout: one `use` per crate, grouped std / external / crate (nightly-only options; stable `cargo fmt --check` accepts the result)
 
 # Linting (CI hard fails on both)
 cargo clippy --workspace --all-targets -- -D warnings
@@ -29,7 +30,7 @@ cargo test -p metro-core                                     # one crate
 cargo test -p metro-core --features test-utils folders::     # one module (DB-backed tests need the feature)
 cargo test -p metro-core --features test-utils -- feeds::tests::<test_name> --exact   # one test
 cargo test -p metro-core --features test-utils --test refresh_integration   # one integration target
-cargo test --workspace --features test-utils -- --ignored   # network-dependent tests (none yet)
+cargo test --workspace --features test-utils -- --ignored   # network-dependent tests (`youtube_live`, and one in `refresh_integration`)
 
 # Apply-change finishing sequence (from openspec/config.yaml):
 cargo fmt
@@ -37,33 +38,46 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --workspace --release --features test-utils
 cargo clippy -- -W clippy::pedantic
+
+# Documentation: no warning allowed, with or without private items
+cargo doc --no-deps --workspace
+cargo doc --no-deps --workspace --document-private-items
 ```
 
 ## Architecture
 
-All product logic lives in `metro-core`; `metro-cli` and `metro-tui` are thin frontends over it ("two frontends, one core", zero duplicated logic). `metro-cli` implements `folders`, `feeds`, `refresh`, and `view` (one module per command family plus shared `output.rs`), with global `--json` (NDJSON for lists) and `--db <path>` flags; it only maps flags to core calls and renders results. `metro-tui` is a stub that prints `"TUI arrives in M5, use \`metro --help\`"`.
+All product logic lives in `metro-core`; `metro-cli` and `metro-tui` are thin frontends over it ("two frontends, one core", zero duplicated logic). `metro-cli` implements `folders`, `feeds`, `refresh`, `view`, `import`, and `export` (one module per command family, `data/` for the last two, plus shared `output.rs`, `folder_flag.rs`, the optional `--folder` of `feeds` and `refresh`, and `progress.rs`, the stderr progress line of `refresh` and `import`), with global `--json` (NDJSON for lists) and `--db <path>` flags; it only maps flags to core calls and renders results. `metro-tui` is a stub that prints `"TUI arrives in M5, use \`metro --help\`"`.
 
-### metro-core modules (M1)
+### metro-core modules
 
-- **`config.rs`** — config loading. Config directory name is `metro` (not `metro-feed`), resolved via the `directories` crate → `$XDG_CONFIG_HOME/metro` on Linux, `~/Library/Application Support/metro` on macOS, `%APPDATA%/metro` on Windows.
+- **`config.rs`** — config loading. Config directory name is `metro` (not `metro-feed`), resolved via the `directories` crate → `$XDG_CONFIG_HOME/metro` on Linux, `~/Library/Application Support/metro` on macOS, `%APPDATA%/metro` on Windows. Debug builds use `metro-dev` instead of `metro`, for the data directory (the database) as well (`APP_DIR_NAME`).
 - **`error.rs`** — single `MetroError` enum; the variant determines the process exit code (`Usage` for bad input/URLs, `NotFound`, `Network` for transport/HTTP failures, `Generic` for unparsable bodies, `PartialSuccess`). Pick variants accordingly — they are user-visible contracts.
-Modules are grouped by concern, with one-way dependencies `feed_sync/` → `http/` / `parse.rs` / `store/` → `db/` / `url.rs` / `models/`:
+Modules are grouped by concern, with one-way dependencies `interchange/` → `feed_sync/` → `http/` / `parse.rs` / `store/` → `db/` / `url.rs` / `html/` / `youtube/` / `models/`:
 
-- **`db/`** — plumbing only: `open()` / `open_in_memory()` plus the migration runner. `rusqlite` with `bundled` SQLite + `time` feature. Connections always enable WAL, 5s busy timeout, and FK enforcement. `db/rows.rs` holds the shared row-id/timestamp decoders (`feed_id_from_row_id`, `folder_id_from_row_id`, `timestamp_from_row`).
+- **`db/`** — plumbing only: `open()` / `open_in_memory()` plus the migration runner. `rusqlite` with `bundled` SQLite + `fallible_uint` feature (`u64` as SQL parameters and columns). Connections always enable WAL, 5s busy timeout, and FK enforcement. `db/rows.rs` holds the shared row-id/timestamp decoders (`feed_id_from_row_id`, `folder_id_from_row_id`, `timestamp_from_row`).
   - Migration runner is hand-rolled (no external crate): the `user_version` pragma tracks the version; migrations are embedded SQL strings executed in a transaction.
   - `v001__init.sql` defines `folders`, `feeds`, `entries` (feeds → entries cascade on delete). Callers must pass an already-migrated connection.
   - Schema freeze point: v001 is editable in place until v0.5 (M4). From M5, changes create real v002+ migrations with upgrade paths.
 - **`models/`** — plain data types (`Folder`, `Feed`, `Entry`), enums (`FolderKind`: feed folders vs saved-item folders; `FeedKind`), and typed ID newtypes (`FolderId`, `FeedId`, `EntryId`, `SavedItemId`) that display/parse with a prefix (`fo3` folder, `f12` feed, `e4031` entry, `s3` saved item; the prefix must match exactly, so `fo3` is never a feed ID). In JSON they serialize as the same prefixed strings (`"id":"f12"`), so IDs from `--json` output can be passed back as CLI arguments. Use the typed IDs, never raw `u64`, across APIs.
 - **`store/`** — persistence plus the product rules on it (not plain CRUD; deliberately not named "repositories", since there is no storage abstraction behind it).
-  - **`folders.rs` / `feeds.rs`** — free functions taking `&Connection` (reads) or `&mut Connection` (writes). Every mutation runs in an `IMMEDIATE` transaction so check-then-write sequences are atomic across processes. Folder names are case-insensitive (ASCII only) and creation is idempotent; folder deletion refuses non-empty folders because the cascade would otherwise destroy feeds and entries. `ensure_default` provides the `Unsorted` feed folder, which can be neither deleted nor renamed. `get_feed_info` exposes `last_error_at` alongside `error_state`. Feed dedup relies on `url::normalize_url`.
-  - **`prune.rs`** — `prune_entries` deletes entries older than the window (`published`, else `first_seen`); `window_cutoff` / `is_outside_window` are the single source of the cutoff, shared with the insert-time skip.
+  - **`folders.rs` / `feeds.rs`** — free functions taking `&Connection` (reads) or `&mut Connection` (writes). Every mutation runs in an `IMMEDIATE` transaction so check-then-write sequences are atomic across processes. Folder names are case-insensitive (ASCII only), limited to `MAX_FOLDER_NAME_BYTES` (shared with the OPML parser), and creation is idempotent; folder deletion refuses non-empty folders because the cascade would otherwise destroy feeds and entries. `ensure_default` provides the `Unsorted` feed folder, which can be neither deleted nor renamed. `get_feed_info` exposes `last_error_at` alongside `error_state`. Feed dedup key: `feeds::normalize_feed_url` (`url::normalize_url`, then the canonical URL for a YouTube channel feed); use it for every feed URL stored or compared. `find_feed_by_url` is the only duplicate lookup: it also matches by channel id the channels that v0.1.0 stored under another URL. `FeedInfo::channel_id` is derived from the URL, there is no column.
+  - **`prune.rs`** — `prune_before` deletes entries older than the window (`published`, else `first_seen`); `window_cutoff` is the single source of the cutoff, shared with the insert-time skip through `EntryWindow` (insertion time and cutoff, always passed together).
   - **`entries.rs`** — `list_feed_entries` with an `EntryFilter` (read state + limit) backs `metro view`: newest first, 20 by default.
 - **`http/`** — network transport, **no DB access**.
-  - **`client.rs`** — `Fetcher` / `fetch_feed` do HTTP via `ureq` with conditional GET (ETag / Last-Modified), timeouts, body cap, redirect limit, then hand the body to `parse::parse_feed`. Recording `error_state` / `last_error_at` on the feed row is `feed_sync`'s job.
+  - **`client.rs`** — `Fetcher` does HTTP via `ureq` with conditional GET (ETag / Last-Modified), timeouts, body cap, redirect limit, then hands the body to `parse::parse_feed`. Recording `error_state` / `last_error_at` on the feed row is `feed_sync`'s job.
   - **`discovery.rs`** — `HttpDiscoverer` (behind the `FeedDiscoverer` trait) makes **one** request and classifies the body whatever its `Content-Type`: parsed as a feed first (`Discovery::Feed`, reused as the subscription fetch), else scanned as HTML for `<link rel="alternate">` (`Discovery::Link`).
-- **`parse.rs`** — `parse_feed` normalizes RSS / Atom / JSON Feed bytes via `feed-rs` into `FeedMetadata` + `FetchedEntry`. No I/O.
-- **`url.rs`** — `normalize_url` (dedup key for feeds, also used by discovery) and `url_origin` (placeholder title / site URL). No I/O.
-- **`feed_sync/`** — everything that writes fetched data into the DB. `refresh_feeds` (`mod.rs`): scoped `std::thread` worker pool (default 8) behind the `FeedFetcher` trait, single DB writer (`writer.rs`, one `IMMEDIATE` transaction per feed), backoff skip, progress channel, post-refresh prune. Retry schedule lives in `backoff.rs` (`next_retry_at`). Entry dedup (`dedup.rs`, guid → url → content hash) is scoped **per feed** (`UNIQUE(feed_id, guid)`). Entries already outside the prune window are never inserted. `subscribe.rs` has `subscribe_feed` / `subscribe_url` (fetch at add time, so the real kind and title are stored at once and dead URLs fail fast).
+  - **`youtube.rs`** — `HttpChannelResolver` (behind the `ChannelResolver` trait) finds the channel id of a handle or legacy name with one channel page request.
+- **`parse.rs`** — `parse_feed` normalizes RSS / Atom / JSON Feed bytes via `feed-rs` into `FeedMetadata` + `FetchedEntry` (a missing summary falls back to the media description). No I/O.
+- **`url.rs`** — `normalize_url` (generic, knows nothing about YouTube), `url_origin` (placeholder title / site URL) and `parse_http_url` / `is_http` (the check of every URL to request). No I/O.
+- **`html/`** — walk through the elements of a page (`elements`) and comparison of their attributes (`has_token`, `matches_media_type`), shared by autodiscovery and the YouTube page reader. No I/O.
+- **`youtube/`** — every YouTube rule, no I/O: `ChannelId`, `classify_input` (what the user typed), canonical feed and page URLs, `extract_channel_id` (page markers, their order, and the ids never to use).
+- **`feed_sync/`** — everything that writes fetched data into the DB. `refresh_feeds` (`refresh.rs`): scoped `std::thread` worker pool (`pool.rs`, default 8, shared with imports) behind the `FeedFetcher` trait (`fetcher.rs`), single DB writer (`writer.rs`, one `IMMEDIATE` transaction per feed), backoff skip, progress channel, post-refresh prune. Retry schedule lives in `backoff.rs` (`next_retry_at`). Entry dedup (`dedup.rs`, guid → url → content hash) is scoped **per feed** (`UNIQUE(feed_id, guid)`). Entries already outside the prune window are never inserted. `subscribe.rs` has `subscribe_feed` / `subscribe_url` (fetch at add time, so the real kind and title are stored at once and dead URLs fail fast; `subscribe_url` also routes YouTube channel input). Every newly fetched feed is stored through `writer.rs` (`new_feed_metadata`, then `insert_fetched_feed`). A YouTube channel feed always has kind `youtube`, decided by its URL, since its document is plain Atom.
+- **`interchange/`** — import and export of subscriptions.
+  - **`formats/`** — one pure parser per format (`opml/`, `newpipe.rs`, `takeout.rs`) and the OPML writer (`opml/writer.rs`). An unusable entry is an `ItemFailure`; a damaged file is refused as a whole, never half imported. Messages must never quote the file raw: escape its control characters (`text::escape_controls` or `{:?}`).
+  - **`detect.rs`** — `detect_format` (by content, never by file name) and `parse_import`.
+  - **`import.rs`** — `import_feeds`: plan (reads), fetch every new feed with no lock held, then write in one `IMMEDIATE` transaction, rolled back for a dry run. The file's title wins; unfetchable feeds are rejected.
+  - **`export.rs`** — `export_feeds_opml`: read-only, deterministic order.
+  - **`export_file.rs`** — `export_feeds_to_file`: atomic replacement of the target file, which is never the database or one of its side files.
 
 Module-level `//!` docs in each file document semantics and design decisions in detail; read them before modifying a module.
 
@@ -71,21 +85,48 @@ Module-level `//!` docs in each file document semantics and design decisions in 
 
 - Keep a clean architecture. Follow SOLID principles.
 - Document extensively the code to preserve knowledge and guide coding agents.
-- Avoid using `crate::` or `super::` in production code. Import them explicitly at the top of files.
+- **One definition per rule.** A check, a query, a limit or an error message exists once, in the lowest layer that needs it, and everything else calls it (`feeds::ensure_feed_exists`, `folders::check_name_length`). Search the workspace before writing one. When you extract a shared function, search again and replace **every** copy, not only the two you noticed.
+- **Clean data once, where it enters.** The parser or the constructor turns a blank or invalid value into `None` or an error (`parse::non_blank`), and the field's doc states the guarantee. The code that consumes the value does not check again.
+- **No public function that only tests call.** Test the function production uses. What only tests need goes in `test_utils` or a `#[cfg(test)]` module; everything else gets the narrowest visibility that works.
+- **No error that cannot happen.** Prefer an API that cannot fail to handling and documenting an impossible error.
+- **Usage errors never create files.** A CLI command reports every error it can find without the database before opening it: the `check` of its command family, called by `dispatch`, runs the core's own rules (`folders::validated_name`, `feed_sync::validate_subscribe_input`). A new argument with a rule is added to `check` and to `test_usage_errors_create_no_database_end_to_end`.
+- **Imports**, in production code and tests alike:
+  - Never write inline `crate::…` / `super::…` paths in the middle of a file (in function bodies, signatures, type annotations or expressions). Import everything with a `use` at the top of the file, or at the top of a `mod tests` block. The `use crate::…` / `use super::…` lines themselves are fine.
+  - **Functions**: import the parent module and call through it, so the call shows where the function lives: `use crate::db;` then `db::resolve_path()`, not `resolve_path()`. The same goes for `std` and external crates (`use std::fs;` then `fs::read()`).
+  - **Structs, enums, traits, type aliases and constants**: import the item itself and use its bare name: `use crate::models::Entry;` then `Entry { .. }`, not `models::Entry { .. }`. Enum variants and associated items keep their type prefix (`FeedKind::Youtube`, `Entry::new()`).
+  - Exception: a function defined in the same file is called by its bare name. This includes the functions a `mod tests` block reaches through `use super::*;`.
+  - Generic names (`Result`, `Error`, `Builder`) would be ambiguous or unclear on their own. Either keep their module prefix (`fmt::Result`, `io::Error`, `rusqlite::Error`) or import them with an alias (`Builder as ThreadBuilder`).
+  - No `use` inside function bodies: put test helper imports at the top of the `mod tests` block.
+  - Doc links follow the call style: ``[`url::normalize_url`]``, not ``[`normalize_url`]``. The docs of a public item only link to public items: write a private one as plain code (`` `window_cutoff` ``).
 - Avoid using `.clone()`.
 - No `.unwrap()` in production code. Catch all errors to avoid panics and crashes.
-- Never reference tickets (`T-07`, `docs/tickets/…`) or OpenSpec design decision IDs (`D6`, "design decision D11", "open question 1") in code, comments, docs, or tests. Tickets are temporary local files that are never pushed, and decision numbers are scoped to one change's `design.md` (archived afterwards), so both become dangling references. Write a short summary of the rule or rationale inline instead (e.g. "`last_fetch` is success-only, so `IS NULL` means never fetched" rather than "(D6)"). Spec references (`spec §4`, "`backoff` spec") are fine: specs are committed.
+- Never reference tickets (`T-07`, `docs/tickets/…`) or OpenSpec design decision IDs (`D6`, "design decision D11", "open question 1") or task numbers ("task 14.2", a "8.1" section heading) in code, comments, docs, or tests. Tickets are temporary local files that are never pushed, and decision numbers are scoped to one change's `design.md` (archived afterwards), so both become dangling references. Write a short summary of the rule or rationale inline instead (e.g. "`last_fetch` is success-only, so `IS NULL` means never fetched" rather than "(D6)"). Spec references (`spec §4`, "`backoff` spec") are fine: specs are committed.
+- After editing a comment, rewrap its whole paragraph at 80 columns: `cargo fmt` does not do it.
+- Specs in `openspec/specs/` describe behaviour ("pruning runs with a 30-day window"), not the signature of an internal function, which a refactor would make wrong.
+
+## Module layout
+
+Rules for adding new code (existing single-file modules such as `url.rs` and `parse.rs` stay as they are; moving them is a separate refactor commit):
+
+- **A new area of the code is a folder with a `mod.rs`** (`youtube/mod.rs`, not `youtube.rs`). Adding one file to an existing folder is fine (`http/youtube.rs`).
+- **`mod.rs` is thin**: only the `//!` module docs, the `mod` declarations, and `pub use` re-exports. No logic and no types (shared types go in their own file, e.g. `model.rs`).
+- **One file per job** inside the folder. Sub-files are private (`mod channel;`) and the public API is re-exported from `mod.rs` (the `feed_sync/mod.rs` style), so callers write `youtube::ChannelId`, never `youtube::channel::ChannelId`.
+- **Keep the layering**: network access only in `http/`, database access only in `store/` or in the one file of a folder that drives it (e.g. `interchange/import.rs`). Pure code (parsing, normalization, identifiers) lives in folders or files with no I/O, such as `youtube/` or `interchange/formats/`.
+- **Tests stay inline** in each file (`#[cfg(test)] mod tests`). A folder gets a sibling `tests.rs` only when its tests grow large (`feed_sync/tests.rs`).
+- **Fixtures are grouped by area** in `test-fixtures/<area>/` (`test-fixtures/youtube/`, `test-fixtures/import/`) and loaded with `test_utils::load_fixture("<area>/<file>")`. The original top-level fixtures stay where they are.
+- **The same rules apply to `metro-cli`**: a command family with several commands is a folder (`data/mod.rs` with `import.rs` and `export.rs`).
 
 ## Test conventions
 
-- The `test-utils` feature gates the temp DB factory (`test_utils::temp_db_path()`), the in-memory DB helper (`db::open_in_memory()`), and the fixture helpers in `metro-core` (`test_utils::load_fixture("atom.xml")` reads a file from `test-fixtures/` as bytes).
-- DB-backed test modules (`db`, `db/migrations`, `store/*`, `feed_sync`, …) are gated by `#[cfg(all(test, feature = "test-utils"))]`, so they silently run zero tests without `--features test-utils`. Pure modules (`models`, `error`, `config`, `http/client`, `parse`, `url`, `feed_sync/backoff`) use plain `#[cfg(test)]`. Sample feed strings shared by the parser and HTTP tests live in `parse::samples`.
-- **Mock HTTP**: no mock-HTTP crate is a dependency. `http/client.rs` tests spin up a local `std::net::TcpListener` server serving canned responses. Follow that pattern (or discuss adding a dev-dependency such as `mockito`) rather than hitting the network.
-- **Shared fixtures**: test feeds live in `test-fixtures/` (`rss2.xml`, `atom.xml`, `feed.json`, `not-a-feed.html`); load them with `test_utils::load_fixture` for parser tests without network.
-- **Integration tests**: live in `crates/metro-core/tests/` (`refresh_integration.rs`, `feed_fixtures.rs`). Each is declared as a `[[test]]` target with `required-features = ["test-utils"]` in `crates/metro-core/Cargo.toml`, so Cargo skips it without the feature; add new ones the same way. Network-dependent tests are marked `#[ignore]` (the only convention) and run with `cargo test -- --ignored`, so CI stays non-flaky.
+- The `test-utils` feature gates the shared helpers of `metro_core::test_utils`: `test_conn()` (a migrated in-memory database), `TempPath` (a unique path for an on-disk database or any file, removed on drop with SQLite's side files), `TempDir`, the fixture helpers (`load_fixture("atom.xml")` reads a file from `test-fixtures/` as bytes), the mock network (`MockFetcher`, `url_fetcher` when only the URL matters, `MockResolver`) and the builders of its answers (`modified`, `entry`, …). Use them in every crate instead of writing a local copy, and never a fixed file name in the temporary directory: several test processes can run at once. Tests of one process run in parallel too, so a name made from the process id is not unique: a test that exports to a file does it in its own `TempDir`.
+- **A new test must be able to fail**: break the line it covers, see it fail, then restore the line. Every documented guarantee (a sort order, a blank value ignored, a range of statuses) has such a test.
+- DB-backed test modules (`db`, `db/migrations`, `store/*`, `feed_sync`, …) are gated by `#[cfg(all(test, feature = "test-utils"))]`, so they silently run zero tests without `--features test-utils`. Pure modules (`models`, `error`, `config`, `http/client`, `parse`, `url`, `youtube/`, `interchange/formats`, `feed_sync/backoff`) use plain `#[cfg(test)]`, with a gated `fixture_tests` module where they need fixtures. Sample feed strings shared by the parser and HTTP tests live in `parse::samples`, and the URLs of the sample YouTube channel in `youtube::samples`. CLI tests read the output of a command with `output::capture`, and parse a command line with `command_line::try_parse`.
+- **Mock HTTP**: no mock-HTTP crate is a dependency. `metro_core::test_server` serves canned replies on a local port and records the requests; it is compiled for unit tests and with `test-utils`. Use it (or discuss adding a dev-dependency such as `mockito`) rather than writing another server or hitting the network. `refresh_integration.rs` has its own multi-threaded server, because it measures parallel requests.
+- **Shared fixtures**: test feeds live in `test-fixtures/` (`rss2.xml`, `atom.xml`, `feed.json`, `not-a-feed.html`, plus `youtube/` for channel pages and a channel feed, and `import/` for OPML, NewPipe and Takeout files, all synthetic); load them with `test_utils::load_fixture` for parser tests without network.
+- **Integration tests**: live in `crates/metro-core/tests/` (`refresh_integration.rs`, `feed_fixtures.rs`, `import_integration.rs`, `youtube_live.rs`). Each is declared as a `[[test]]` target with `required-features = ["test-utils"]` in the crate's `Cargo.toml`, so Cargo skips it without the feature; add new ones the same way. `crates/metro/tests/arguments.rs` runs the real binary: always pass `--db` there, or it could open the user's own database. Network-dependent tests are marked `#[ignore]` (the only convention) and run with `cargo test -- --ignored`, so CI stays non-flaky.
 - **CI split**: `cargo test --workspace` runs unit tests only; `--features test-utils` additionally includes the gated tests and integration targets. Clippy runs both with and without `--features test-utils`.
 - **Performance budget**: refresh of 50 feeds must complete in under 10s (spec §4); verify in integration tests.
-- **Exit code testing**: verify CLI commands return the correct exit codes (0 = ok, 5 = partial success for feed failures).
+- **Exit code testing**: verify CLI commands return the correct exit codes (0 = ok, 5 = partial success for feed or import item failures).
 
 ## OpenSpec workflow
 
@@ -93,15 +134,17 @@ This project uses the **spec-driven** OpenSpec schema. Change artifacts live in 
 
 - `docs/metro-feed-mvp-spec.md` — product spec (milestones M0–M7, performance budgets referenced as "spec §N").
 - `docs/tickets/T-*.md` — per-task tickets for the current milestone. **Temporary and never pushed**; see the rule under Code cleanliness.
-- `openspec/changes/<change>/` — the active change, if any (`proposal.md`, `design.md` with decisions `D<N>`, `tasks.md`). Each numbered section in `tasks.md` is one planned commit; mark tasks `- [x]` as they are completed. No change is active right now; completed ones are archived under `openspec/changes/archive/` (`2026-11-11-m0-foundations`, `2026-11-18-m1-feeds-core`).
+- `openspec/changes/<change>/` — the active change, if any (`proposal.md`, `design.md` with decisions `D<N>`, `tasks.md`). Each numbered section in `tasks.md` is one planned commit; mark tasks `- [x]` as they are completed. No change is active right now; completed ones are archived under `openspec/changes/archive/` (`2026-11-11-m0-foundations`, `2026-11-18-m1-feeds-core`, `2026-12-24-m2-youtube-and-import`).
 - `openspec/config.yaml` holds per-artifact authoring rules and `operations.apply.guidance`. When implementing tasks: work on one task section at a time and stop after each; annotate not-yet-used code with `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]`; finish each commit with fmt → clippy `-D warnings` → `cargo test --workspace`, and each feature with the release `test-utils` run plus `clippy::pedantic`, fixing issues before running the next command.
 
 Commit messages follow the `feat: adding <thing>` style seen in history.
 
 ## Gotchas
 
+- Debug builds (`cargo run`, `target/debug/metro`) keep their database and config in `metro-dev`, apart from the installed app. `cargo run --release` opens the **real** data in `metro`: pass `--db <path>` there.
 - `metro --help` and `metro --version` route through clap **even with no subcommand** (`metro --help` invokes the CLI; `metro` alone invokes the TUI stub).
 - CLI global flags `-v/--verbose` and `--log` are accepted since M0 but still inert (not wired up yet); `--json` and `--db` are live.
+- `metro-core` has a `url` module and depends on the `url` crate. A file that imports the module (`use crate::url;`, to call `url::normalize_url()`) must import the crate's types with a leading `::` (`use ::url::Url;`), or the name `url` is ambiguous.
 - Exit codes: `0` ok, `1` generic error, `2` usage error, `3` not found, `4` network error, `5` partial success. Defined in `metro-core/src/error.rs`.
-- CI (`ci.yml`) runs on every push except to `main`, and on PRs to `main` / `develop`, across Linux + macOS + Windows. No local pre-commit hooks.
+- CI (`ci.yml`) runs on every push except to `main` and `develop`, and on PRs to `main` / `develop`, across Linux + macOS + Windows. A push to `develop` is checked through its PR to `main`: with no open PR, nothing runs until one is opened. No local pre-commit hooks.
 - A push to `main` runs `release.yml`: validations (reusing `ci.yml`), multi-platform archives, tag `X.Y.Z` from `package.version`, GitHub release, `cargo publish --workspace` to crates.io, then a rebase of `develop` onto `main`. It fails early if the tag already exists, so bump the version before merging.

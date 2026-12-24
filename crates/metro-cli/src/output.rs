@@ -15,7 +15,10 @@
 //! human message), [`Output::details`] (one serializable record plus its
 //! labelled fields, for `info`-style commands), or [`Output::report`] (one
 //! serializable record shown to people as detail rows plus a summary line,
-//! for `refresh`), so every command family gets the same contract for free.
+//! for `refresh` and `import`), so every command family gets the same contract
+//! for free. [`Output::note`] adds a remark for people after any of them.
+//! [`Output::document`] is the exception: a file printed on stdout (`export`)
+//! has a format of its own, so it is written as it is.
 //!
 //! The text helpers [`format_timestamp`] and [`plural`] are shared by the
 //! command modules so dates and counts read the same everywhere.
@@ -27,17 +30,22 @@
 //! that starts terminal escape sequences) with spaces. This keeps one record
 //! on one line, keeps tab-separated output parseable, and implements the
 //! spec's "remote text is stripped of terminal control sequences" rule for
-//! feed titles shown by later commands. JSON output needs no such step:
-//! `serde_json` escapes control characters.
+//! feed titles shown by later commands. JSON output keeps them, escaped:
+//! `serde_json` escapes those below U+0020, and [`escape_json_controls`] the
+//! others (U+007F to U+009F), which some terminals obey too.
 //!
 //! # Errors
 //!
 //! Write failures (closed pipe, full disk) surface as
 //! [`MetroError::Generic`], exit code 1.
 
-use std::borrow::Cow;
-use std::io::{ErrorKind, Write};
+use std::{
+    borrow::Cow,
+    io::{self, ErrorKind, Write},
+    iter,
+};
 
+use jiff::Timestamp;
 use metro_core::MetroError;
 use serde::Serialize;
 
@@ -84,8 +92,30 @@ pub fn sanitize(text: &str) -> Cow<'_, str> {
     }
 }
 
+/// Escape the control characters that `serde_json` writes as they are: DEL and
+/// the C1 set (U+007F to U+009F), which JSON allows in strings.
+///
+/// `json` is a serialized value. Only its strings can hold such characters, so
+/// an escape sequence is valid wherever one is found, and the value does not
+/// change. Borrows when there is nothing to escape, which is the common case.
+fn escape_json_controls(json: &str) -> Cow<'_, str> {
+    if !json.contains(char::is_control) {
+        return Cow::Borrowed(json);
+    }
+    let mut escaped = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_control() {
+            let code = format!("\\u{:04x}", u32::from(c));
+            escaped.push_str(&code);
+        } else {
+            escaped.push(c);
+        }
+    }
+    Cow::Owned(escaped)
+}
+
 /// Map a write failure to the core error type (exit code 1).
-pub fn write_error(err: &std::io::Error) -> MetroError {
+pub fn write_error(err: &io::Error) -> MetroError {
     MetroError::Generic(format!("failed to write output: {err}"))
 }
 
@@ -96,7 +126,7 @@ pub fn write_error(err: &std::io::Error) -> MetroError {
 pub fn format_timestamp(seconds: u64) -> String {
     i64::try_from(seconds)
         .ok()
-        .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
+        .and_then(|seconds| Timestamp::from_second(seconds).ok())
         .map_or_else(|| seconds.to_string(), |timestamp| timestamp.to_string())
 }
 
@@ -134,14 +164,14 @@ impl<W: Write> IgnoreBrokenPipe<W> {
 }
 
 impl<W: Write> Write for IgnoreBrokenPipe<W> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self.inner.write(buf) {
             Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(buf.len()),
             other => other,
         }
     }
 
-    fn flush(&mut self) -> std::io::Result<()> {
+    fn flush(&mut self) -> io::Result<()> {
         match self.inner.flush() {
             Err(e) if e.kind() == ErrorKind::BrokenPipe => Ok(()),
             other => other,
@@ -202,9 +232,7 @@ impl<'w> Output<'w> {
     pub fn outcome<T: Serialize>(&mut self, record: &T, message: &str) -> Result<(), MetroError> {
         match self.format {
             OutputFormat::Json => self.json_line(record),
-            OutputFormat::Human | OutputFormat::Tabular => {
-                writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
-            }
+            OutputFormat::Human | OutputFormat::Tabular => self.message_line(message),
         }
     }
 
@@ -260,14 +288,51 @@ impl<'w> Output<'w> {
             OutputFormat::Tabular => rows.iter().try_for_each(|row| self.tabular_line(row))?,
             OutputFormat::Human => self.aligned_rows(rows)?,
         }
+        self.message_line(message)
+    }
+
+    /// Render a remark that helps people read the result printed before it
+    /// (`import`: how many added feeds have no recent entry).
+    ///
+    /// - JSON: nothing, so the output stays a single record. The remark must
+    ///   follow from what the record holds.
+    /// - Human/tabular: `message` on a line of its own, sanitized, like the
+    ///   summary line of [`Output::report`].
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Generic`] if writing fails.
+    pub fn note(&mut self, message: &str) -> Result<(), MetroError> {
+        match self.format {
+            OutputFormat::Json => Ok(()),
+            OutputFormat::Human | OutputFormat::Tabular => self.message_line(message),
+        }
+    }
+
+    /// Write a complete document (`export`), byte for byte in every format.
+    ///
+    /// It is not sanitized: it may be redirected to a file, so any change could
+    /// damage it. Keeping terminal control characters out is thus the job of the
+    /// writer of the document. The OPML one removes those XML forbids, ESC
+    /// included, and writes the others as character references.
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Generic`] if writing fails.
+    pub fn document(&mut self, document: &[u8]) -> Result<(), MetroError> {
+        self.writer.write_all(document).map_err(|e| write_error(&e))
+    }
+
+    /// Write a sanitized message on a line of its own.
+    fn message_line(&mut self, message: &str) -> Result<(), MetroError> {
         writeln!(self.writer, "{}", sanitize(message)).map_err(|e| write_error(&e))
     }
 
     /// Write one compact JSON object followed by a newline.
     fn json_line<T: Serialize>(&mut self, record: &T) -> Result<(), MetroError> {
-        serde_json::to_writer(&mut *self.writer, record)
+        let json = serde_json::to_string(record)
             .map_err(|e| MetroError::Generic(format!("failed to serialize output: {e}")))?;
-        writeln!(self.writer).map_err(|e| write_error(&e))
+        writeln!(self.writer, "{}", escape_json_controls(&json)).map_err(|e| write_error(&e))
     }
 
     /// Write one record as tab-separated sanitized fields.
@@ -309,7 +374,7 @@ impl<'w> Output<'w> {
                     let width = widths.get(col).copied().unwrap_or(0);
                     let padding = width.saturating_sub(field.chars().count());
                     line.push_str(field);
-                    line.extend(std::iter::repeat_n(' ', padding));
+                    line.extend(iter::repeat_n(' ', padding));
                     line.push_str(HUMAN_COLUMN_GAP);
                 }
             }
@@ -319,8 +384,22 @@ impl<'w> Output<'w> {
     }
 }
 
+/// Run `f` with an [`Output`] in `format` and return what it wrote, with its
+/// result. The way every test reads the output of a command.
+#[cfg(test)]
+pub(crate) fn capture<R>(
+    format: OutputFormat,
+    f: impl FnOnce(&mut Output<'_>) -> R,
+) -> (String, R) {
+    let mut buf = Vec::new();
+    let result = f(&mut Output::new(&mut buf, format));
+    (String::from_utf8(buf).unwrap(), result)
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
+
     use super::*;
 
     #[derive(Serialize)]
@@ -342,20 +421,18 @@ mod tests {
     }
 
     fn render(format: OutputFormat, f: impl FnOnce(&mut Output<'_>)) -> String {
-        let mut buf = Vec::new();
-        f(&mut Output::new(&mut buf, format));
-        String::from_utf8(buf).unwrap()
+        capture(format, f).0
     }
 
     /// A writer whose reader has gone away.
     struct ClosedPipe;
 
     impl Write for ClosedPipe {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
             Err(ErrorKind::BrokenPipe.into())
         }
 
-        fn flush(&mut self) -> std::io::Result<()> {
+        fn flush(&mut self) -> io::Result<()> {
             Err(ErrorKind::BrokenPipe.into())
         }
     }
@@ -365,7 +442,75 @@ mod tests {
         let mut writer = IgnoreBrokenPipe::new(ClosedPipe);
         let mut output = Output::new(&mut writer, OutputFormat::Tabular);
         assert!(output.list(&ROWS, columns).is_ok());
+        assert!(output.document(b"<opml/>\n").is_ok());
         assert!(writer.flush().is_ok());
+    }
+
+    /// A disk that is full once the given number of bytes is written.
+    struct FullDisk(usize);
+
+    impl Write for FullDisk {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let written = bytes.len().min(self.0);
+            if written == 0 {
+                return Err(ErrorKind::StorageFull.into());
+            }
+            self.0 -= written;
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Output that is lost must not look like a success, wherever it stops.
+    #[test]
+    fn test_failed_writes_are_generic_errors() {
+        type Render = fn(&mut Output<'_>) -> Result<(), MetroError>;
+        let renders: [(&str, Render); 6] = [
+            ("list", |output| output.list(&ROWS, columns)),
+            ("details", |output| {
+                output.details(&ROWS[0], &[("Name", Cow::Borrowed("a"))])
+            }),
+            ("report", |output| {
+                output.report(&ROWS[0], &[vec!["row".to_string()]], "done")
+            }),
+            ("outcome", |output| output.outcome(&ROWS[0], "done")),
+            ("note", |output| output.note("remark")),
+            ("document", |output| output.document(b"<opml/>\n")),
+        ];
+        for format in [
+            OutputFormat::Human,
+            OutputFormat::Tabular,
+            OutputFormat::Json,
+        ] {
+            for (name, write) in renders {
+                let length = render(format, |output| write(output).unwrap()).len();
+                for room in 0..length {
+                    let error = write(&mut Output::new(&mut FullDisk(room), format)).unwrap_err();
+                    let context = format!("{name} {format:?} {room}: {error}");
+                    assert_eq!(error.exit_code(), 1, "{context}");
+                    assert!(error.to_string().contains("output"), "{context}");
+                }
+                let mut enough = FullDisk(length);
+                assert!(write(&mut Output::new(&mut enough, format)).is_ok());
+            }
+        }
+    }
+
+    #[test]
+    fn test_document_is_written_unchanged() {
+        let document = "a\tb\r\n\n  \u{1b}é";
+        for format in [
+            OutputFormat::Human,
+            OutputFormat::Tabular,
+            OutputFormat::Json,
+        ] {
+            let (written, result) = capture(format, |output| output.document(document.as_bytes()));
+            result.unwrap();
+            assert_eq!(written, document, "{format:?}");
+        }
     }
 
     #[test]
@@ -383,13 +528,26 @@ mod tests {
         assert_eq!(sanitize("a\tb\nc\u{1b}[31m"), "a b c [31m");
     }
 
+    /// Every control character is escaped, and read back unchanged.
+    #[test]
+    fn test_json_holds_no_control_characters() {
+        let text: String = ('\0'..='\u{a0}').chain("é\u{9b}2J".chars()).collect();
+        let json = render(OutputFormat::Json, |o| o.outcome(&text, "").unwrap());
+
+        let line = json.strip_suffix('\n').unwrap();
+        assert!(!line.contains(char::is_control), "{line:?}");
+        assert!(line.ends_with("\u{a0}é\\u009b2J\""), "{line:?}");
+        assert!(line.contains("~\\u007f\\u0080"), "{line:?}");
+        assert_eq!(serde_json::from_str::<String>(line).unwrap(), text);
+    }
+
     #[test]
     fn test_list_json_is_ndjson() {
         let text = render(OutputFormat::Json, |o| o.list(&ROWS, columns).unwrap());
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 2);
         for line in lines {
-            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            let value: Value = serde_json::from_str(line).unwrap();
             assert!(value.is_object());
         }
         assert!(text.contains(r#""name":"b\tc""#));
@@ -454,6 +612,16 @@ mod tests {
             o.report(&row, &[], "done").unwrap();
         });
         assert_eq!(empty, "done\n");
+    }
+
+    #[test]
+    fn test_note_is_only_for_people() {
+        for format in [OutputFormat::Human, OutputFormat::Tabular] {
+            let text = render(format, |o| o.note("a\tb").unwrap());
+            assert_eq!(text, "a b\n", "{format:?}");
+        }
+        let json = render(OutputFormat::Json, |o| o.note("a").unwrap());
+        assert_eq!(json, "");
     }
 
     #[test]

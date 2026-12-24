@@ -15,11 +15,12 @@
 //! trimming, case-insensitive lookup, duplicate rejection, refusing to remove
 //! a non-empty folder, protecting the default `Unsorted` feed folder) are
 //! enforced by `metro_core::store::folders`, and errors are
-//! returned untouched so their [`MetroError`] variant decides the exit code:
+//! returned untouched so their [`MetroError`] variant decides the exit code.
+//! [`check`] reports the usage errors before the database is opened:
 //!
 //! | Situation                          | Core error              | Exit |
 //! |------------------------------------|-------------------------|------|
-//! | empty name                         | `Usage`                 | 2    |
+//! | empty name, new name too long      | `Usage`                 | 2    |
 //! | unknown folder (rename/remove)     | `NotFound`              | 3    |
 //! | duplicate name (add/rename)        | `Generic`               | 1    |
 //! | folder still contains feeds        | `Generic`               | 1    |
@@ -36,10 +37,10 @@
 //!   created / renamed / removed folder as one JSON object.
 
 use clap::{Args, Subcommand, ValueEnum};
-use metro_core::MetroError;
-use metro_core::models::{Folder, FolderKind};
-use metro_core::store::folders::{
-    create_new_folder, delete_folder, find_folder, list_folders, rename_folder,
+use metro_core::{
+    MetroError,
+    models::{Folder, FolderKind},
+    store::folders,
 };
 use rusqlite::Connection;
 
@@ -120,6 +121,31 @@ fn folder_columns(folder: &Folder) -> Vec<String> {
     vec![folder.name().to_string()]
 }
 
+/// Check the arguments with the rules of the core that need no database, so
+/// that a usage error is reported before one is created.
+///
+/// # Errors
+///
+/// [`MetroError::Usage`] for a blank name, or a new name that is too long.
+pub fn check(args: &FoldersArgs) -> Result<(), MetroError> {
+    match &args.command {
+        FoldersCommand::List { .. } => {}
+        FoldersCommand::Add { name, .. } => {
+            folders::validated_name(name)?;
+        }
+        FoldersCommand::Rename {
+            old_name, new_name, ..
+        } => {
+            folders::trimmed_name(old_name)?;
+            folders::validated_name(new_name)?;
+        }
+        FoldersCommand::Remove { name, .. } => {
+            folders::trimmed_name(name)?;
+        }
+    }
+    Ok(())
+}
+
 /// Run a `metro folders` subcommand against a migrated connection.
 ///
 /// # Errors
@@ -133,11 +159,11 @@ pub fn run(
 ) -> Result<(), MetroError> {
     match &args.command {
         FoldersCommand::List { kind } => {
-            let folders = list_folders(conn, kind.kind.into())?;
+            let folders = folders::list_folders(conn, kind.kind.into())?;
             output.list(&folders, folder_columns)
         }
         FoldersCommand::Add { name, kind } => {
-            let folder = create_new_folder(conn, name, kind.kind.into())?;
+            let folder = folders::create_new_folder(conn, name, kind.kind.into())?;
             let message = format!("Created {} folder \"{}\"", folder.kind(), folder.name());
             output.outcome(&folder, &message)
         }
@@ -147,10 +173,10 @@ pub fn run(
             kind,
         } => {
             let kind = kind.kind.into();
-            let old = find_folder(conn, old_name, kind)?;
-            rename_folder(conn, old.id(), new_name)?;
+            let old = folders::find_folder(conn, old_name, kind)?;
+            folders::rename_folder(conn, old.id(), new_name)?;
             // Re-read so the result carries the name exactly as stored.
-            let renamed = find_folder(conn, new_name, kind)?;
+            let renamed = folders::find_folder(conn, new_name, kind)?;
             let message = format!(
                 "Renamed {kind} folder \"{}\" to \"{}\"",
                 old.name(),
@@ -159,8 +185,8 @@ pub fn run(
             output.outcome(&renamed, &message)
         }
         FoldersCommand::Remove { name, kind } => {
-            let folder = find_folder(conn, name, kind.kind.into())?;
-            delete_folder(conn, folder.id())?;
+            let folder = folders::find_folder(conn, name, kind.kind.into())?;
+            folders::delete_folder(conn, folder.id())?;
             let message = format!("Removed {} folder \"{}\"", folder.kind(), folder.name());
             output.outcome(&folder, &message)
         }
@@ -169,15 +195,15 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use clap::Parser;
-
     use super::*;
-    use crate::{Cli, Commands};
+    use crate::{Commands, command_line};
 
     /// Parse `metro folders …` and return the folders subcommand.
     fn parse(args: &[&str]) -> FoldersCommand {
-        let command_line = ["metro", "folders"].iter().chain(args).copied();
-        match Cli::try_parse_from(command_line).unwrap().command {
+        match command_line::try_parse(&[&["folders"], args].concat())
+            .unwrap()
+            .command
+        {
             Some(Commands::Folders(folders)) => folders.command,
             other => panic!("expected folders command, got {other:?}"),
         }
@@ -253,9 +279,7 @@ mod tests {
             &["folders", "rename", "OnlyOne"][..],
             &["folders"][..],
         ] {
-            let command_line = std::iter::once("metro").chain(args.iter().copied());
-            let err = Cli::try_parse_from(command_line).unwrap_err();
-            assert_eq!(err.exit_code(), 2, "args {args:?}");
+            assert_eq!(command_line::parse_error_code(args), 2, "args {args:?}");
         }
     }
 
@@ -268,19 +292,11 @@ mod tests {
 
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use metro_core::db::migrations::run_migrations;
-    use metro_core::db::open_in_memory;
-    use metro_core::store::feeds::add_feed;
-    use metro_core::store::folders::{create_folder, ensure_default};
+    use metro_core::{store::feeds, test_utils};
+    use serde_json::Value;
 
     use super::*;
-    use crate::output::OutputFormat;
-
-    fn test_conn() -> Connection {
-        let mut conn = open_in_memory().unwrap();
-        run_migrations(&mut conn).unwrap();
-        conn
-    }
+    use crate::output::{self, OutputFormat};
 
     fn kind(kind: KindArg) -> KindOption {
         KindOption { kind }
@@ -292,13 +308,9 @@ mod command_tests {
         format: OutputFormat,
         command: FoldersCommand,
     ) -> Result<String, MetroError> {
-        let mut buf = Vec::new();
-        run(
-            &FoldersArgs { command },
-            conn,
-            &mut Output::new(&mut buf, format),
-        )?;
-        Ok(String::from_utf8(buf).unwrap())
+        let (out, result) =
+            output::capture(format, |output| run(&FoldersArgs { command }, conn, output));
+        result.map(|()| out)
     }
 
     fn list(conn: &mut Connection, format: OutputFormat, k: KindArg) -> String {
@@ -318,13 +330,13 @@ mod command_tests {
 
     #[test]
     fn test_list_empty_prints_nothing() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert_eq!(list(&mut conn, OutputFormat::Human, KindArg::Feeds), "");
     }
 
     #[test]
     fn test_add_then_list_sorted_and_filtered_by_kind() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         assert_eq!(
             add(&mut conn, "Tech", KindArg::Feeds).unwrap(),
             "Created feeds folder \"Tech\"\n"
@@ -344,7 +356,7 @@ mod command_tests {
 
     #[test]
     fn test_list_json_is_ndjson_folder_objects() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         add(&mut conn, "News", KindArg::Feeds).unwrap();
 
@@ -357,14 +369,14 @@ mod command_tests {
         assert_eq!(names, ["News", "Tech"]);
         assert!(folders.iter().all(|f| f.kind() == FolderKind::Feeds));
         // IDs are `fo`-prefixed strings, distinct from feed IDs.
-        let first: serde_json::Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        let first: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
         assert_eq!(first["id"], folders[0].id().to_string());
         assert!(first["id"].as_str().unwrap().starts_with("fo"), "{first}");
     }
 
     #[test]
     fn test_add_json_returns_created_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let text = exec(
             &mut conn,
             OutputFormat::Json,
@@ -382,7 +394,7 @@ mod command_tests {
 
     #[test]
     fn test_add_duplicate_fails_case_insensitive() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         let err = add(&mut conn, "TECH", KindArg::Feeds).unwrap_err();
         assert_eq!(err.exit_code(), 1, "{err}");
@@ -392,14 +404,14 @@ mod command_tests {
 
     #[test]
     fn test_add_empty_name_is_usage_error() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let err = add(&mut conn, "  ", KindArg::Feeds).unwrap_err();
         assert_eq!(err.exit_code(), 2, "{err}");
     }
 
     #[test]
     fn test_rename_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         let text = exec(
             &mut conn,
@@ -420,7 +432,7 @@ mod command_tests {
 
     #[test]
     fn test_rename_missing_or_conflicting() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Tech", KindArg::Feeds).unwrap();
         add(&mut conn, "News", KindArg::Feeds).unwrap();
 
@@ -449,7 +461,7 @@ mod command_tests {
 
     #[test]
     fn test_remove_empty_folder() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Empty", KindArg::Feeds).unwrap();
         let text = exec(
             &mut conn,
@@ -467,9 +479,9 @@ mod command_tests {
 
     #[test]
     fn test_remove_non_empty_folder_fails() {
-        let mut conn = test_conn();
-        let folder_id = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
-        add_feed(
+        let mut conn = test_utils::test_conn();
+        let folder_id = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        feeds::add_feed(
             &mut conn,
             "https://example.com/feed.xml",
             None,
@@ -496,8 +508,8 @@ mod command_tests {
 
     #[test]
     fn test_remove_default_folder_fails() {
-        let mut conn = test_conn();
-        ensure_default(&mut conn).unwrap();
+        let mut conn = test_utils::test_conn();
+        folders::ensure_default(&mut conn).unwrap();
 
         let err = exec(
             &mut conn,
@@ -518,8 +530,8 @@ mod command_tests {
 
     #[test]
     fn test_rename_default_folder_fails() {
-        let mut conn = test_conn();
-        ensure_default(&mut conn).unwrap();
+        let mut conn = test_utils::test_conn();
+        folders::ensure_default(&mut conn).unwrap();
 
         let err = exec(
             &mut conn,
@@ -541,7 +553,7 @@ mod command_tests {
 
     #[test]
     fn test_saved_folder_named_unsorted_is_not_protected() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         add(&mut conn, "Unsorted", KindArg::Saved).unwrap();
         exec(
             &mut conn,
@@ -557,7 +569,7 @@ mod command_tests {
 
     #[test]
     fn test_remove_missing_folder_not_found() {
-        let mut conn = test_conn();
+        let mut conn = test_utils::test_conn();
         let err = exec(
             &mut conn,
             OutputFormat::Human,

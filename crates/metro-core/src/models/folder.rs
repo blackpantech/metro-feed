@@ -2,8 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::enums::FolderKind;
-use super::id::FolderId;
+use super::{enums::FolderKind, id::FolderId};
 
 /// A folder containing feeds or saved items.
 ///

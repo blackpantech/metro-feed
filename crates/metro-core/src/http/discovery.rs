@@ -44,9 +44,10 @@
 //! pages that advertise both RSS and Atom return whichever appears first in
 //! the markup. Relative `href` values are resolved against the URL of the
 //! response after redirects, which is what a browser would do. Accepted
-//! feed URLs are normalized with [`normalize_url`] so they match the form
-//! stored by the feed management API. The body is decoded as UTF-8 for the
-//! scan, replacing invalid sequences.
+//! feed URLs get the generic normalization of [`url::normalize_url`]. This is
+//! not always the stored form: the store applies its own feed-specific
+//! normalization when the feed is subscribed. The body is decoded as UTF-8 for
+//! the scan, replacing invalid sequences.
 //!
 //! # Errors
 //!
@@ -58,8 +59,7 @@
 //! - [`MetroError::NotFound`] when the body is neither a feed nor a page
 //!   advertising a supported feed link.
 //! - [`MetroError::Generic`] when a response served with a feed media type
-//!   does not parse as a feed, or the HTML document cannot be prepared for
-//!   selection.
+//!   does not parse as a feed.
 //!
 //! # Limits
 //!
@@ -81,12 +81,13 @@
 
 use std::time::Duration;
 
-use scraper::{Html, Selector};
-use url::Url;
+use scraper::Html;
 
-use crate::MetroError;
-use crate::http::client::{FetchConfig, FetchResult, FetchedDocument, Fetcher, NotAFeed};
-use crate::url::normalize_url;
+use crate::{
+    MetroError, html,
+    http::client::{FetchConfig, FetchResult, FetchedDocument, Fetcher, NotAFeed},
+    url,
+};
 
 /// Media types accepted on `<link type="...">` tags for feed autodiscovery.
 const FEED_LINK_TYPES: &[&str] = &[
@@ -178,28 +179,8 @@ impl HttpDiscoverer {
 
 impl FeedDiscoverer for HttpDiscoverer {
     fn discover(&self, url: &str) -> Result<Discovery, MetroError> {
-        // Validated here for the homepage-specific usage messages.
-        parse_http_url(url)?;
         let document = self.fetcher.get(url)?;
         classify(document, url.trim())
-    }
-}
-
-/// Discover a feed URL from a blog homepage.
-///
-/// Convenience wrapper around [`HttpDiscoverer::default`]: returns the input
-/// URL (trimmed) when it serves a feed, else the first feed link its page
-/// advertises. Callers that go on to fetch the feed should use
-/// [`FeedDiscoverer::discover`] instead, which hands back the already
-/// downloaded feed and so saves a request.
-///
-/// # Errors
-///
-/// See the [module documentation](self#errors).
-pub fn discover_feed_url(homepage_url: &str) -> Result<String, MetroError> {
-    match HttpDiscoverer::default().discover(homepage_url)? {
-        Discovery::Feed(_) => Ok(homepage_url.trim().to_string()),
-        Discovery::Link(feed_url) => Ok(feed_url),
     }
 }
 
@@ -210,9 +191,9 @@ pub fn discover_feed_url(homepage_url: &str) -> Result<String, MetroError> {
 ///
 /// # Errors
 ///
-/// [`MetroError::Generic`] for a broken feed (served with a feed media type)
-/// or an unusable selector, [`MetroError::NotFound`] when the body is
-/// neither a feed nor a page with a feed link.
+/// [`MetroError::Generic`] for a broken feed (served with a feed media type),
+/// [`MetroError::NotFound`] when the body is neither a feed nor a page with a
+/// feed link.
 fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery, MetroError> {
     let NotAFeed {
         error: parse_error,
@@ -222,15 +203,15 @@ fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery,
         Err(failure) => failure,
     };
 
-    let html = String::from_utf8_lossy(&document.body);
-    if let Some(feed_url) = find_feed_url(&html, &document.final_url)? {
+    let page = String::from_utf8_lossy(&document.body);
+    if let Some(feed_url) = find_feed_url(&page, &document.final_url)? {
         return Ok(Discovery::Link(feed_url));
     }
 
     if document
         .content_type
         .as_deref()
-        .is_some_and(|value| matches_media_type(value, FEED_CONTENT_TYPES))
+        .is_some_and(|value| html::matches_media_type(value, FEED_CONTENT_TYPES))
     {
         // The server claims a feed but sent something unparsable: report the
         // parse error rather than a misleading "no feed found".
@@ -242,50 +223,6 @@ fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery,
     )))
 }
 
-/// Parse and validate an absolute `http(s)` URL.
-///
-/// # Errors
-///
-/// Returns [`MetroError::Usage`] for empty input, URLs that fail to parse, and
-/// URLs whose scheme is not `http` or `https`.
-fn parse_http_url(raw: &str) -> Result<Url, MetroError> {
-    let input = raw.trim();
-    if input.is_empty() {
-        return Err(MetroError::Usage(
-            "homepage URL must not be empty".to_string(),
-        ));
-    }
-
-    let url = Url::parse(input)
-        .map_err(|error| MetroError::Usage(format!("invalid homepage URL {input:?}: {error}")))?;
-
-    if !matches!(url.scheme(), "http" | "https") {
-        return Err(MetroError::Usage(format!(
-            "unsupported homepage URL scheme {:?}: only http and https are supported",
-            url.scheme()
-        )));
-    }
-
-    if url.host_str().is_none() {
-        return Err(MetroError::Usage(format!(
-            "invalid homepage URL {input:?}: the URL has no host"
-        )));
-    }
-
-    Ok(url)
-}
-
-/// Return `true` when a media type matches one of `supported`.
-///
-/// Parameters such as `; charset=utf-8` are ignored and the comparison is
-/// case-insensitive, matching how HTTP media types are compared.
-fn matches_media_type(value: &str, supported: &[&str]) -> bool {
-    let media_type = value.split(';').next().map_or("", str::trim);
-    supported
-        .iter()
-        .any(|candidate| candidate.eq_ignore_ascii_case(media_type))
-}
-
 /// Find the first valid feed link in an HTML document.
 ///
 /// `base_url` is used to resolve relative `href` values. Returns `Ok(None)`
@@ -294,31 +231,24 @@ fn matches_media_type(value: &str, supported: &[&str]) -> bool {
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if `base_url` is not an absolute `http(s)`
-/// URL and [`MetroError::Generic`] if the `link` selector cannot be built.
-fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroError> {
-    let base = parse_http_url(base_url)?;
-    let selector = Selector::parse("link")
-        .map_err(|error| MetroError::Generic(format!("failed to build HTML selector: {error}")))?;
-    let document = Html::parse_document(html);
+/// URL.
+fn find_feed_url(page: &str, base_url: &str) -> Result<Option<String>, MetroError> {
+    let base = url::parse_http_url(base_url)?;
+    let document = Html::parse_document(page);
 
-    for element in document.select(&selector) {
-        let value = element.value();
-
-        let has_alternate_rel = value
-            .attr("rel")
-            .is_some_and(|rel| rel.split_ascii_whitespace().any(is_alternate));
-        if !has_alternate_rel {
+    for element in html::elements(&document) {
+        if element.name() != "link" || !html::has_token(element, "rel", "alternate") {
             continue;
         }
 
-        let Some(link_type) = value.attr("type") else {
+        let Some(link_type) = element.attr("type") else {
             continue;
         };
-        if !matches_media_type(link_type, FEED_LINK_TYPES) {
+        if !html::matches_media_type(link_type, FEED_LINK_TYPES) {
             continue;
         }
 
-        let Some(href) = value.attr("href") else {
+        let Some(href) = element.attr("href") else {
             continue;
         };
         let href = href.trim();
@@ -330,14 +260,11 @@ fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroErro
         let Ok(resolved) = base.join(href) else {
             continue;
         };
-        if !matches!(resolved.scheme(), "http" | "https") || resolved.host_str().is_none() {
-            continue;
-        }
-
-        // Normalization both validates the URL and returns it in the canonical
-        // form used by the feed management API. A link that fails validation is
-        // skipped so the next candidate can be considered.
-        if let Ok(normalized) = normalize_url(resolved.as_str()) {
+        // Normalization both validates the URL (`http` or `https` only) and
+        // returns it in the canonical form used by the feed management API. A
+        // link that fails validation is skipped so the next candidate can be
+        // considered.
+        if let Ok(normalized) = url::normalize_url(resolved.as_str()) {
             return Ok(Some(normalized));
         }
     }
@@ -345,16 +272,15 @@ fn find_feed_url(html: &str, base_url: &str) -> Result<Option<String>, MetroErro
     Ok(None)
 }
 
-/// Return `true` when a `rel` token is the `alternate` keyword.
-fn is_alternate(token: &str) -> bool {
-    token.eq_ignore_ascii_case("alternate")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::sync::mpsc::Receiver;
 
-    use crate::http::client::FetchStatus;
+    use super::*;
+    use crate::{
+        http::client::FetchStatus,
+        test_server::{self, Reply},
+    };
 
     /// Wrap a fragment of markup in a minimal HTML document.
     fn document(head: &str) -> String {
@@ -445,6 +371,7 @@ mod tests {
     fn test_find_link_skips_incomplete_or_unsupported_tags() {
         let head = concat!(
             r#"<link rel="alternate" type="application/rss+xml">"#,
+            r#"<a rel="alternate" type="application/rss+xml" href="/anchor.xml">Feed</a>"#,
             r#"<link rel="alternate" href="/feed.xml">"#,
             r#"<link rel="alternate" type="application/xhtml+xml" href="/page">"#,
             r##"<link rel="alternate" type="application/rss+xml" href="#top">"##,
@@ -452,6 +379,29 @@ mod tests {
             r#"<link rel="alternate" type="application/rss+xml" href="  ">"#,
         );
         assert_eq!(find(head), None);
+    }
+
+    #[test]
+    fn test_find_link_skips_other_schemes() {
+        for href in [
+            "mailto:feed@example.com",
+            "ftp://example.com/feed.xml",
+            "feed://example.com/feed.xml",
+            "feed:https://example.com/feed.xml",
+            "javascript:open('https://example.com/feed.xml')",
+            "data:application/rss+xml,https://example.com/feed.xml",
+        ] {
+            let other =
+                format!(r#"<link rel="alternate" type="application/rss+xml" href="{href}">"#);
+            assert_eq!(find(&other), None, "{href}");
+
+            let next = r#"<link rel="alternate" type="application/rss+xml" href="/feed.xml">"#;
+            assert_eq!(
+                find(&format!("{other}{next}")).as_deref(),
+                Some("https://blog.example.com/feed.xml"),
+                "{href}"
+            );
+        }
     }
 
     #[test]
@@ -480,27 +430,39 @@ mod tests {
     }
 
     #[test]
-    fn test_matches_media_type() {
-        assert!(matches_media_type("application/rss+xml", FEED_LINK_TYPES));
-        assert!(matches_media_type(
+    fn test_feed_link_types() {
+        assert!(html::matches_media_type(
+            "application/rss+xml",
+            FEED_LINK_TYPES
+        ));
+        assert!(html::matches_media_type(
             " application/atom+xml ; charset=utf-8",
             FEED_LINK_TYPES
         ));
-        assert!(matches_media_type("application/feed+json", FEED_LINK_TYPES));
-        assert!(!matches_media_type("text/html", FEED_LINK_TYPES));
-        assert!(!matches_media_type("application/json", FEED_LINK_TYPES));
+        assert!(html::matches_media_type(
+            "application/feed+json",
+            FEED_LINK_TYPES
+        ));
+        assert!(!html::matches_media_type("text/html", FEED_LINK_TYPES));
+        assert!(!html::matches_media_type(
+            "application/json",
+            FEED_LINK_TYPES
+        ));
     }
 
     #[test]
     fn test_feed_content_types() {
-        assert!(matches_media_type(
+        assert!(html::matches_media_type(
             "application/rss+xml; charset=utf-8",
             FEED_CONTENT_TYPES
         ));
-        assert!(matches_media_type("application/json", FEED_CONTENT_TYPES));
-        assert!(matches_media_type("text/xml", FEED_CONTENT_TYPES));
-        assert!(!matches_media_type("text/html", FEED_CONTENT_TYPES));
-        assert!(!matches_media_type(
+        assert!(html::matches_media_type(
+            "application/json",
+            FEED_CONTENT_TYPES
+        ));
+        assert!(html::matches_media_type("text/xml", FEED_CONTENT_TYPES));
+        assert!(!html::matches_media_type("text/html", FEED_CONTENT_TYPES));
+        assert!(!html::matches_media_type(
             "application/xhtml+xml",
             FEED_CONTENT_TYPES
         ));
@@ -511,51 +473,14 @@ mod tests {
         <item><title>One</title><link>/1</link><guid>g1</guid></item>\
         </channel></rss>";
 
-    /// Spawn a local HTTP server answering every request with `200 OK`, the
-    /// given `Content-Type`, an `ETag`, and `body`. Returns the base URL and
-    /// a counter of requests served.
-    fn serve(
-        content_type: &'static str,
-        body: &'static str,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        serve_status("200 OK", content_type, body)
-    }
-
-    /// [`serve`] with an explicit status line.
-    fn serve_status(
-        status: &'static str,
-        content_type: &'static str,
-        body: &'static str,
-    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
-        use std::io::{BufRead, BufReader, Write};
-        use std::net::TcpListener;
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        let served = Arc::new(AtomicUsize::new(0));
-        let counter = Arc::clone(&served);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut reader = BufReader::new(&stream);
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                }
-                counter.fetch_add(1, Ordering::SeqCst);
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nETag: \"v1\"\r\n\
-                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
-        });
-        (base, served)
+    /// Serve `body` with `200 OK`, a `Content-Type` and an `ETag`. Returns the
+    /// base URL and the requests received.
+    fn serve(content_type: &'static str, body: &'static str) -> (String, Receiver<String>) {
+        test_server::serve(move |_| {
+            Reply::new("200 OK", body)
+                .header("Content-Type", content_type)
+                .header("ETag", "\"v1\"")
+        })
     }
 
     /// Discoverer with short timeouts so failing tests finish quickly.
@@ -565,10 +490,6 @@ mod tests {
             read_timeout: Duration::from_secs(2),
             ..discovery_config()
         })
-    }
-
-    fn served(counter: &std::sync::atomic::AtomicUsize) -> usize {
-        counter.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     #[test]
@@ -594,7 +515,7 @@ mod tests {
             "application/octet-stream",
             "application/rss+xml",
         ] {
-            let (base, counter) = serve(content_type, RSS);
+            let (base, requests) = serve(content_type, RSS);
 
             let found = discoverer().discover(&format!("{base}/feed")).unwrap();
 
@@ -613,13 +534,13 @@ mod tests {
                 Some(format!("{base}/1").as_str())
             );
             assert_eq!(result.etag.as_deref(), Some("\"v1\""));
-            assert_eq!(served(&counter), 1, "{content_type}");
+            assert_eq!(requests.try_iter().count(), 1, "{content_type}");
         }
     }
 
     #[test]
     fn test_html_page_with_feed_link_is_discovered() {
-        let (base, counter) = serve(
+        let (base, requests) = serve(
             "text/html",
             "<html><head><link rel=\"alternate\" type=\"application/atom+xml\" \
              href=\"/atom.xml\"></head></html>",
@@ -628,12 +549,12 @@ mod tests {
         let found = discoverer().discover(&format!("{base}/")).unwrap();
 
         assert_eq!(found, Discovery::Link(format!("{base}/atom.xml")));
-        assert_eq!(served(&counter), 1);
+        assert_eq!(requests.try_iter().count(), 1);
     }
 
     #[test]
     fn test_html_page_without_feed_link_is_not_found() {
-        let (base, _counter) = serve("text/html", "<html><head></head><body>hi</body></html>");
+        let (base, _requests) = serve("text/html", "<html><head></head><body>hi</body></html>");
 
         let error = discoverer().discover(&base).unwrap_err();
 
@@ -645,19 +566,19 @@ mod tests {
     /// (exit 1); the same body served as anything else is "no feed found".
     #[test]
     fn test_broken_feed_keeps_parse_error() {
-        let (base, _counter) = serve("application/xml", "not a feed");
+        let (base, _requests) = serve("application/xml", "not a feed");
         let error = discoverer().discover(&base).unwrap_err();
         assert!(matches!(&error, MetroError::Generic(message) if message.contains("parse")));
         assert_eq!(error.exit_code(), 1);
 
-        let (base, _counter) = serve("text/plain", "not a feed");
+        let (base, _requests) = serve("text/plain", "not a feed");
         let error = discoverer().discover(&base).unwrap_err();
         assert_eq!(error.exit_code(), 3);
     }
 
     #[test]
     fn test_http_error_status_is_network_error() {
-        let (base, _counter) = serve_status("404 Not Found", "text/html", "missing");
+        let (base, _requests) = test_server::serve(|_| Reply::new("404 Not Found", "missing"));
 
         let error = discoverer().discover(&base).unwrap_err();
 
@@ -665,28 +586,30 @@ mod tests {
         assert_eq!(error.exit_code(), 4);
     }
 
+    /// The production limits work too, and whitespace around the URL is ignored.
     #[test]
-    fn test_discover_feed_url_returns_input_for_direct_feed() {
-        let (base, _counter) = serve("text/plain", RSS);
-        let url = format!("{base}/feed.xml");
+    fn test_default_discoverer_trims_the_url() {
+        let (base, requests) = serve("text/plain", RSS);
 
-        assert_eq!(discover_feed_url(&format!(" {url} ")).unwrap(), url);
+        let found = HttpDiscoverer::default()
+            .discover(&format!(" {base}/feed.xml "))
+            .unwrap();
+
+        assert!(matches!(found, Discovery::Feed(_)), "{found:?}");
+        let request = requests.recv().unwrap();
+        assert!(request.starts_with("GET /feed.xml HTTP/1.1"), "{request}");
     }
 
     #[test]
     fn test_discover_rejects_invalid_urls_without_network() {
-        assert!(matches!(discover_feed_url(""), Err(MetroError::Usage(_))));
-        assert!(matches!(
-            discover_feed_url("example.com"),
-            Err(MetroError::Usage(_))
-        ));
-        assert!(matches!(
-            discover_feed_url("ftp://example.com"),
-            Err(MetroError::Usage(_))
-        ));
-        assert!(matches!(
-            HttpDiscoverer::default().discover("not a url"),
-            Err(MetroError::Usage(_))
-        ));
+        for url in ["", "example.com", "ftp://example.com", "not a url"] {
+            assert!(
+                matches!(
+                    HttpDiscoverer::default().discover(url),
+                    Err(MetroError::Usage(_))
+                ),
+                "expected usage error for {url:?}"
+            );
+        }
     }
 }

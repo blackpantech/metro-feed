@@ -9,7 +9,8 @@
 #   Bump it on `develop` before merging; if the tag already exists the
 #   `version` job fails and nothing is built, tagged or released.
 # - `validate` reuses `ci.yml` (fmt, clippy, tests with and without
-#   `test-utils` on all three OSes), so the checks never drift apart.
+#   `test-utils` on all three OSes, `cargo deny check`), so the checks never
+#   drift apart. Any failing job there blocks the build and the release.
 # - The tag is pushed only after every target built, so a broken build never
 #   leaves a dangling tag behind.
 # - Pushes made with `GITHUB_TOKEN` (the tag, `develop`) do not trigger other
