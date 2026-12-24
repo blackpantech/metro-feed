@@ -10,6 +10,8 @@
 //! - [`http`]: how we talk to the network (the fetch client, autodiscovery).
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
 //! - [`url`]: feed URL normalization, with no I/O.
+//! - [`youtube`]: channel ids, input classification and channel URLs, with no
+//!   I/O.
 //! - [`feed_sync`]: getting fetched data into the database (refresh,
 //!   subscribe, dedup, backoff).
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.
@@ -23,6 +25,7 @@ pub mod models;
 pub mod parse;
 pub mod store;
 pub mod url;
+pub mod youtube;
 
 #[cfg(feature = "test-utils")]
 pub mod test_utils;

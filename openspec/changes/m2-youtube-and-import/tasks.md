@@ -20,8 +20,8 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core youtube::`.
 - **Done when**: the "Channel id format" scenarios pass and `lib.rs` lists the module in its docs.
 
-- [ ] 2.1 Create `youtube/mod.rs` (`//!` docs on the YouTube rules, private `mod channel;`, `pub use`) and declare `pub mod youtube;` in `lib.rs` with a doc-list line — verify `cargo build -p metro-core`
-- [ ] 2.2 Implement `ChannelId` (`FromStr` → `MetroError::Usage`, `Display`, `as_str`) in `youtube/channel.rs` with inline tests for 24-char ids, 23/25 chars, bad characters, `UC` alone, wrong prefix and case preservation (spec `youtube-resolution` "Channel id format") — verify `cargo test -p metro-core youtube::`
+- [x] 2.1 Create `youtube/mod.rs` (`//!` docs on the YouTube rules, private `mod channel;`, `pub use`) and declare `pub mod youtube;` in `lib.rs` with a doc-list line — verify `cargo build -p metro-core`
+- [x] 2.2 Implement `ChannelId` (`FromStr` → `MetroError::Usage`, `Display`, `as_str`) in `youtube/channel.rs` with inline tests for 24-char ids, 23/25 chars, bad characters, `UC` alone, wrong prefix and case preservation (spec `youtube-resolution` "Channel id format") — verify `cargo test -p metro-core youtube::`
 
 ## 3. `feat: adding YouTube input classification`
 
