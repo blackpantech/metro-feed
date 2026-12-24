@@ -38,6 +38,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo test --workspace --release --features test-utils
 cargo clippy -- -W clippy::pedantic
+
+# Documentation: no warning allowed, with or without private items
+cargo doc --no-deps --workspace
+cargo doc --no-deps --workspace --document-private-items
 ```
 
 ## Architecture
@@ -81,6 +85,11 @@ Module-level `//!` docs in each file document semantics and design decisions in 
 
 - Keep a clean architecture. Follow SOLID principles.
 - Document extensively the code to preserve knowledge and guide coding agents.
+- **One definition per rule.** A check, a query, a limit or an error message exists once, in the lowest layer that needs it, and everything else calls it (`feeds::ensure_feed_exists`, `folders::check_name_length`). Search the workspace before writing one. When you extract a shared function, search again and replace **every** copy, not only the two you noticed.
+- **Clean data once, where it enters.** The parser or the constructor turns a blank or invalid value into `None` or an error (`parse::non_blank`), and the field's doc states the guarantee. The code that consumes the value does not check again.
+- **No public function that only tests call.** Test the function production uses. What only tests need goes in `test_utils` or a `#[cfg(test)]` module; everything else gets the narrowest visibility that works.
+- **No error that cannot happen.** Prefer an API that cannot fail to handling and documenting an impossible error.
+- **Usage errors never create files.** A CLI command reports every error it can find without the database before opening it: the `check` of its command family, called by `dispatch`, runs the core's own rules (`folders::validated_name`, `feed_sync::validate_subscribe_input`). A new argument with a rule is added to `check` and to `test_usage_errors_create_no_database_end_to_end`.
 - **Imports**, in production code and tests alike:
   - Never write inline `crate::…` / `super::…` paths in the middle of a file (in function bodies, signatures, type annotations or expressions). Import everything with a `use` at the top of the file, or at the top of a `mod tests` block. The `use crate::…` / `use super::…` lines themselves are fine.
   - **Functions**: import the parent module and call through it, so the call shows where the function lives: `use crate::db;` then `db::resolve_path()`, not `resolve_path()`. The same goes for `std` and external crates (`use std::fs;` then `fs::read()`).
@@ -88,10 +97,12 @@ Module-level `//!` docs in each file document semantics and design decisions in 
   - Exception: a function defined in the same file is called by its bare name. This includes the functions a `mod tests` block reaches through `use super::*;`.
   - Generic names (`Result`, `Error`, `Builder`) would be ambiguous or unclear on their own. Either keep their module prefix (`fmt::Result`, `io::Error`, `rusqlite::Error`) or import them with an alias (`Builder as ThreadBuilder`).
   - No `use` inside function bodies: put test helper imports at the top of the `mod tests` block.
-  - Doc links follow the call style: ``[`url::normalize_url`]``, not ``[`normalize_url`]``.
+  - Doc links follow the call style: ``[`url::normalize_url`]``, not ``[`normalize_url`]``. The docs of a public item only link to public items: write a private one as plain code (`` `window_cutoff` ``).
 - Avoid using `.clone()`.
 - No `.unwrap()` in production code. Catch all errors to avoid panics and crashes.
-- Never reference tickets (`T-07`, `docs/tickets/…`) or OpenSpec design decision IDs (`D6`, "design decision D11", "open question 1") in code, comments, docs, or tests. Tickets are temporary local files that are never pushed, and decision numbers are scoped to one change's `design.md` (archived afterwards), so both become dangling references. Write a short summary of the rule or rationale inline instead (e.g. "`last_fetch` is success-only, so `IS NULL` means never fetched" rather than "(D6)"). Spec references (`spec §4`, "`backoff` spec") are fine: specs are committed.
+- Never reference tickets (`T-07`, `docs/tickets/…`) or OpenSpec design decision IDs (`D6`, "design decision D11", "open question 1") or task numbers ("task 14.2", a "8.1" section heading) in code, comments, docs, or tests. Tickets are temporary local files that are never pushed, and decision numbers are scoped to one change's `design.md` (archived afterwards), so both become dangling references. Write a short summary of the rule or rationale inline instead (e.g. "`last_fetch` is success-only, so `IS NULL` means never fetched" rather than "(D6)"). Spec references (`spec §4`, "`backoff` spec") are fine: specs are committed.
+- After editing a comment, rewrap its whole paragraph at 80 columns: `cargo fmt` does not do it.
+- Specs in `openspec/specs/` describe behaviour ("pruning runs with a 30-day window"), not the signature of an internal function, which a refactor would make wrong.
 
 ## Module layout
 
@@ -107,7 +118,8 @@ Rules for adding new code (existing single-file modules such as `url.rs` and `pa
 
 ## Test conventions
 
-- The `test-utils` feature gates the shared helpers of `metro_core::test_utils`: `test_conn()` (a migrated in-memory database), `TempPath` (a unique path for an on-disk database or any file, removed on drop with SQLite's side files), `TempDir`, the fixture helpers (`load_fixture("atom.xml")` reads a file from `test-fixtures/` as bytes), the mock network (`MockFetcher`, `url_fetcher` when only the URL matters, `MockResolver`) and the builders of its answers (`modified`, `entry`, …). Use them in every crate instead of writing a local copy, and never a fixed file name in the temporary directory: several test processes can run at once.
+- The `test-utils` feature gates the shared helpers of `metro_core::test_utils`: `test_conn()` (a migrated in-memory database), `TempPath` (a unique path for an on-disk database or any file, removed on drop with SQLite's side files), `TempDir`, the fixture helpers (`load_fixture("atom.xml")` reads a file from `test-fixtures/` as bytes), the mock network (`MockFetcher`, `url_fetcher` when only the URL matters, `MockResolver`) and the builders of its answers (`modified`, `entry`, …). Use them in every crate instead of writing a local copy, and never a fixed file name in the temporary directory: several test processes can run at once. Tests of one process run in parallel too, so a name made from the process id is not unique: a test that exports to a file does it in its own `TempDir`.
+- **A new test must be able to fail**: break the line it covers, see it fail, then restore the line. Every documented guarantee (a sort order, a blank value ignored, a range of statuses) has such a test.
 - DB-backed test modules (`db`, `db/migrations`, `store/*`, `feed_sync`, …) are gated by `#[cfg(all(test, feature = "test-utils"))]`, so they silently run zero tests without `--features test-utils`. Pure modules (`models`, `error`, `config`, `http/client`, `parse`, `url`, `youtube/`, `interchange/formats`, `feed_sync/backoff`) use plain `#[cfg(test)]`, with a gated `fixture_tests` module where they need fixtures. Sample feed strings shared by the parser and HTTP tests live in `parse::samples`, and the URLs of the sample YouTube channel in `youtube::samples`. CLI tests read the output of a command with `output::capture`, and parse a command line with `command_line::try_parse`.
 - **Mock HTTP**: no mock-HTTP crate is a dependency. `metro_core::test_server` serves canned replies on a local port and records the requests; it is compiled for unit tests and with `test-utils`. Use it (or discuss adding a dev-dependency such as `mockito`) rather than writing another server or hitting the network. `refresh_integration.rs` has its own multi-threaded server, because it measures parallel requests.
 - **Shared fixtures**: test feeds live in `test-fixtures/` (`rss2.xml`, `atom.xml`, `feed.json`, `not-a-feed.html`, plus `youtube/` for channel pages and a channel feed, and `import/` for OPML, NewPipe and Takeout files, all synthetic); load them with `test_utils::load_fixture` for parser tests without network.
