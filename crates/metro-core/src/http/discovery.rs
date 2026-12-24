@@ -59,8 +59,7 @@
 //! - [`MetroError::NotFound`] when the body is neither a feed nor a page
 //!   advertising a supported feed link.
 //! - [`MetroError::Generic`] when a response served with a feed media type
-//!   does not parse as a feed, or the HTML document cannot be prepared for
-//!   selection.
+//!   does not parse as a feed.
 //!
 //! # Limits
 //!
@@ -82,7 +81,7 @@
 
 use std::time::Duration;
 
-use scraper::{Html, Selector};
+use scraper::Html;
 
 use crate::{
     MetroError, html,
@@ -210,9 +209,9 @@ pub fn discover_feed_url(homepage_url: &str) -> Result<String, MetroError> {
 ///
 /// # Errors
 ///
-/// [`MetroError::Generic`] for a broken feed (served with a feed media type)
-/// or an unusable selector, [`MetroError::NotFound`] when the body is
-/// neither a feed nor a page with a feed link.
+/// [`MetroError::Generic`] for a broken feed (served with a feed media type),
+/// [`MetroError::NotFound`] when the body is neither a feed nor a page with a
+/// feed link.
 fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery, MetroError> {
     let NotAFeed {
         error: parse_error,
@@ -250,28 +249,24 @@ fn classify(document: FetchedDocument, requested_url: &str) -> Result<Discovery,
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if `base_url` is not an absolute `http(s)`
-/// URL and [`MetroError::Generic`] if the `link` selector cannot be built.
+/// URL.
 fn find_feed_url(page: &str, base_url: &str) -> Result<Option<String>, MetroError> {
     let base = url::parse_http_url(base_url)?;
-    let selector = Selector::parse("link")
-        .map_err(|error| MetroError::Generic(format!("failed to build HTML selector: {error}")))?;
     let document = Html::parse_document(page);
 
-    for element in document.select(&selector) {
-        let value = element.value();
-
-        if !html::has_token(value, "rel", "alternate") {
+    for element in html::elements(&document) {
+        if element.name() != "link" || !html::has_token(element, "rel", "alternate") {
             continue;
         }
 
-        let Some(link_type) = value.attr("type") else {
+        let Some(link_type) = element.attr("type") else {
             continue;
         };
         if !html::matches_media_type(link_type, FEED_LINK_TYPES) {
             continue;
         }
 
-        let Some(href) = value.attr("href") else {
+        let Some(href) = element.attr("href") else {
             continue;
         };
         let href = href.trim();
@@ -397,6 +392,7 @@ mod tests {
     fn test_find_link_skips_incomplete_or_unsupported_tags() {
         let head = concat!(
             r#"<link rel="alternate" type="application/rss+xml">"#,
+            r#"<a rel="alternate" type="application/rss+xml" href="/anchor.xml">Feed</a>"#,
             r#"<link rel="alternate" href="/feed.xml">"#,
             r#"<link rel="alternate" type="application/xhtml+xml" href="/page">"#,
             r##"<link rel="alternate" type="application/rss+xml" href="#top">"##,

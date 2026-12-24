@@ -33,7 +33,7 @@
 //! `<head>`, and the JSON key is near the end of a page of up to 2.5 MB, so
 //! looking only at the head or at the first bytes would miss them.
 
-use scraper::{ElementRef, Html, node::Element};
+use scraper::{Html, node::Element};
 
 use super::{
     channel::ChannelId,
@@ -55,14 +55,8 @@ const EXTERNAL_ID_KEY: &str = r#""externalId":""#;
 #[must_use]
 pub fn extract_channel_id(page: &str) -> Option<ChannelId> {
     let document = Html::parse_document(page);
-    let find = |marker: fn(&Element) -> Option<ChannelId>| {
-        document
-            .tree
-            .root()
-            .descendants()
-            .filter_map(ElementRef::wrap)
-            .find_map(|element| marker(element.value()))
-    };
+    let find =
+        |marker: fn(&Element) -> Option<ChannelId>| html::elements(&document).find_map(marker);
 
     find(canonical_link_id)
         .or_else(|| find(identifier_meta_id))

@@ -29,6 +29,7 @@ mod tests {
     use scraper::Html;
 
     use super::*;
+    use crate::html;
 
     #[test]
     fn test_has_token_compares_whole_tokens() {
@@ -39,10 +40,8 @@ mod tests {
             ("", false),
         ] {
             let page = Html::parse_fragment(&format!("<link rel=\"{rel}\">"));
-            let link = page
-                .tree
-                .values()
-                .find_map(|node| node.as_element().filter(|element| element.name() == "link"))
+            let link = html::elements(&page)
+                .find(|element| element.name() == "link")
                 .unwrap();
             assert_eq!(has_token(link, "rel", "alternate"), expected, "{rel:?}");
             assert!(!has_token(link, "itemprop", "alternate"));
