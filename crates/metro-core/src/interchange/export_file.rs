@@ -567,7 +567,7 @@ mod tests {
         let mut conn = db::open_migrated(&database).unwrap();
         folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let log = fs::read(dir.join("metro.db-wal")).unwrap();
-        assert!(!log.is_empty());
+        assert_ne!(log, b"");
         let names = dir.names();
         assert_eq!(names, ["metro.db", "metro.db-shm", "metro.db-wal"]);
 

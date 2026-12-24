@@ -733,9 +733,9 @@ mod tests {
             folder: None,
         }];
 
-        let fetched = fetch_new_feeds(&fetcher, new_feeds, None).unwrap();
+        let outcomes = fetch_new_feeds(&fetcher, new_feeds, None).unwrap();
 
-        let feed = fetched[0]
+        let feed = outcomes[0]
             .as_ref()
             .unwrap_or_else(|reason| panic!("{reason}"));
         let kept: Vec<&str> = feed
