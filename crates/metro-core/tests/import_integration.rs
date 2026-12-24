@@ -685,8 +685,8 @@ fn newpipe_file_with_failures_imports_the_rest() {
                 "https://www.youtube.com/channel/UCtooShort",
                 "metro feeds add",
             ),
-            (None, &dead.feed_url(), "Network error"),
-            (None, &gone.feed_url(), "Network error"),
+            (None, &dead.feed_url(), "failed to fetch"),
+            (None, &gone.feed_url(), "failed to fetch"),
         ],
     );
 }
@@ -726,8 +726,8 @@ fn takeout_file_with_failures_imports_the_rest() {
                 "http://www.youtube.com/@metrofixture",
                 "metro feeds add",
             ),
-            (None, &dead.feed_url(), "Network error"),
-            (None, &gone.feed_url(), "Network error"),
+            (None, &dead.feed_url(), "failed to fetch"),
+            (None, &gone.feed_url(), "failed to fetch"),
         ],
     );
 }

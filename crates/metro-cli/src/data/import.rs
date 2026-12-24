@@ -690,7 +690,7 @@ mod command_tests {
         assert_eq!(
             out,
             format!(
-                "failed\t-\t{}\tNetwork error: HTTP 500 [31m\n\
+                "failed\t-\t{}\tHTTP 500 [31m\n\
                  4 added, 0 skipped, 1 failed; 8 new entries\n",
                 OPML_FEEDS[1]
             )
@@ -769,7 +769,7 @@ mod command_tests {
             out,
             format!(
                 "skipped  {}  f1{}  Unsorted\n\
-                 failed   -{}  {}  Network error: HTTP 500 [31m\n\
+                 failed   -{}  {}  HTTP 500 [31m\n\
                  3 added, 1 skipped, 1 failed; 6 new entries\n",
                 OPML_FEEDS[0],
                 " ".repeat(OPML_FEEDS[1].len() - "f1".len()),

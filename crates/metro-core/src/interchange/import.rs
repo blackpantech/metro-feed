@@ -310,7 +310,7 @@ fn fetch_new_feeds<'a, F: FeedFetcher>(
     Ok(new_feeds
         .into_iter()
         .zip(results)
-        .map(|(feed, (_, result))| fetched_feed(feed, result).map_err(|error| error.to_string()))
+        .map(|(feed, (_, result))| fetched_feed(feed, result).map_err(MetroError::into_message))
         .collect())
 }
 
@@ -1023,19 +1023,16 @@ mod tests {
             [
                 (
                     Some("https://missing.example.com/rss"),
-                    "Network error: https://missing.example.com/rss: HTTP status 404"
+                    "https://missing.example.com/rss: HTTP status 404"
                 ),
-                (
-                    Some("https://page.example.com/"),
-                    "Generic error: failed to parse feed"
-                ),
+                (Some("https://page.example.com/"), "failed to parse feed"),
                 (
                     Some("https://panic.example.com/rss"),
-                    "Generic error: fetching https://panic.example.com/rss panicked: boom"
+                    "fetching https://panic.example.com/rss panicked: boom"
                 ),
                 (
                     Some(empty),
-                    "Network error: failed to fetch https://empty.example.com/rss: \
+                    "failed to fetch https://empty.example.com/rss: \
                      server returned no feed content"
                 ),
             ]
