@@ -58,8 +58,8 @@ Importing an export into an empty database SHALL recreate the same feed URLs (Yo
 - **WHEN** a database holds one YouTube channel twice, under two URLs, and its export is imported into an empty database
 - **THEN** both feeds are in the export under the canonical URL, and the import adds the first and reports the other as a duplicate
 
-#### Scenario: Folder name over the import's length limit
-- **WHEN** an exported folder has a name longer than the import accepts
+#### Scenario: Stored folder name over the length limit
+- **WHEN** an exported folder has a name over the length limit of folder names, which only a database written by v0.1.0 can hold
 - **THEN** the export holds the full name, and importing it is refused with an error naming the limit
 
 ### Requirement: Export write failures

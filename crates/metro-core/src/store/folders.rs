@@ -14,6 +14,9 @@
 //!   differ only in ASCII casing are the same folder. The display casing of
 //!   the first creation is preserved in the database; a later creation with
 //!   different casing resolves to the existing folder.
+//! - **Limited length**: a new name has at most [`MAX_FOLDER_NAME_BYTES`]
+//!   bytes. Metro 0.1.0 had no limit, so a stored name can be longer: it can
+//!   still be looked up, to rename or delete the folder.
 //! - **Idempotent creation**: [`create_folder`] returns the existing folder's
 //!   ID when a folder with the same (kind, name) already exists instead of
 //!   creating a duplicate. This is what makes [`ensure_default`] safe to call
@@ -89,6 +92,17 @@ pub const DEFAULT_FOLDER_NAME: &str = "Unsorted";
 /// arrives with M3.)
 pub const DEFAULT_FOLDER_KIND: FolderKind = FolderKind::Feeds;
 
+/// Longest name a folder can be given, in bytes of UTF-8.
+///
+/// An import copies the name of its folder for every feed, so without a limit
+/// a 1 MB OPML file (one long name, many short feeds) could need gigabytes.
+/// With it, the copies take less than 50 times the size of the file, as the
+/// shortest feed outline has 21 bytes. The OPML parser refuses longer names, so
+/// the same limit applies to every new folder: what Metro exports, it can
+/// import. Names people give to folders are far shorter: there is room for 250
+/// characters even if each takes 4 bytes.
+pub const MAX_FOLDER_NAME_BYTES: usize = 1_000;
+
 /// Whether `folder` is the protected default folder.
 ///
 /// This is the single definition of "the default folder", shared by
@@ -140,7 +154,7 @@ fn folder_from_columns(row_id: i64, name: String, kind_text: &str) -> Result<Fol
 ///
 /// The one definition of "the same folder name", shared by [`find_folder`]
 /// and every creation: names are compared ASCII case-insensitively within a
-/// kind. `name` must already be validated with [`validated_name`].
+/// kind. `name` must already be trimmed.
 ///
 /// # Errors
 ///
@@ -199,15 +213,33 @@ enum OnExisting {
     Reject,
 }
 
-/// Validate and trim a folder name.
+/// Validate and trim the name of a folder to create, or the new name of one.
 ///
-/// Every function taking a folder name applies it. Callers that must reject a
-/// bad name before doing anything else can call it up front.
+/// Every function that stores a folder name applies it. Callers that must
+/// reject a bad name before doing anything else can call it up front.
+///
+/// # Errors
+///
+/// - [`MetroError::Usage`] if the trimmed name is empty or longer than
+///   [`MAX_FOLDER_NAME_BYTES`].
+pub fn validated_name(name: &str) -> Result<&str, MetroError> {
+    let name = trimmed_name(name)?;
+    if name.len() > MAX_FOLDER_NAME_BYTES {
+        return Err(MetroError::Usage(format!(
+            "the folder name has {} bytes, more than the {MAX_FOLDER_NAME_BYTES} allowed",
+            name.len()
+        )));
+    }
+    Ok(name)
+}
+
+/// Trim the name of a folder to look up. Its length does not matter, see the
+/// module documentation.
 ///
 /// # Errors
 ///
 /// - [`MetroError::Usage`] if the trimmed name is empty.
-pub(crate) fn validated_name(name: &str) -> Result<&str, MetroError> {
+fn trimmed_name(name: &str) -> Result<&str, MetroError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(MetroError::Usage(
@@ -272,7 +304,7 @@ fn create_folder_with(
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if the trimmed name is empty.
+/// - [`MetroError::Usage`] if the trimmed name is empty or too long.
 /// - [`MetroError::Generic`] if the database lookup or insert fails.
 pub(crate) fn find_or_create_feed_folder_in(
     tx: &Transaction<'_>,
@@ -298,7 +330,8 @@ pub(crate) fn ensure_default_in(tx: &Transaction<'_>) -> Result<Folder, MetroErr
 
 /// Create a folder, or return the existing folder's ID if it already exists.
 ///
-/// The name is trimmed before use and must be non-empty. Names are compared
+/// The name is trimmed before use, and must be neither empty nor longer than
+/// [`MAX_FOLDER_NAME_BYTES`]. Names are compared
 /// case-insensitively (ASCII only) within the given kind, so this function
 /// is idempotent: creating `"Tech"` twice yields the same folder, and a
 /// `Feeds` folder never collides with a `Saved` folder of the same name. The
@@ -309,7 +342,7 @@ pub(crate) fn ensure_default_in(tx: &Transaction<'_>) -> Result<Folder, MetroErr
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if the trimmed name is empty.
+/// - [`MetroError::Usage`] if the trimmed name is empty or too long.
 /// - [`MetroError::Generic`] if the database lookup or insert fails.
 pub fn create_folder(
     conn: &mut Connection,
@@ -322,8 +355,8 @@ pub fn create_folder(
 /// Create a folder, failing if one with the same (kind, name) already exists,
 /// and return the stored [`Folder`] (trimmed name, new ID).
 ///
-/// Same name rules as [`create_folder`] (trimmed, non-empty, ASCII
-/// case-insensitive within a kind), but strict: this is the user-facing
+/// Same name rules as [`create_folder`] (trimmed, neither empty nor too long,
+/// ASCII case-insensitive within a kind), but strict: this is the user-facing
 /// creation behind `metro folders add`, whose contract (`feeds-cli` spec,
 /// "Duplicate folder name fails") is to report a duplicate instead of
 /// silently succeeding. The duplicate check and the insert run in one
@@ -331,7 +364,7 @@ pub fn create_folder(
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if the trimmed name is empty.
+/// - [`MetroError::Usage`] if the trimmed name is empty or too long.
 /// - [`MetroError::Generic`] if a folder of the same kind already uses the
 ///   name (the same variant [`rename_folder`] uses for name conflicts), or
 ///   if the database lookup or insert fails.
@@ -358,7 +391,7 @@ pub fn create_new_folder(
 /// - [`MetroError::Generic`] if the database query fails or the stored row
 ///   is invalid.
 pub fn find_folder(conn: &Connection, name: &str, kind: FolderKind) -> Result<Folder, MetroError> {
-    let name = validated_name(name)?;
+    let name = trimmed_name(name)?;
     folder_by_name(conn, name, kind)?
         .ok_or_else(|| MetroError::NotFound(format!("no {kind} folder named {name:?}")))
 }
@@ -393,7 +426,8 @@ pub fn list_folders(conn: &Connection, kind: FolderKind) -> Result<Vec<Folder>, 
 
 /// Rename a folder.
 ///
-/// The new name is trimmed before use and must be non-empty. Renaming to the
+/// The new name is trimmed before use, and must be neither empty nor longer
+/// than [`MAX_FOLDER_NAME_BYTES`]. Renaming to the
 /// folder's own name (including a differently-cased variant of it) succeeds
 /// as a no-op. Renaming fails when another folder of the same kind already
 /// uses the new name (compared case-insensitively, ASCII only).
@@ -404,7 +438,7 @@ pub fn list_folders(conn: &Connection, kind: FolderKind) -> Result<Vec<Folder>, 
 ///
 /// # Errors
 ///
-/// - [`MetroError::Usage`] if the trimmed new name is empty.
+/// - [`MetroError::Usage`] if the trimmed new name is empty or too long.
 /// - [`MetroError::NotFound`] if no folder exists with the given ID.
 /// - [`MetroError::Generic`] if the folder is the default folder, if the new
 ///   name conflicts with an existing folder of the same kind, or if the
@@ -934,6 +968,42 @@ mod tests {
         create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let err = find_folder(&conn, "Tech", FolderKind::Saved).unwrap_err();
         assert!(matches!(err, MetroError::NotFound(_)), "got {err:?}");
+    }
+
+    /// The limit is in bytes, after trimming.
+    #[test]
+    fn test_overlong_name_is_rejected_by_every_write() {
+        let mut conn = test_utils::test_conn();
+        let longest = "é".repeat(MAX_FOLDER_NAME_BYTES / 2);
+        let id = create_folder(&mut conn, &format!("  {longest} "), FolderKind::Feeds).unwrap();
+
+        let too_long = format!("{longest}x");
+        for error in [
+            create_folder(&mut conn, &too_long, FolderKind::Feeds).unwrap_err(),
+            create_new_folder(&mut conn, &too_long, FolderKind::Saved).unwrap_err(),
+            rename_folder(&mut conn, id, &too_long).unwrap_err(),
+        ] {
+            assert!(matches!(error, MetroError::Usage(_)), "{error:?}");
+            assert!(error.to_string().contains("1001 bytes"), "{error}");
+        }
+        assert_eq!(list_folders(&conn, FolderKind::Feeds).unwrap().len(), 1);
+    }
+
+    /// A folder that predates the limit can be found, to give it another name.
+    #[test]
+    fn test_stored_overlong_name_can_be_replaced() {
+        let mut conn = test_utils::test_conn();
+        let long = "x".repeat(MAX_FOLDER_NAME_BYTES + 1);
+        conn.execute(
+            "INSERT INTO folders (name, kind) VALUES (?1, 'feeds')",
+            params![long],
+        )
+        .unwrap();
+
+        let folder = find_folder(&conn, &long, FolderKind::Feeds).unwrap();
+        rename_folder(&mut conn, folder.id(), "Short").unwrap();
+
+        assert!(find_folder(&conn, "Short", FolderKind::Feeds).is_ok());
     }
 
     #[test]

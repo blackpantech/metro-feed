@@ -101,8 +101,9 @@
 //!   [`UNNAMED_FOLDER`], because the feeds of a folder with a blank name
 //!   cannot be imported. A feed title left blank stays so: an import then uses
 //!   the title the feed declares.
-//! - A folder name longer than [`MAX_FOLDER_NAME_BYTES`] is written in full, so
-//!   that other readers get it, but [`parse_opml`] refuses the document.
+//! - A folder that predates [`MAX_FOLDER_NAME_BYTES`] can have a longer name. It
+//!   is written in full, so that other readers get it, but [`parse_opml`]
+//!   refuses the document until the folder is renamed.
 
 use std::{
     fmt::{Display, Write as _},
@@ -124,23 +125,11 @@ use crate::{
         formats::text,
         model::{ExportFeed, ExportFolder, ExportTree, ImportItem, ItemFailure, ParsedImport},
     },
+    store::folders::MAX_FOLDER_NAME_BYTES,
 };
 
 /// Name of the root element. XML names are case-sensitive.
 const ROOT_ELEMENT: &str = "opml";
-
-/// Longest folder name accepted, in bytes of UTF-8.
-///
-/// Every feed gets its own copy of its folder's name, so without a limit a
-/// 1 MB file (one long name, many short feeds) could need gigabytes. With it,
-/// the copies take less than 50 times the size of the file, as the shortest
-/// feed outline has 21 bytes. Names people give to folders are far shorter:
-/// the limit leaves room for 250 characters even if each takes 4 bytes.
-///
-/// A longer name is an error rather than cut, since two long names could
-/// become the same folder. A folder without feeds is not checked: its name is
-/// never copied, and some outlines without feeds are long notes.
-const MAX_FOLDER_NAME_BYTES: usize = 1_000;
 
 /// Title of the written documents.
 const DOCUMENT_TITLE: &str = "Metro subscriptions";
@@ -503,6 +492,9 @@ impl OutlineCollector {
         else {
             return Ok(None);
         };
+        // An error rather than a shorter name, since two long names could become
+        // the same folder. The name of a folder without feeds is never copied,
+        // so it is not checked: some outlines without feeds are long notes.
         if name.len() > MAX_FOLDER_NAME_BYTES {
             return Err(invalid(
                 position,
@@ -1646,8 +1638,7 @@ mod tests {
         assert_eq!(folder, UNNAMED_FOLDER);
     }
 
-    /// Cutting the name could merge two folders, so only Metro's own import
-    /// suffers from its limit.
+    /// Metro 0.1.0 could store such a name. Cutting it could merge two folders.
     #[test]
     fn test_overlong_folder_name_is_written_in_full() {
         let name = "a".repeat(MAX_FOLDER_NAME_BYTES + 1);
