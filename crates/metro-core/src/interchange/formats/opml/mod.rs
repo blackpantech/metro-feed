@@ -7,10 +7,12 @@
 //! - `syntax`: what both need to know of XML and OPML.
 //!
 //! What the writer produces, the parser reads back: `tests` checks it with the
-//! whole export and import.
+//! whole export and import. `test_support` is what the tests of both share.
 
 mod parser;
 mod syntax;
+#[cfg(test)]
+mod test_support;
 mod writer;
 
 #[cfg(all(test, feature = "test-utils"))]

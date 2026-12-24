@@ -579,7 +579,7 @@ impl OutlineAttributes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::store::folders::MAX_FOLDER_NAME_BYTES;
+    use crate::{interchange::formats::opml::test_support, store::folders::MAX_FOLDER_NAME_BYTES};
 
     /// Wrap outlines in a complete document.
     fn document(outlines: &str) -> String {
@@ -590,20 +590,9 @@ mod tests {
         parse_opml(text.as_bytes()).unwrap()
     }
 
-    /// `(url, title, folder)` of each item, for documents without failures.
-    fn items(text: &str) -> Vec<(String, Option<String>, Option<String>)> {
-        let parsed = parse(text);
-        assert_eq!(parsed.failures, []);
-        parsed
-            .items
-            .into_iter()
-            .map(|item| (item.url, item.title, item.folder))
-            .collect()
-    }
-
-    /// The titles and folders of the items, as [`items`].
+    /// The titles and folders of the items, as [`test_support::items`].
     fn title_and_folder(outlines: &str) -> Vec<(Option<String>, Option<String>)> {
-        items(&document(outlines))
+        test_support::items(document(outlines))
             .into_iter()
             .map(|(_, title, folder)| (title, folder))
             .collect()
@@ -637,7 +626,7 @@ mod tests {
     fn test_attribute_names_are_case_insensitive() {
         for name in ["xmlUrl", "xmlurl", "XMLURL", "xmlURL"] {
             assert_eq!(
-                items(&document(&format!(
+                test_support::items(document(&format!(
                     r#"<outline Title="Blog" {name}="https://example.com/rss"/>"#
                 ))),
                 [(
@@ -700,7 +689,7 @@ mod tests {
     #[test]
     fn test_predefined_entities_and_character_references_are_resolved() {
         assert_eq!(
-            items(&document(
+            test_support::items(document(
                 "<outline text='&lt;Q&gt; &amp; &quot;A&quot; &apos;caf&#233;&apos; &#x1F680; &amp;lt;' \
                  xmlUrl='https://example.com/?a=1&amp;b=2'/>"
             )),
@@ -856,7 +845,7 @@ mod tests {
         // The limit applies to the name, not to its escaped form.
         let longest = format!("{}&amp;", "x".repeat(MAX_FOLDER_NAME_BYTES - 1));
         let expected = longest.replace("&amp;", "&");
-        assert_eq!(items(&folder(&longest))[0].2, Some(expected));
+        assert_eq!(test_support::items(folder(&longest))[0].2, Some(expected));
 
         // Two bytes per character.
         let too_long = "é".repeat(MAX_FOLDER_NAME_BYTES / 2 + 1);
@@ -885,7 +874,10 @@ mod tests {
         let short = r#"<outline text="E"/><outline text="A"><outline text="F" xmlUrl="u"/></outline><outline text="G" xmlUrl="u"/>"#;
         let long = short.replace("/>", "></outline>");
         assert_ne!(short, long);
-        assert_eq!(items(&document(short)), items(&document(&long)));
+        assert_eq!(
+            test_support::items(document(short)),
+            test_support::items(document(&long))
+        );
     }
 
     #[test]
@@ -906,7 +898,10 @@ mod tests {
             r#"<outline text="x">"#.repeat(DEPTH),
             "</outline>".repeat(DEPTH),
         ));
-        assert_eq!(items(&text), [("u".to_string(), None, owned(Some("Top")))]);
+        assert_eq!(
+            test_support::items(&text),
+            [("u".to_string(), None, owned(Some("Top")))]
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -934,8 +929,14 @@ mod tests {
                 document(&format!(r#"<outline text="{title}" xmlUrl="u"/>"#))
             )
         };
-        assert_eq!(items(&declared("Cafe"))[0].1, owned(Some("Cafe")));
-        assert_eq!(items(&declared("Café"))[0].1, owned(Some("Café")));
+        assert_eq!(
+            test_support::items(declared("Cafe"))[0].1,
+            owned(Some("Cafe"))
+        );
+        assert_eq!(
+            test_support::items(declared("Café"))[0].1,
+            owned(Some("Café"))
+        );
 
         // "é" is the single byte 0xE9 in ISO-8859-1.
         let mut latin1 = declared("Caf?").into_bytes();
@@ -975,7 +976,10 @@ mod tests {
     #[test]
     fn test_dtd_entities_are_never_expanded() {
         let feed = r#"<outline text="Feed" xmlUrl="u"/>"#;
-        assert_eq!(items(&with_entity_bomb(&document(feed))).len(), 1);
+        assert_eq!(
+            test_support::items(with_entity_bomb(&document(feed))).len(),
+            1
+        );
 
         for used in [
             document(&format!(r#"{feed}<outline text="&e9;" xmlUrl="u"/>"#)),
@@ -1038,7 +1042,7 @@ mod tests {
             r#"<!DOCTYPE opml [<!ELEMENT outline (outline*)><!-- it's > ] --><!ATTLIST outline text CDATA ">"><?x ]> ?>]>"#,
         ] {
             let text = format!("<?xml version=\"1.0\"?>\n{doctype}{feed}");
-            assert_eq!(items(&text).len(), 1, "{doctype}");
+            assert_eq!(test_support::items(&text).len(), 1, "{doctype}");
         }
     }
 
@@ -1207,7 +1211,10 @@ mod tests {
             "<outline\n\ttext = 'A' rssr:x='1' _a-b.c2='' 名前='x' a\u{b7}='' xmlUrl='u' ></outline >",
             "</body></opml>\n<!-- end --><?end?>\n",
         );
-        assert_eq!(items(text), [("u".to_string(), owned(Some("A")), None)]);
+        assert_eq!(
+            test_support::items(text),
+            [("u".to_string(), owned(Some("A")), None)]
+        );
     }
 
     /// Such a title is not valid XML, but nothing is missing from the import.
@@ -1272,24 +1279,13 @@ mod fixture_tests {
 
     use super::*;
     use crate::{
-        interchange::{self, ImportOptions, ImportReport},
+        interchange::{self, ImportOptions, ImportReport, formats::opml::test_support},
         models::FeedKind,
         test_utils::{self, MockFetcher},
     };
 
     fn load(name: &str) -> Vec<u8> {
         test_utils::load_fixture(name).unwrap()
-    }
-
-    /// `(url, title, folder)` of each item of a fixture without failures.
-    fn items(name: &str) -> Vec<(String, Option<String>, Option<String>)> {
-        let parsed = parse_opml(&load(name)).unwrap();
-        assert_eq!(parsed.failures, []);
-        parsed
-            .items
-            .into_iter()
-            .map(|item| (item.url, item.title, item.folder))
-            .collect()
     }
 
     fn item(
@@ -1336,7 +1332,7 @@ mod fixture_tests {
     #[test]
     fn test_top_level_feeds_and_one_folder() {
         assert_eq!(
-            items("import/subscriptions.opml"),
+            test_support::items(load("import/subscriptions.opml")),
             [
                 item(
                     "https://news.example.com/rss.xml",
@@ -1366,7 +1362,7 @@ mod fixture_tests {
     #[test]
     fn test_nested_folders_collapse_into_the_outermost() {
         assert_eq!(
-            items("import/subscriptions-nested.opml"),
+            test_support::items(load("import/subscriptions-nested.opml")),
             [
                 item("https://deep.example.com/rss", Some("Deep"), Some("A")),
                 item("https://deeper.example.com/rss", Some("Deeper"), Some("A")),

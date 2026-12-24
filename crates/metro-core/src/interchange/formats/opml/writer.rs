@@ -181,18 +181,10 @@ mod tests {
     use jiff::Timestamp;
 
     use super::*;
-    use crate::{interchange::formats::opml::parser, store::folders::MAX_FOLDER_NAME_BYTES};
-
-    /// `(url, title, folder)` of each feed that the parser finds in a document.
-    fn items(text: &str) -> Vec<(String, Option<String>, Option<String>)> {
-        let parsed = parser::parse_opml(text.as_bytes()).unwrap();
-        assert_eq!(parsed.failures, []);
-        parsed
-            .items
-            .into_iter()
-            .map(|item| (item.url, item.title, item.folder))
-            .collect()
-    }
+    use crate::{
+        interchange::formats::opml::{parser, test_support},
+        store::folders::MAX_FOLDER_NAME_BYTES,
+    };
 
     /// A tree created on 2 January 2026.
     fn tree(unsorted: Vec<ExportFeed>, folders: Vec<ExportFolder>) -> ExportTree {
@@ -231,7 +223,7 @@ mod tests {
             Vec::new(),
             vec![folder(text, vec![feed(text, "https://example.com/rss")])],
         ));
-        let mut items = items(&document);
+        let mut items = test_support::items(&document);
         assert_eq!(items.len(), 1, "{document}");
         let (_, title, folder) = items.remove(0);
         (title.unwrap(), folder.unwrap())
@@ -287,7 +279,7 @@ mod tests {
             document.contains("  <body>\n  </body>\n</opml>"),
             "{document}"
         );
-        assert_eq!(items(&document), []);
+        assert_eq!(test_support::items(&document), []);
     }
 
     #[test]
@@ -329,7 +321,7 @@ mod tests {
         assert!(document.contains("&#x7F;&#x80;"), "{document}");
         assert!(document.contains("b&#x9B;31mRed"), "{document}");
 
-        let (_, title, _) = items(&document).remove(0);
+        let (_, title, _) = test_support::items(&document).remove(0);
         let expected: String = text
             .chars()
             .filter(|c| syntax::is_xml_character(*c))
