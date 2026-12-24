@@ -34,11 +34,19 @@ The system SHALL expose `metro import <file> [--format auto|opml|newpipe|takeout
 - **THEN** the items go into a `Reading` feed folder, created for them
 
 ### Requirement: Import report output
-Without `--json`, `import` SHALL print one row per skipped item (`skipped  url  existing feed id  folder`) and per failed item (`failed  location  url  reason`), then a summary line `N added, N skipped, N failed` with the number of new entries. With `--json`, it SHALL print one report object.
+Without `--json`, `import` SHALL print one row per skipped item (`skipped  url  existing feed id  folder`) and per failed item (`failed  location  url  reason`), then a summary line `N added, N skipped, N failed` with the number of new entries. When feeds were added without any entry, a note after the summary SHALL give their number and say that they have no entry from the retention window (30 days). With `--json`, it SHALL print one report object and no note.
 
 #### Scenario: Summary
 - **WHEN** `metro import <file>` adds 3 feeds and skips 1
 - **THEN** one `skipped` row is printed, then the summary `3 added, 1 skipped, 0 failed` with the new entry count
+
+#### Scenario: Added feeds without recent entries
+- **WHEN** `metro import <file>` adds 3 feeds, 2 of which only offer entries older than 30 days
+- **THEN** a note after the summary says that 2 added feeds have no entry from the last 30 days, and the exit code is unchanged
+
+#### Scenario: No note when every added feed has entries
+- **WHEN** `metro import <file>` adds no feed, or every added feed has at least one new entry
+- **THEN** nothing is printed after the summary
 
 #### Scenario: Import report as JSON
 - **WHEN** `metro import <file> --json` is run

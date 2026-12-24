@@ -303,6 +303,7 @@ Characters XML 1.0 forbids are removed before escaping. `export.rs` builds the t
   - calls `import_feeds` with `Fetcher::default()` and the default concurrency; the handler is generic over `FeedFetcher`, like `feeds add`, so tests inject `MockFetcher`;
   - draws `Fetching feeds: <done>/<total>` on stderr from the progress channel, with the same terminal and `--json` rules as `refresh`;
   - prints the report with `Output` (rows sanitized), then the summary with the new entry count;
+  - when added feeds have `new_entries` 0, prints a note after the summary, such as "14 added feeds have no entry from the last 30 days" (the number of days comes from the core constant). Quiet channels otherwise look like a failed import. The CLI counts them from the report; `--json` already carries `new_entries` per feed, so it gets no note;
   - maps `report.exit_status()`.
 - **Export**:
   - the `scope` positional accepts only `feeds`, and `--format` only `opml`; anything else is a clap value error, exit 2;
