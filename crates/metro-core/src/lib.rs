@@ -3,7 +3,7 @@
 //! All product logic shared by the CLI and TUI frontends. Modules are grouped
 //! by the question they answer, and dependencies point one way
 //! (`interchange` → `feed_sync` → `http` / `parse` / `store` → `db` / `url` /
-//! `youtube` / `models`):
+//! `html` / `youtube` / `models`):
 //!
 //! - [`db`]: how we connect (open, pragmas, migrations, row decoders).
 //! - [`store`]: what we persist and the rules on it (folders, feeds, entries,
@@ -12,6 +12,8 @@
 //!   `YouTube` channel resolution).
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
 //! - [`url`]: feed URL normalization, with no I/O.
+//! - `html` (private): reading the elements of a page and their attributes, for
+//!   autodiscovery and `YouTube` channel pages, with no I/O.
 //! - [`youtube`]: channel ids, input classification, channel URLs and reading
 //!   the id from a channel page, with no I/O.
 //! - [`feed_sync`]: getting fetched data into the database (refresh,
@@ -19,6 +21,8 @@
 //! - [`interchange`]: importing subscriptions from other readers' files, and
 //!   exporting them as OPML.
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.
+//! - `test_server`, `test_utils`: the local HTTP server and the helpers that the
+//!   tests of every crate share, only compiled for tests (`test-utils` feature).
 
 pub mod config;
 pub mod db;
