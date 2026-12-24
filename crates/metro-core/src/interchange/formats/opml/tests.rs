@@ -10,10 +10,8 @@ use crate::{
     models::{FeedKind, FolderKind},
     store::{feeds, folders},
     test_utils,
+    youtube::samples::CHANNEL_FEED,
 };
-
-const CHANNEL_FEED: &str =
-    "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
 
 /// Answer any URL with a feed whose format depends on the URL.
 fn serve(url: &str) -> FetchResult {

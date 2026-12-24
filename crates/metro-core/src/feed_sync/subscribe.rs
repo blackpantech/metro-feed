@@ -414,20 +414,14 @@ mod tests {
         feed_sync::test_support::{self, MockFetcher, MockResolver},
         models::{FeedKind, FolderKind},
         test_utils::{self, TempPath},
+        youtube::samples::{
+            CHANNEL_FEED, CHANNEL_FEED_VARIANT, CHANNEL_ID, CHANNEL_PAGE, LEGACY_CHANNEL_FEED,
+        },
     };
 
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";
-    const CHANNEL_ID: &str = "UCmetroFixtureChannel001";
-    const CHANNEL_FEED: &str =
-        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
-    const CHANNEL_FEED_VARIANT: &str =
-        "http://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001&foo=1";
-    /// The channel's feed under a URL that Metro 0.1.0 stored as is.
-    const LEGACY_CHANNEL_FEED: &str =
-        "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
     /// The channel's feed under its username, which does not tell the id.
     const USERNAME_FEED: &str = "https://www.youtube.com/feeds/videos.xml?user=metro";
-    const CHANNEL_PAGE: &str = "https://www.youtube.com/channel/UCmetroFixtureChannel001";
     const SHORT_URL: &str = "https://www.youtube.com/shorts/mfShort0001";
 
     /// The Atom document of a channel feed, holding one Short.

@@ -653,7 +653,10 @@ mod command_tests {
         models::FeedKind,
         parse::{FeedMetadata, FetchedEntry},
         test_utils,
-        youtube::{self, ChannelId, ChannelPage},
+        youtube::{
+            self, ChannelId, ChannelPage,
+            samples::{CHANNEL_FEED, CHANNEL_ID},
+        },
     };
     use serde_json::Value;
 
@@ -662,9 +665,6 @@ mod command_tests {
 
     const FEED_URL: &str = "https://atom.example.com/atom.xml";
     const HOMEPAGE: &str = "https://atom.example.com";
-    const CHANNEL_ID: &str = "UCmetroFixtureChannel001";
-    const CHANNEL_FEED: &str =
-        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
     const HANDLE: &str = "@metrofixture";
 
     /// Mock network serving feeds from a closure, recording every request.

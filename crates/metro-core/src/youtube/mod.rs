@@ -28,6 +28,8 @@ mod channel;
 mod feed_url;
 mod input;
 mod page;
+#[cfg(any(test, feature = "test-utils"))]
+pub mod samples;
 
 pub use channel::ChannelId;
 pub(crate) use feed_url::YOUTUBE_ORIGIN;

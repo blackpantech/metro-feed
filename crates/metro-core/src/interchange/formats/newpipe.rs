@@ -271,10 +271,7 @@ fn channel_feed_url(url: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const CHANNEL_URL: &str = "https://www.youtube.com/channel/UCmetroFixtureChannel001";
-    const CHANNEL_FEED: &str =
-        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
+    use crate::youtube::samples::{CHANNEL_FEED, CHANNEL_PAGE};
 
     /// Wrap entries in a complete document.
     fn document(entries: &str) -> String {
@@ -283,7 +280,7 @@ mod tests {
 
     /// A valid entry, whose title is `name`.
     fn valid_entry(name: &str) -> String {
-        format!(r#"{{"service_id": 0, "url": "{CHANNEL_URL}", "name": "{name}"}}"#)
+        format!(r#"{{"service_id": 0, "url": "{CHANNEL_PAGE}", "name": "{name}"}}"#)
     }
 
     fn parse(text: &str) -> ParsedImport {
@@ -370,7 +367,7 @@ mod tests {
             (r#", "name": """#, Some("")),
             (r#", "name": "  ""#, Some("  ")),
         ] {
-            let entry = format!(r#"{{"service_id": 0, "url": "{CHANNEL_URL}"{name}}}"#);
+            let entry = format!(r#"{{"service_id": 0, "url": "{CHANNEL_PAGE}"{name}}}"#);
             assert_eq!(
                 single_item(&document(&entry)).title.as_deref(),
                 expected,
@@ -383,7 +380,7 @@ mod tests {
     fn test_unknown_fields_are_ignored() {
         let text = format!(
             r#"{{"app_version_int": 1003, "Subscriptions": 1, "a": 1e999, "a": [{{"url": 1}}],
-                "subscriptions": [{{"avatar": {{"url": [null]}}, "URL": 3, "url": "{CHANNEL_URL}",
+                "subscriptions": [{{"avatar": {{"url": [null]}}, "URL": 3, "url": "{CHANNEL_PAGE}",
                     "service_id": 0, "notify": true, "notify": 1}}],
                 "groups": {{"subscriptions": "x"}}}}"#
         );
@@ -405,7 +402,7 @@ mod tests {
     #[test]
     fn test_any_spelling_of_zero_is_youtube() {
         for id in ["0", "-0", "0.0", "0e5"] {
-            let entry = format!(r#"{{"service_id": {id}, "url": "{CHANNEL_URL}"}}"#);
+            let entry = format!(r#"{{"service_id": {id}, "url": "{CHANNEL_PAGE}"}}"#);
             assert_eq!(single_item(&document(&entry)).url, CHANNEL_FEED, "{id}");
         }
     }
@@ -426,7 +423,7 @@ mod tests {
             ("100000000000000000000000", "1e+23"),
         ] {
             // The URL does not matter, not even one of YouTube.
-            for url in ["https://sounds.example.com/artist", CHANNEL_URL] {
+            for url in ["https://sounds.example.com/artist", CHANNEL_PAGE] {
                 let failure = failure(&format!(r#"{{"service_id": {id}, "url": "{url}"}}"#));
                 assert_eq!(failure.url.as_deref(), Some(url));
                 assert_eq!(
@@ -508,7 +505,7 @@ mod tests {
 
     #[test]
     fn test_entry_that_is_not_an_object_fails_alone() {
-        let list_of_values = format!(r#"[0, "{CHANNEL_URL}", "A"]"#);
+        let list_of_values = format!(r#"[0, "{CHANNEL_PAGE}", "A"]"#);
         for entry in ["null", "true", "0", r#""UC""#, "[]", &list_of_values] {
             let failure = failure(entry);
             assert_eq!(failure.reason, NOT_A_SUBSCRIPTION, "{entry}");
@@ -526,9 +523,9 @@ mod tests {
             r#", "service_id": [0]"#,
             r#", "service_id": {"id": 0}"#,
         ] {
-            let failure = failure(&format!(r#"{{"url": "{CHANNEL_URL}"{field}}}"#));
+            let failure = failure(&format!(r#"{{"url": "{CHANNEL_PAGE}"{field}}}"#));
             assert_eq!(failure.reason, "`service_id` is missing or not a number");
-            assert_eq!(failure.url.as_deref(), Some(CHANNEL_URL), "{field}");
+            assert_eq!(failure.url.as_deref(), Some(CHANNEL_PAGE), "{field}");
         }
     }
 
@@ -558,7 +555,7 @@ mod tests {
             r#""\u006eame": "B""#,
         ] {
             let failure = failure(&format!(
-                r#"{{"service_id": 0, "url": "{CHANNEL_URL}", "name": "A", {repeated}}}"#
+                r#"{{"service_id": 0, "url": "{CHANNEL_PAGE}", "name": "A", {repeated}}}"#
             ));
             assert_eq!(failure.reason, NOT_A_SUBSCRIPTION, "{repeated}");
         }
@@ -732,10 +729,9 @@ mod fixture_tests {
         interchange::{self, ImportOptions, ImportReport},
         models::FeedKind,
         parse, test_utils,
+        youtube::samples::CHANNEL_FEED,
     };
 
-    const FIRST_FEED: &str =
-        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
     const SECOND_FEED: &str =
         "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel002";
     const MOBILE_FEED: &str =
@@ -783,7 +779,7 @@ mod fixture_tests {
         assert_eq!(
             items,
             [
-                (FIRST_FEED, Some("Metro Fixture Channel"), &None),
+                (CHANNEL_FEED, Some("Metro Fixture Channel"), &None),
                 (SECOND_FEED, Some("Café \"Réseau\" & Friends 🚇"), &None),
                 (MOBILE_FEED, Some("Mobile Channel"), &None),
             ]
@@ -828,7 +824,7 @@ mod fixture_tests {
             added,
             [
                 (
-                    FIRST_FEED,
+                    CHANNEL_FEED,
                     "Metro Fixture Channel",
                     FeedKind::Youtube,
                     "Unsorted"
@@ -844,7 +840,7 @@ mod fixture_tests {
         );
         assert_eq!(test_support::row_count(&conn, "feeds"), 3);
         // The rejected entries cost no request.
-        assert_eq!(requested, [FIRST_FEED, SECOND_FEED, MOBILE_FEED]);
+        assert_eq!(requested, [CHANNEL_FEED, SECOND_FEED, MOBILE_FEED]);
         assert_eq!(report.failed.len(), 2);
         assert_eq!(report.exit_status().unwrap_err().exit_code(), 5);
     }

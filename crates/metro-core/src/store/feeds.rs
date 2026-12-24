@@ -807,16 +807,11 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::test_utils;
+    use crate::{
+        test_utils,
+        youtube::samples::{CHANNEL_FEED, CHANNEL_FEED_VARIANT, CHANNEL_ID, LEGACY_CHANNEL_FEED},
+    };
 
-    const CHANNEL_ID: &str = "UCmetroFixtureChannel001";
-    const CHANNEL_FEED: &str =
-        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
-    const CHANNEL_FEED_VARIANT: &str =
-        "http://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001&foo=1";
-    /// The channel's feed under a URL that Metro 0.1.0 stored as is.
-    const LEGACY_CHANNEL_FEED: &str =
-        "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
     const PLAYLIST_FEED: &str = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01";
 
     /// Insert a feed row using direct SQL, so its URL is stored exactly as

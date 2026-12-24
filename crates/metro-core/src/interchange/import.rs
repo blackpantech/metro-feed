@@ -499,18 +499,12 @@ mod tests {
         models::{FeedKind, FolderKind},
         store::folders::MAX_FOLDER_NAME_BYTES,
         test_utils::{self, TempPath},
+        youtube::samples::{CHANNEL_FEED, CHANNEL_FEED_VARIANT, LEGACY_CHANNEL_FEED},
     };
 
     const RSS_URL: &str = "https://rss.example.com/feed.xml";
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";
     const OTHER_URL: &str = "https://other.example.com/feed.xml";
-    const CHANNEL_FEED: &str =
-        "https://www.youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
-    const CHANNEL_FEED_VARIANT: &str =
-        "http://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001&foo=1";
-    /// The channel's feed under a URL that Metro 0.1.0 stored as is.
-    const LEGACY_CHANNEL_FEED: &str =
-        "https://youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001";
 
     const DRY_RUN: ImportOptions<'static> = ImportOptions {
         folder_override: None,
