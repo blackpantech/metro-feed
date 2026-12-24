@@ -51,7 +51,8 @@
 //!   that could not be imported fails for the same reason, since there is no
 //!   feed to point to.
 //! - **Entries** outside the default prune window are not stored, as for any
-//!   other subscription.
+//!   other subscription. They are dropped as soon as their feed is fetched,
+//!   since the results of all feeds stay in memory until the write phase.
 
 use std::{borrow::Cow, sync::mpsc::Sender};
 
@@ -272,7 +273,8 @@ struct FetchedFeed<'a> {
 }
 
 /// Fetch the new feeds concurrently. Returns one outcome per feed, in the
-/// same order, where `Err` holds the reason of a failed fetch.
+/// same order, where `Err` holds the reason of a failed fetch. Entries that are
+/// too old to be stored are left out.
 ///
 /// # Errors
 ///
@@ -293,8 +295,13 @@ fn fetch_new_feeds<'a, F: FeedFetcher>(
         .collect();
     let total = requests.len();
     let mut results = Vec::with_capacity(total);
+    let now = feed_sync::now_unix();
+    let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
 
-    feed_sync::fetch_concurrently(fetcher, &requests, workers, |index, result| {
+    feed_sync::fetch_concurrently(fetcher, &requests, workers, |index, mut result| {
+        if let Ok(fetched) = &mut result {
+            feed_sync::discard_entries_outside_window(fetched, now, cutoff);
+        }
         results.push((index, result));
         if let Some(sender) = progress {
             // Progress is advisory; a caller that stopped listening must not
@@ -732,6 +739,38 @@ mod tests {
 
         assert_eq!(report.new_entries(), 1);
         assert_eq!(test_support::row_count(&conn, "entries"), 1);
+    }
+
+    /// All results are in memory at the same time, so what is not going to be
+    /// stored must not be a part of them.
+    #[test]
+    fn test_old_entries_are_not_kept_until_the_write_phase() {
+        let fetcher = MockFetcher::new(|_, _, _| {
+            let mut old = test_support::entry("old", None);
+            old.published = Some(0);
+            let mut undated = test_support::entry("undated", None);
+            undated.published = None;
+            let entries = vec![old, undated, test_support::entry("recent", None)];
+            Ok(test_support::modified(FeedKind::Rss, None, None, entries))
+        });
+        let new_feeds = vec![NewFeed {
+            url: RSS_URL.to_string(),
+            title: None,
+            folder: None,
+        }];
+
+        let fetched = fetch_new_feeds(&fetcher, new_feeds, 1, None).unwrap();
+
+        let feed = fetched[0]
+            .as_ref()
+            .unwrap_or_else(|reason| panic!("{reason}"));
+        let kept: Vec<&str> = feed
+            .result
+            .entries
+            .iter()
+            .map(|entry| entry.guid.as_str())
+            .collect();
+        assert_eq!(kept, ["undated", "recent"]);
     }
 
     #[test]

@@ -97,7 +97,9 @@ pub(crate) use pool::{FetchRequest, fetch_concurrently};
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 pub use subscribe::{SubscribeOutcome, subscribe_feed, subscribe_url};
 pub use writer::FeedPreview;
-pub(crate) use writer::{InsertedFeed, insert_fetched_feed, new_feed_metadata, now_unix};
+pub(crate) use writer::{
+    InsertedFeed, discard_entries_outside_window, insert_fetched_feed, new_feed_metadata, now_unix,
+};
 
 use crate::{
     MetroError,

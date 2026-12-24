@@ -91,6 +91,7 @@ use crate::{
     feed_sync::{backoff, dedup},
     http::client::{FetchResult, FetchStatus},
     models::{FeedId, FeedKind, FolderId},
+    parse::FetchedEntry,
     store::{
         feeds::{self, NewFeed},
         prune,
@@ -385,16 +386,12 @@ fn insert_entries(
     let mut inserted = 0;
 
     for entry in &result.entries {
-        // Timestamps beyond i64 cannot be stored; treat them as unknown so
-        // pruning falls back to `first_seen`.
-        let published = entry
-            .published
-            .and_then(|seconds| i64::try_from(seconds).ok());
         // Same rule as pruning: an entry the post-refresh prune would delete
         // right away is never stored, so it is not counted as new either.
-        if prune::is_outside_window(published.unwrap_or(now), cutoff) {
+        if is_entry_outside_window(entry, now, cutoff) {
             continue;
         }
+        let published = storable_published(entry);
 
         let key = dedup::dedup_key(entry);
         inserted += statement.execute(params![
@@ -411,6 +408,34 @@ fn insert_entries(
     }
 
     Ok(inserted)
+}
+
+/// The publication date of an entry as it is stored.
+///
+/// Timestamps beyond `i64` cannot be stored; they are treated as unknown, so
+/// pruning falls back to `first_seen`.
+fn storable_published(entry: &FetchedEntry) -> Option<i64> {
+    entry
+        .published
+        .and_then(|seconds| i64::try_from(seconds).ok())
+}
+
+/// Whether an entry stored at `now` would be outside the window ending at
+/// `cutoff`.
+fn is_entry_outside_window(entry: &FetchedEntry, now: i64, cutoff: i64) -> bool {
+    prune::is_outside_window(storable_published(entry).unwrap_or(now), cutoff)
+}
+
+/// Drop the entries of `result` that [`insert_fetched_feed`] would skip.
+///
+/// For callers that keep many results in memory before storing them: feeds can
+/// list years of entries with their full content. What is stored does not
+/// change, as the window only moves forward until then.
+pub(crate) fn discard_entries_outside_window(result: &mut FetchResult, now: i64, cutoff: i64) {
+    result
+        .entries
+        .retain(|entry| !is_entry_outside_window(entry, now, cutoff));
+    result.entries.shrink_to_fit();
 }
 
 /// Record a failed fetch in its own `IMMEDIATE` transaction.
