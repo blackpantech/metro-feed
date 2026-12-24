@@ -225,27 +225,12 @@ impl StoredFeed {
 /// - [`MetroError::NotFound`] if no folder has the given ID.
 /// - [`MetroError::Usage`] if the folder belongs to the saved-items
 ///   namespace.
-/// - [`MetroError::Generic`] if the stored folder kind is invalid.
+/// - [`MetroError::Generic`] if the stored folder is invalid.
 pub(crate) fn ensure_feed_folder(conn: &Connection, folder_id: FolderId) -> Result<(), MetroError> {
-    let kind_text: Option<String> = conn
-        .query_row(
-            "SELECT kind FROM folders WHERE id = ?1",
-            params![folder_id.inner()],
-            |row| row.get(0),
-        )
-        .optional()?;
-
-    let kind_text =
-        kind_text.ok_or_else(|| MetroError::NotFound(format!("folder {folder_id} not found")))?;
-    let kind = FolderKind::from_str(&kind_text).map_err(|_| {
-        MetroError::Generic(format!(
-            "invalid folder kind {kind_text:?} stored in database"
-        ))
-    })?;
-
+    let kind = folders::folder_by_id(conn, folder_id)?.kind();
     if kind != FolderKind::Feeds {
         return Err(MetroError::Usage(format!(
-            "folder {folder_id} is a {kind_text} folder; feeds must belong to a feeds folder"
+            "folder {folder_id} is a {kind} folder; feeds must belong to a feeds folder"
         )));
     }
 

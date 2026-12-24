@@ -120,8 +120,15 @@ pub(crate) fn is_default_folder(folder: &Folder) -> bool {
 ///
 /// Mutating functions call this inside their `IMMEDIATE` transaction (a
 /// [`Transaction`] derefs to [`Connection`]) so the existence and
-/// default-folder checks are atomic with the write that follows.
-fn folder_by_id(conn: &Connection, id: FolderId) -> Result<Folder, MetroError> {
+/// default-folder checks are atomic with the write that follows. So does the
+/// check of the folder a feed is put in (`feeds::ensure_feed_folder`).
+///
+/// # Errors
+///
+/// - [`MetroError::NotFound`] if no folder has the given ID.
+/// - [`MetroError::Generic`] if the database query fails or the stored row is
+///   invalid.
+pub(crate) fn folder_by_id(conn: &Connection, id: FolderId) -> Result<Folder, MetroError> {
     let row: Option<(i64, String, String)> = conn
         .query_row(
             "SELECT id, name, kind FROM folders WHERE id = ?1",
