@@ -423,7 +423,7 @@ mod tests {
     use metro_core::feed_sync::FeedStatus;
 
     use super::*;
-    use crate::{Cli, Commands};
+    use crate::{Cli, Commands, command_line};
 
     fn parse(args: &[&str]) -> Commands {
         let command_line = iter::once("metro").chain(args.iter().copied());
@@ -442,11 +442,6 @@ mod tests {
             Commands::View(args) => args,
             other => panic!("expected view, got {other:?}"),
         }
-    }
-
-    fn parse_error_code(args: &[&str]) -> i32 {
-        let command_line = iter::once("metro").chain(args.iter().copied());
-        Cli::try_parse_from(command_line).unwrap_err().exit_code()
     }
 
     #[test]
@@ -476,7 +471,7 @@ mod tests {
             &["refresh", "--jobs", "many"][..],
             &["refresh", "--jobs", "-1"][..],
         ] {
-            assert_eq!(parse_error_code(args), 2, "args {args:?}");
+            assert_eq!(command_line::parse_error_code(args), 2, "args {args:?}");
         }
     }
 
@@ -522,7 +517,7 @@ mod tests {
             &["view", "f1", "--all", "--unread"][..],
             &["view", "f1", "--limit", "x"][..],
         ] {
-            assert_eq!(parse_error_code(args), 2, "args {args:?}");
+            assert_eq!(command_line::parse_error_code(args), 2, "args {args:?}");
         }
     }
 

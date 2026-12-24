@@ -507,12 +507,10 @@ fn info(conn: &Connection, output: &mut Output<'_>, id: FeedId) -> Result<(), Me
 
 #[cfg(test)]
 mod tests {
-    use std::iter;
-
     use clap::Parser;
 
     use super::*;
-    use crate::{Cli, Commands};
+    use crate::{Cli, Commands, command_line};
 
     /// Parse `metro feeds …` and return the feeds subcommand.
     fn parse(args: &[&str]) -> FeedsCommand {
@@ -521,12 +519,6 @@ mod tests {
             Some(Commands::Feeds(feeds)) => feeds.command,
             other => panic!("expected feeds command, got {other:?}"),
         }
-    }
-
-    /// Parse `metro <args>` and return the usage error's exit code.
-    fn parse_error_code(args: &[&str]) -> i32 {
-        let command_line = iter::once("metro").chain(args.iter().copied());
-        Cli::try_parse_from(command_line).unwrap_err().exit_code()
     }
 
     #[test]
@@ -638,7 +630,7 @@ mod tests {
             &["feeds", "remove", "e12"][..],
             &["feeds", "rename", "fx", "Title"][..],
         ] {
-            assert_eq!(parse_error_code(args), 2, "args {args:?}");
+            assert_eq!(command_line::parse_error_code(args), 2, "args {args:?}");
         }
     }
 
@@ -653,7 +645,7 @@ mod tests {
             &["feeds", "rename", "f1"][..],
             &["feeds", "info"][..],
         ] {
-            assert_eq!(parse_error_code(args), 2, "args {args:?}");
+            assert_eq!(command_line::parse_error_code(args), 2, "args {args:?}");
         }
     }
 }

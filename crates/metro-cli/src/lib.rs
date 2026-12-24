@@ -63,6 +63,8 @@ use crate::{
     refresh::{RefreshArgs, ViewArgs},
 };
 
+#[cfg(test)]
+mod command_line;
 mod data;
 mod database;
 mod feeds;
