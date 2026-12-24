@@ -160,12 +160,8 @@ const UNNAMED_FOLDER: &str = "Unnamed folder";
 /// [`MAX_FOLDER_NAME_BYTES`], or an outline inside the XML declaration or the
 /// DOCTYPE.
 pub fn parse_opml(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
-    let content = text::decode_utf8(bytes).map_err(|position| {
-        invalid(
-            position,
-            "the text is not UTF-8, the only supported encoding",
-        )
-    })?;
+    let content = text::decode_utf8(bytes)
+        .map_err(|position| invalid(position, text::encoding_problem(bytes)))?;
     // The positions of the reader do not count the byte order marks.
     let skipped = (bytes.len() - content.len()) as u64;
 
@@ -1138,7 +1134,7 @@ mod tests {
             .chain(document("").chars())
             .flat_map(|c| u16::try_from(u32::from(c)).unwrap().to_le_bytes())
             .collect();
-        assert_rejected(&utf16, 0, "not UTF-8");
+        assert_rejected(&utf16, 0, "UTF-16");
     }
 
     // -----------------------------------------------------------------------

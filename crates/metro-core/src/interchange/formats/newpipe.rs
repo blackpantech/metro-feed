@@ -136,7 +136,7 @@ enum Entry {
 /// not UTF-8, not valid JSON, or not a `NewPipe` export: an object with one
 /// `subscriptions` list.
 pub fn parse_newpipe(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
-    let content = text::decode_utf8(bytes).map_err(|offset| invalid_encoding(&bytes[..offset]))?;
+    let content = text::decode_utf8(bytes).map_err(|offset| invalid_encoding(bytes, offset))?;
     let export: Export = serde_json::from_str(content).map_err(|error| invalid_json(&error))?;
 
     let mut parsed = ParsedImport::default();
@@ -205,20 +205,15 @@ fn rejected(verdict: &str, line: usize, column: usize, problem: &str) -> MetroEr
     ))
 }
 
-/// The error for a file that is not UTF-8, where `valid` is what comes before
+/// The error for a file that is not UTF-8, where `offset` is the position of
 /// the first invalid byte.
-fn invalid_encoding(valid: &[u8]) -> MetroError {
-    let valid = text::decode_utf8(valid).unwrap_or_default();
+fn invalid_encoding(bytes: &[u8], offset: usize) -> MetroError {
+    let valid = text::decode_utf8(&bytes[..offset]).unwrap_or_default();
     // The invalid byte counts as read, as it does in the errors of serde_json.
     let (line, column) = valid
         .split('\n')
         .fold((0, 0), |(line, _), text| (line + 1, text.len() + 1));
-    rejected(
-        "invalid JSON",
-        line,
-        column,
-        "the text is not UTF-8, the only supported encoding",
-    )
+    rejected("invalid JSON", line, column, text::encoding_problem(bytes))
 }
 
 /// The error for a file that `serde_json` cannot read as an [`Export`].
@@ -650,8 +645,6 @@ mod tests {
             (b"{\n\n  \"\xE9\"}", 3, 4),
             (b"\xEF\xBB\xBF{\"\xE9\"}", 1, 3),
             (b"\xEF\xBB\xBF\xEF\xBB\xBF{\"\xE9\"}", 1, 3),
-            // UTF-16, as some editors write.
-            (b"\xFF\xFE{\0}\0", 1, 1),
         ] {
             assert_rejected(
                 bytes,
@@ -661,6 +654,15 @@ mod tests {
                 ),
             );
         }
+    }
+
+    #[test]
+    fn test_utf16_is_named_in_the_error() {
+        assert_rejected(
+            b"\xFF\xFE{\0}\0",
+            "invalid JSON at line 1 column 1: the text is UTF-16, not UTF-8, \
+             the only supported encoding; save the file as UTF-8",
+        );
     }
 
     /// Whatever the place a file is cut at, the channels before it are not

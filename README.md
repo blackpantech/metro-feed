@@ -81,9 +81,11 @@ metro import subscriptions.csv --folder youtube           # from Google Takeout,
 metro import subscriptions.opml --dry-run                 # fetch and print the report without saving
 
 # ... and out
-metro export > subscriptions.opml                         # OPML, readable by other readers and by metro import
-metro export -o subscriptions.opml                        # same, replacing the file only once it is complete
+metro export -o subscriptions.opml                        # OPML, readable by other readers and by metro import
+metro export > subscriptions.opml                         # same, but not in Windows PowerShell (see below)
 ```
+
+Prefer `-o`: it replaces the file only once the export is complete. In Windows PowerShell 5.1, `>` saves the file as UTF-16, which `metro import` refuses.
 
 An import recognizes the format by the content of the file (or takes `--format opml|newpipe|takeout`) and fetches every new feed, so recent entries are there at once. The titles of the file are kept. Feeds you already follow are skipped. Feeds that cannot be fetched are reported and not added: run the same import again to retry them.
 

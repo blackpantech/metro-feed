@@ -14,7 +14,7 @@ The system SHALL import OPML 1.0 and 2.0 documents, NewPipe subscription JSON ex
 - **THEN** a usage error says the format is not supported yet and nothing is written
 
 ### Requirement: Format detection by content
-In automatic mode the format SHALL be detected from the file content, never from its name: an `<opml>` XML root is OPML, a JSON object with a `subscriptions` array is NewPipe, and a CSV whose first data row starts with a channel id is Takeout. Leading UTF-8 BOMs or an XML comment SHALL not prevent detection, and every parser SHALL ignore the same BOMs. Undetectable content SHALL be a usage error suggesting an explicit format.
+In automatic mode the format SHALL be detected from the file content, never from its name: an `<opml>` XML root is OPML, a JSON object with a `subscriptions` array is NewPipe, and a CSV whose first data row starts with a channel id is Takeout. Leading UTF-8 BOMs or an XML comment SHALL not prevent detection, and every parser SHALL ignore the same BOMs. Undetectable content SHALL be a usage error suggesting an explicit format, or naming the encoding when the file starts with a UTF-16 BOM.
 
 #### Scenario: Each format is detected
 - **WHEN** an OPML file, a NewPipe export and a Takeout CSV (with or without a BOM or a localized header) are imported in automatic mode
@@ -23,6 +23,10 @@ In automatic mode the format SHALL be detected from the file content, never from
 #### Scenario: Undetectable content
 - **WHEN** an HTML page, an empty file, a JSON array or random bytes are imported in automatic mode
 - **THEN** a usage error suggesting an explicit format is returned and nothing is written
+
+#### Scenario: UTF-16 file
+- **WHEN** a file starting with a UTF-16 BOM is imported, in automatic mode or with an explicit format
+- **THEN** the error says that the text is UTF-16 and that only UTF-8 is supported, and nothing is written
 
 #### Scenario: Takeout file without a channel id in its first data row
 - **WHEN** detection is given a Takeout file with only a header, or with a header and a first data row whose channel id is invalid

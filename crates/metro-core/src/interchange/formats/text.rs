@@ -31,6 +31,24 @@ pub(super) fn decode_utf8(bytes: &[u8]) -> Result<&str, usize> {
     Ok(strip_byte_order_marks(text))
 }
 
+/// Whether a file starts with a UTF-16 byte order mark, in either byte order.
+///
+/// Windows programs write such files, among them the `>` of Windows PowerShell.
+/// No UTF-8 text starts this way, as neither byte is ever valid in UTF-8.
+pub(in crate::interchange) fn is_utf16(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\xFF\xFE") || bytes.starts_with(b"\xFE\xFF")
+}
+
+/// What is wrong with a file that [`decode_utf8`] refuses, for a message. Names
+/// the encoding of the file when it is known.
+pub(in crate::interchange) fn encoding_problem(bytes: &[u8]) -> &'static str {
+    if is_utf16(bytes) {
+        "the text is UTF-16, not UTF-8, the only supported encoding; save the file as UTF-8"
+    } else {
+        "the text is not UTF-8, the only supported encoding"
+    }
+}
+
 /// Escape the control characters of a text (`\u{1b}`), and nothing else.
 ///
 /// Messages that quote a file go through this, so that the file cannot drive
@@ -70,6 +88,16 @@ mod tests {
         // A UTF-16 byte order mark, then a truncated UTF-8 one.
         assert_eq!(decode_utf8(b"\xFF\xFEa\0"), Err(0));
         assert_eq!(decode_utf8(b"\xEF\xBB"), Err(0));
+    }
+
+    #[test]
+    fn test_encoding_problem_names_utf16_only_when_marked() {
+        for bytes in [&b"\xFF\xFE<\0"[..], b"\xFE\xFF\0<", b"\xFF\xFE"] {
+            assert!(encoding_problem(bytes).contains("UTF-16"), "{bytes:?}");
+        }
+        for bytes in [&b""[..], b"\xFF", b"\xEF\xBB\xBF\xFF\xFE", b"Caf\xE9"] {
+            assert!(!encoding_problem(bytes).contains("UTF-16"), "{bytes:?}");
+        }
     }
 
     #[test]

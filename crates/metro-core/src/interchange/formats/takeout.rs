@@ -91,12 +91,8 @@ const LINE_BREAKS: [char; 2] = ['\r', '\n'];
 /// if a quoted cell is not closed, is followed by text, or has swallowed
 /// another row.
 pub fn parse_takeout(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
-    let content = text::decode_utf8(bytes).map_err(|offset| {
-        invalid(
-            format_args!("byte {offset}"),
-            "the text is not UTF-8, the only supported encoding",
-        )
-    })?;
+    let content = text::decode_utf8(bytes)
+        .map_err(|offset| invalid(format_args!("byte {offset}"), text::encoding_problem(bytes)))?;
 
     let mut rows = RowReader::new(content);
     let mut parsed = ParsedImport::default();

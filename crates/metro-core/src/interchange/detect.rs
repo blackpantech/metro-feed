@@ -62,8 +62,9 @@ use crate::{
 ///
 /// # Errors
 ///
-/// Returns [`MetroError::Usage`], asking for an explicit `--format`, if the
-/// content is not recognized.
+/// Returns [`MetroError::Usage`] if the content is not recognized. The message
+/// asks for an explicit `--format`, or for another encoding if the file is
+/// UTF-16, which no parser reads.
 pub fn detect_format(bytes: &[u8]) -> Result<ImportFormat, MetroError> {
     let content = text::strip_byte_order_marks(valid_text(bytes));
     if is_opml(content) {
@@ -72,6 +73,11 @@ pub fn detect_format(bytes: &[u8]) -> Result<ImportFormat, MetroError> {
         Ok(ImportFormat::NewPipe)
     } else if is_takeout(content) {
         Ok(ImportFormat::Takeout)
+    } else if text::is_utf16(bytes) {
+        Err(MetroError::Usage(format!(
+            "cannot detect the format of the file: {}",
+            text::encoding_problem(bytes)
+        )))
     } else {
         Err(MetroError::Usage(
             "cannot detect the format of the file; pass --format opml|newpipe|takeout".to_string(),
@@ -382,10 +388,23 @@ mod tests {
             b"plain text\nin two lines",
             b"\0\0\0\0",
             b"PK\x03\x04\x14\0\x08\x08",
-            // UTF-16, which no parser reads.
-            b"\xFF\xFE<\0o\0p\0m\0l\0/\0>\0",
         ] {
             assert_undetected(bytes);
+        }
+    }
+
+    /// No `--format` would help.
+    #[test]
+    fn test_utf16_is_named_in_the_error() {
+        for bytes in [
+            &b"\xFF\xFE<\0o\0p\0m\0l\0/\0>\0"[..],
+            b"\xFE\xFF\0<\0o\0p\0m\0l\0/\0>",
+        ] {
+            let error = detect_format(bytes).unwrap_err();
+            assert_eq!(error.exit_code(), 2);
+            let message = error.to_string();
+            assert!(message.contains("UTF-16"), "{message}");
+            assert!(!message.contains("--format"), "{message}");
         }
     }
 
