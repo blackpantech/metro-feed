@@ -7,12 +7,12 @@ use rusqlite::{Connection, params};
 
 use super::*;
 use crate::{
-    MetroError,
+    MetroError, db,
     http::client::FetchResult,
     models::{FeedId, FeedKind, FolderKind},
     parse::FetchedEntry,
     store::{feeds, folders, prune::DEFAULT_WINDOW_DAYS},
-    test_utils::{self, MockFetcher},
+    test_utils::{self, MockFetcher, TempPath},
 };
 
 /// Subscribe `count` feeds with provisional metadata; returns their IDs.
@@ -678,6 +678,82 @@ fn test_panicking_fetcher_is_isolated() {
     assert_eq!(report.succeeded(), 3);
     let (_, error) = report.failures().next().unwrap();
     assert!(error.to_string().contains("panicked"));
+}
+
+/// Refresh three feeds, the first of which another process removes while it is
+/// being fetched. That fetch ends with `answer`, the others succeed.
+///
+/// Checks that the two other feeds are stored as usual and that nothing is left
+/// of the removed one, then returns the error reported for it.
+fn refresh_while_a_feed_is_removed(
+    answer: impl Fn() -> Result<FetchResult, MetroError> + Sync,
+) -> MetroError {
+    let file = TempPath::new();
+    let mut conn = db::open_migrated(file.path()).unwrap();
+    let ids = add_feeds(&mut conn, 3);
+    let removed = ids[0];
+    let fetcher = MockFetcher::new(|url, _, _| {
+        if url.contains("feed0.") {
+            let mut other = db::open(file.path())?;
+            feeds::remove_feed(&mut other, removed)?;
+            return answer();
+        }
+        Ok(test_utils::modified(
+            FeedKind::Rss,
+            None,
+            None,
+            vec![test_utils::entry(url, None)],
+        ))
+    });
+
+    // With one worker, the removed feed is written before the others.
+    let mut report = refresh_feeds(
+        &mut conn,
+        &fetcher,
+        RefreshTarget::All,
+        &RefreshOptions {
+            concurrency: Some(1),
+            ..RefreshOptions::default()
+        },
+    )
+    .unwrap();
+
+    assert_eq!(report.results.len(), 3);
+    assert_eq!(report.succeeded(), 2);
+    assert_eq!(test_utils::row_count(&conn, "feeds"), 2);
+    assert_eq!(test_utils::row_count(&conn, "entries"), 2);
+    for id in &ids[1..] {
+        assert_eq!(test_utils::entry_count(&conn, *id), 1);
+        assert!(feed_state(&conn, *id).last_fetch.is_some());
+    }
+
+    let first = report.results.remove(0);
+    assert_eq!(first.feed_id, removed);
+    match first.outcome {
+        FeedOutcome::Failed { error } => error,
+        outcome => panic!("the removed feed should have failed: {outcome:?}"),
+    }
+}
+
+#[test]
+fn test_feed_removed_during_a_successful_fetch_only_fails_that_feed() {
+    let error = refresh_while_a_feed_is_removed(|| Ok(test_utils::atom_result()));
+
+    assert!(
+        matches!(&error, MetroError::NotFound(message) if message.contains("removed during refresh")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn test_feed_removed_during_a_failed_fetch_only_fails_that_feed() {
+    let error =
+        refresh_while_a_feed_is_removed(|| Err(MetroError::Network("feed is down".to_string())));
+
+    assert!(
+        matches!(&error, MetroError::Network(message) if message == "feed is down"),
+        "{error:?}"
+    );
 }
 
 #[test]
