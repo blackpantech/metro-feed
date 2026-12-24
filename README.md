@@ -70,7 +70,7 @@ metro --db /tmp/test.db feeds list                        # use another database
 
 ```sh
 # YouTube channels, followed through their official feed
-metro feeds add @ThePrimeTimeagen                         # by handle
+metro feeds add "@ThePrimeTimeagen"                       # by handle (PowerShell needs the quotes)
 metro feeds add https://www.youtube.com/@ThePrimeTimeagen # by channel URL
 metro feeds add UCxxxxxxxxxxxxxxxxxxxxxx                  # by channel ID (also when a handle cannot be resolved)
 
