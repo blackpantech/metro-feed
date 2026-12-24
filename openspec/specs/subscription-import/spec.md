@@ -186,11 +186,15 @@ Imported URLs SHALL be normalized as feed URLs (YouTube channel feeds canonicali
 - **THEN** it is skipped and stays in its current folder
 
 ### Requirement: Import folders
-Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and, when missing, created with the first feed stored in them; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. A folder name that is blank after trimming SHALL make its item fail.
+Items without a folder SHALL go to the default `Unsorted` feed folder. Folders SHALL be resolved case-insensitively among feed folders and, when missing, created with the first feed stored in them; a saved folder of the same name SHALL not be used. A folder override SHALL put every item into that folder, ignoring per-item folders. Control characters in a per-item folder name SHALL be replaced by spaces, as listings show them, so the stored name can be typed back. A folder name that is blank after that and trimming SHALL make its item fail.
 
 #### Scenario: Folder reused case-insensitively
 - **WHEN** a file's folder is `tech` and a `Tech` feed folder exists
 - **THEN** the items go into the existing `Tech` folder
+
+#### Scenario: Line break in a folder name
+- **WHEN** a file's folder is `My`, a line break, then `News`
+- **THEN** the items go into the feed folder `My News`, which is created if missing
 
 #### Scenario: Folder without a stored feed
 - **WHEN** every item of a missing folder is a duplicate or fails

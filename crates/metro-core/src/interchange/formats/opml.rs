@@ -97,7 +97,7 @@
 //!
 //! - Characters that XML forbids, even escaped, are removed. Two folder names
 //!   that only differ by such characters become the same folder.
-//! - A folder name with nothing else in it is replaced by
+//! - A folder name with nothing visible in it is replaced by
 //!   [`UNNAMED_FOLDER`], because the feeds of a folder with a blank name
 //!   cannot be imported. A feed title left blank stays so: an import then uses
 //!   the title the feed declares.
@@ -142,8 +142,8 @@ const MAX_FOLDER_NAME_BYTES: usize = 1_000;
 /// Title of the written documents.
 const DOCUMENT_TITLE: &str = "Metro subscriptions";
 
-/// Name written for a folder whose own name is blank once the characters XML
-/// forbids are removed.
+/// Name written for a folder whose own name holds only spaces and control
+/// characters, which an import reads as spaces.
 const UNNAMED_FOLDER: &str = "Unnamed folder";
 
 /// Read the subscriptions of an OPML file.
@@ -721,7 +721,8 @@ fn reference_controls(document: &str) -> String {
 /// Write the outline of a folder, with its feeds inside.
 fn write_folder(xml: &mut Writer<Vec<u8>>, folder: &ExportFolder) -> io::Result<()> {
     let name = remove_forbidden(&folder.name);
-    let name = if name.trim().is_empty() {
+    let is_blank = |c: char| c.is_whitespace() || c.is_control();
+    let name = if name.chars().all(is_blank) {
         UNNAMED_FOLDER
     } else {
         &name
@@ -1615,6 +1616,14 @@ mod tests {
             assert_eq!(title.trim(), "");
             assert_eq!(folder, UNNAMED_FOLDER);
         }
+    }
+
+    /// XML allows these characters, but an import reads them as spaces.
+    #[test]
+    fn test_folder_name_of_control_characters_is_replaced() {
+        let (title, folder) = reread("\u{7f} \u{9b}");
+        assert_eq!(title, "\u{7f} \u{9b}");
+        assert_eq!(folder, UNNAMED_FOLDER);
     }
 
     /// Cutting the name could merge two folders, so only Metro's own import

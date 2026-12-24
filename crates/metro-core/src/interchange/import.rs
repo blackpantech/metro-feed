@@ -41,7 +41,9 @@
 //! - **Folder**: the override, else the item's folder, else the default
 //!   `Unsorted`. Only feed folders are considered; a missing one is created
 //!   with the first feed stored in it, so a folder whose feeds are all
-//!   duplicates or failures is not.
+//!   duplicates or failures is not. Control characters in the item's folder,
+//!   such as a line break, are replaced by spaces: listings show them that way,
+//!   and the name must be one the user can type back.
 //! - **Duplicates** are skipped and reported with the feed they duplicate.
 //!   That feed is neither moved nor renamed. The database is always asked
 //!   through `store::feeds::find_feed_by_url`, which also recognizes a
@@ -51,7 +53,7 @@
 //! - **Entries** outside the default prune window are not stored, as for any
 //!   other subscription.
 
-use std::sync::mpsc::Sender;
+use std::{borrow::Cow, sync::mpsc::Sender};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
@@ -155,7 +157,7 @@ struct NewFeed<'a> {
     title: Option<&'a str>,
     /// Name of the target folder, trimmed and not blank; `None` for the
     /// default one.
-    folder: Option<&'a str>,
+    folder: Option<Cow<'a, str>>,
 }
 
 /// Decide what to do with each item, without writing anything.
@@ -209,6 +211,11 @@ fn validate_item<'a>(
     item: &'a ImportItem,
     folder_override: Option<&'a str>,
 ) -> Result<NewFeed<'a>, MetroError> {
+    let folder = match (folder_override, item.folder.as_deref()) {
+        (Some(name), _) => Some(Cow::Borrowed(folders::validated_name(name)?)),
+        (None, Some(name)) => Some(item_folder_name(name)?),
+        (None, None) => None,
+    };
     Ok(NewFeed {
         url: feeds::normalize_feed_url(&item.url)?,
         title: item
@@ -216,11 +223,22 @@ fn validate_item<'a>(
             .as_deref()
             .map(str::trim)
             .filter(|title| !title.is_empty()),
-        folder: folder_override
-            .or(item.folder.as_deref())
-            .map(folders::validated_name)
-            .transpose()?,
+        folder,
     })
+}
+
+/// The name of the folder that a file calls `name`, trimmed and with its
+/// control characters replaced by spaces.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Usage`] if nothing visible is left.
+fn item_folder_name(name: &str) -> Result<Cow<'_, str>, MetroError> {
+    if !name.contains(char::is_control) {
+        return folders::validated_name(name).map(Cow::Borrowed);
+    }
+    let printable = name.replace(char::is_control, " ");
+    folders::validated_name(&printable).map(|name| Cow::Owned(name.to_string()))
 }
 
 /// Describe the subscribed feed an item duplicates.
@@ -239,7 +257,7 @@ struct FetchedFeed<'a> {
     /// The fetched document.
     result: FetchResult,
     /// See [`NewFeed::folder`].
-    folder: Option<&'a str>,
+    folder: Option<Cow<'a, str>>,
 }
 
 /// Fetch the new feeds concurrently. Returns one outcome per feed, in the
@@ -375,7 +393,7 @@ fn store_feed(
     }
 
     let folder = match folder {
-        Some(name) => folders::find_or_create_feed_folder_in(tx, name)?,
+        Some(name) => folders::find_or_create_feed_folder_in(tx, &name)?,
         None => folders::ensure_default_in(tx)?,
     };
     let InsertedFeed { id, new_entries } =
@@ -1331,6 +1349,30 @@ mod tests {
         assert_eq!(used, ["Tech", "News", "News", "unsorted"]);
         assert_eq!(feed_folders(&conn), ["News", "Tech", "unsorted"]);
         assert_eq!(feeds::list_feeds(&conn, Some(tech)).unwrap().len(), 1);
+    }
+
+    /// The stored name is the one listings show, so it can be typed back.
+    #[test]
+    fn test_control_characters_in_folder_names_become_spaces() {
+        let mut conn = test_support::test_conn();
+        let news = folders::create_folder(&mut conn, "My News", FolderKind::Feeds).unwrap();
+        let fetcher = MockFetcher::new(serve);
+
+        let report = import(
+            &mut conn,
+            &fetcher,
+            vec![
+                in_folder(RSS_URL, "My\nNews"),
+                in_folder(ATOM_URL, "\u{9b}Tech\tBlogs\r\n"),
+                in_folder(OTHER_URL, "\u{7f}\u{9b}"),
+            ],
+            &ImportOptions::default(),
+        );
+
+        assert_eq!(feed_folders(&conn), ["My News", "Tech Blogs"]);
+        assert_eq!(feeds::list_feeds(&conn, Some(news)).unwrap().len(), 1);
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].url.as_deref(), Some(OTHER_URL));
     }
 
     #[test]
