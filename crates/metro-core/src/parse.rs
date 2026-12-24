@@ -56,7 +56,8 @@ pub struct FeedMetadata {
     pub kind: FeedKind,
     /// Feed title, if the feed declares one.
     pub title: Option<String>,
-    /// Website the feed belongs to (its `alternate` link), if declared.
+    /// Website the feed belongs to (its `alternate` link), if declared. Never
+    /// blank: the refresh writer stores it as is.
     pub site_url: Option<String>,
 }
 
@@ -109,7 +110,7 @@ fn feed_metadata(feed: &ParsedFeed) -> FeedMetadata {
     FeedMetadata {
         kind: feed_kind(&feed.feed_type),
         title: text_content(feed.title.as_ref()),
-        site_url: alternate_link(&feed.links).map(|link| link.href.trim().to_owned()),
+        site_url: link_url(alternate_link(&feed.links)),
     }
 }
 
@@ -124,10 +125,7 @@ fn feed_kind(feed_type: &FeedType) -> FeedKind {
 
 /// Normalize one parsed entry, consuming it to avoid copying its strings.
 fn fetched_entry(entry: ParsedEntry) -> FetchedEntry {
-    let url = alternate_link(&entry.links)
-        .or_else(|| entry.links.first())
-        .and_then(|link| non_blank(Some(&link.href)))
-        .map(str::to_owned);
+    let url = link_url(alternate_link(&entry.links).or_else(|| entry.links.first()));
 
     let author = entry
         .authors
@@ -176,6 +174,11 @@ fn alternate_link(links: &[Link]) -> Option<&Link> {
                 .is_some_and(|rel| rel.eq_ignore_ascii_case("alternate"))
         })
         .or_else(|| links.iter().find(|link| link.rel.is_none()))
+}
+
+/// Return the trimmed URL of a link, or `None` when absent or blank.
+fn link_url(link: Option<&Link>) -> Option<String> {
+    non_blank(link.map(|link| link.href.as_str())).map(str::to_owned)
 }
 
 /// Return trimmed text content, or `None` when absent or blank.
@@ -344,6 +347,21 @@ mod tests {
         assert_eq!(entry.published, Some(JAN_1_2026));
         assert_eq!(entry.summary.as_deref(), Some("JSON summary"));
         assert_eq!(entry.content.as_deref(), Some("JSON content"));
+    }
+
+    /// An empty `home_page_url` is the same as a missing one, with or without
+    /// a base URL to resolve it against.
+    #[test]
+    fn test_blank_site_url_is_none() {
+        for home_page_url in ["", "  "] {
+            let document =
+                JSON_FEED.replace("https://json.example.com/\"", &format!("{home_page_url}\""));
+            assert_ne!(document, JSON_FEED);
+            for base in [None, Some("https://json.example.com/feed.json")] {
+                let (feed, _) = parse_feed(document.as_bytes(), base).unwrap();
+                assert_eq!(feed.site_url, None, "{home_page_url:?}, {base:?}");
+            }
+        }
     }
 
     /// Parse an Atom feed whose single entry holds `entry_xml`.

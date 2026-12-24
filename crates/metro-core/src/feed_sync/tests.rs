@@ -8,7 +8,7 @@ use rusqlite::{Connection, params};
 use super::*;
 use crate::{
     MetroError, db,
-    http::client::FetchResult,
+    http::client::{FetchResult, FetchedDocument},
     models::{FeedId, FeedKind, FolderKind},
     parse::FetchedEntry,
     store::{feeds, folders, prune::DEFAULT_WINDOW_DAYS},
@@ -914,6 +914,56 @@ fn test_missing_site_url_keeps_stored_value() {
     refresh_all(&mut conn, &fetcher);
 
     assert_eq!(feed_state(&conn, id).site_url, "https://feed0.example.com");
+}
+
+/// The fetch result of a JSON Feed whose site URL is empty, parsed as in
+/// production.
+fn blank_site_url_result() -> FetchResult {
+    let body = r#"{"version": "https://jsonfeed.org/version/1.1", "title": "Blank",
+        "home_page_url": "", "items": []}"#;
+    FetchedDocument {
+        final_url: "https://blank.example.com/feed.json".to_string(),
+        content_type: None,
+        etag: None,
+        last_modified: None,
+        body: body.as_bytes().to_vec(),
+    }
+    .into_feed()
+    .unwrap()
+}
+
+#[test]
+fn test_blank_site_url_is_not_stored_when_subscribing() {
+    let mut conn = test_utils::test_conn();
+    let fetcher = MockFetcher::new(|_, _, _| Ok(blank_site_url_result()));
+
+    let outcome = subscribe_feed(
+        &mut conn,
+        &fetcher,
+        "https://blank.example.com/feed.json",
+        &SubscribeOptions::default(),
+    )
+    .unwrap();
+
+    let SubscribeOutcome::Subscribed { id, .. } = outcome else {
+        panic!("expected Subscribed, got {outcome:?}");
+    };
+    let state = feed_state(&conn, id);
+    assert_eq!(state.title, "Blank");
+    assert_eq!(state.site_url, "https://blank.example.com");
+}
+
+#[test]
+fn test_blank_site_url_keeps_stored_value() {
+    let mut conn = test_utils::test_conn();
+    let id = add_feeds(&mut conn, 1)[0];
+    let fetcher = MockFetcher::new(|_, _, _| Ok(blank_site_url_result()));
+
+    refresh_all(&mut conn, &fetcher);
+
+    let state = feed_state(&conn, id);
+    assert_eq!(state.kind, "json");
+    assert_eq!(state.site_url, "https://feed0.example.com");
 }
 
 #[test]

@@ -178,7 +178,7 @@ pub(crate) fn new_feed_metadata(
     };
 
     let declared_title = parse::non_blank(metadata.title.as_deref());
-    let declared_site_url = parse::non_blank(metadata.site_url.as_deref());
+    let declared_site_url = metadata.site_url.as_deref();
     let url = declared_site_url
         .and_then(|site_url| youtube::channel_id_from_fetched_feed(&normalized_url, site_url))
         .map_or(normalized_url, |id| youtube::canonical_feed_url(&id));
@@ -306,33 +306,30 @@ pub(crate) fn apply_fetch_success(
     let title_candidate = parse::non_blank(title_candidate);
 
     let updated = match (result.status, result.feed.as_ref()) {
-        (FetchStatus::Modified, Some(metadata)) => {
-            let site_url = parse::non_blank(metadata.site_url.as_deref());
-            tx.execute(
-                "UPDATE feeds SET \
-                     kind = ?1, \
-                     site_url = COALESCE(?2, site_url), \
-                     title = CASE WHEN last_fetch IS NULL AND ?3 IS NOT NULL \
-                                  THEN ?3 ELSE title END, \
-                     etag = ?4, \
-                     last_modified = ?5, \
-                     last_fetch = ?6, \
-                     error_state = NULL, \
-                     last_error_at = NULL, \
-                     consecutive_failures = 0, \
-                     next_retry = NULL \
-                 WHERE id = ?7",
-                params![
-                    feeds::feed_kind(feed_url, metadata.kind).as_str(),
-                    site_url,
-                    title_candidate,
-                    result.etag.as_deref(),
-                    result.last_modified.as_deref(),
-                    window.now,
-                    feed_id.inner()
-                ],
-            )?
-        }
+        (FetchStatus::Modified, Some(metadata)) => tx.execute(
+            "UPDATE feeds SET \
+                 kind = ?1, \
+                 site_url = COALESCE(?2, site_url), \
+                 title = CASE WHEN last_fetch IS NULL AND ?3 IS NOT NULL \
+                              THEN ?3 ELSE title END, \
+                 etag = ?4, \
+                 last_modified = ?5, \
+                 last_fetch = ?6, \
+                 error_state = NULL, \
+                 last_error_at = NULL, \
+                 consecutive_failures = 0, \
+                 next_retry = NULL \
+             WHERE id = ?7",
+            params![
+                feeds::feed_kind(feed_url, metadata.kind).as_str(),
+                metadata.site_url.as_deref(),
+                title_candidate,
+                result.etag.as_deref(),
+                result.last_modified.as_deref(),
+                window.now,
+                feed_id.inner()
+            ],
+        )?,
         // A 304, or (defensively) a 200 without feed metadata: record the
         // successful contact without touching kind, site URL, or title.
         _ => tx.execute(
