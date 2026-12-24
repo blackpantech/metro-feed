@@ -36,10 +36,15 @@ case $action in
       # With GNU cp on btrfs/XFS this is a near-free reflink clone; elsewhere it is a full copy.
       # Registry dependencies are reused as-is; workspace crates rebuild because their path changed.
       # The cp of macOS has no --reflink option.
+      copy=(cp -a)
       if [[ $(cp --help 2>&1 || true) == *--reflink* ]]; then
-        cp -a --reflink=auto "$repo/target" "$wt/target"
-      else
-        cp -a "$repo/target" "$wt/target"
+        copy+=(--reflink=auto)
+      fi
+      # The copy only saves build time. It can fail when the disk is full or when a build is
+      # changing target/: drop what was copied, and let the worktree build from scratch.
+      if ! "${copy[@]}" "$repo/target" "$wt/target"; then
+        echo "warning: could not copy target/, the first build in $wt will be a full one" >&2
+        rm -rf "$wt/target"
       fi
     fi
     echo "$wt"
