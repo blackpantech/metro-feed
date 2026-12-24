@@ -1,4 +1,4 @@
-//! Test helpers shared by the refresh and subscribe tests.
+//! Test helpers shared by the refresh, pool, subscribe and import tests.
 //!
 //! Provides a [`MockFetcher`] implementing [`FeedFetcher`] and a
 //! [`MockResolver`] implementing [`ChannelResolver`] (so no test hits the

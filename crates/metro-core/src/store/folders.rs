@@ -169,10 +169,13 @@ enum OnExisting {
 
 /// Validate and trim a folder name.
 ///
+/// Every function taking a folder name applies it. Callers that must reject a
+/// bad name before doing anything else can call it up front.
+///
 /// # Errors
 ///
 /// - [`MetroError::Usage`] if the trimmed name is empty.
-fn validated_name(name: &str) -> Result<&str, MetroError> {
+pub(crate) fn validated_name(name: &str) -> Result<&str, MetroError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(MetroError::Usage(

@@ -66,6 +66,12 @@
 //!   counts them; `pruned` only counts stored entries that aged out.
 //!   Undated entries are always inserted.
 //!
+//! # Shared with imports
+//!
+//! [`crate::interchange`] fetches and stores feeds too. The worker pool and
+//! the write path of a new feed are re-exported to the crate for it, so that
+//! refreshing, subscribing and importing behave the same.
+//!
 //! # Testing seam
 //!
 //! The network is abstracted behind the [`FeedFetcher`] trait (dependency
@@ -83,14 +89,15 @@ mod subscribe;
 mod writer;
 
 #[cfg(all(test, feature = "test-utils"))]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::{collections::HashSet, sync::mpsc::Sender};
 
-use pool::FetchRequest;
+pub(crate) use pool::{FetchRequest, fetch_concurrently};
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params};
 pub use subscribe::{SubscribeOutcome, subscribe_feed, subscribe_url};
 pub use writer::FeedPreview;
+pub(crate) use writer::{InsertedFeed, insert_fetched_feed, new_feed_metadata, now_unix};
 
 use crate::{
     MetroError,

@@ -15,6 +15,7 @@
 //!   the id from a channel page, with no I/O.
 //! - [`feed_sync`]: getting fetched data into the database (refresh,
 //!   subscribe, dedup, backoff).
+//! - [`interchange`]: importing subscriptions from other readers' files.
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.
 
 pub mod config;
@@ -22,6 +23,7 @@ pub mod db;
 pub mod error;
 pub mod feed_sync;
 pub mod http;
+pub mod interchange;
 pub mod models;
 pub mod parse;
 pub mod store;

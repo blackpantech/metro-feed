@@ -59,12 +59,13 @@
 //!   feed only while `last_fetch` is still `NULL`, so a title supplied here or set
 //!   later through [`rename_feed`] is never overwritten afterwards.
 //!
-//!   [`add_feed`] is the network-free building block for offline and import
-//!   paths. Interactive subscription (`metro feeds add`) goes through
-//!   [`crate::feed_sync::subscribe_feed`] instead, which fetches the feed first
-//!   and inserts the real metadata and initial entries in one transaction
-//!   (users see the real kind and title at once, and dead URLs fail fast), so its rows never carry placeholders except the
-//!   host title when the feed declares none.
+//!   [`add_feed`] is the network-free building block for offline paths.
+//!   Subscribing (`metro feeds add`, [`crate::feed_sync::subscribe_feed`]) and
+//!   importing ([`crate::interchange::import_feeds`]) do not use it: both fetch
+//!   a feed first and insert its real metadata and initial entries in one
+//!   transaction (users see the real kind and title at once, and dead URLs are
+//!   reported immediately). They never store placeholder rows; only the title
+//!   falls back to the host when the feed declares none.
 //!
 //! # Concurrency
 //!
