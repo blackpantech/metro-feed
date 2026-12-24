@@ -15,11 +15,12 @@
 //! trimming, case-insensitive lookup, duplicate rejection, refusing to remove
 //! a non-empty folder, protecting the default `Unsorted` feed folder) are
 //! enforced by `metro_core::store::folders`, and errors are
-//! returned untouched so their [`MetroError`] variant decides the exit code:
+//! returned untouched so their [`MetroError`] variant decides the exit code.
+//! [`check`] reports the usage errors before the database is opened:
 //!
 //! | Situation                          | Core error              | Exit |
 //! |------------------------------------|-------------------------|------|
-//! | empty name                         | `Usage`                 | 2    |
+//! | empty name, new name too long      | `Usage`                 | 2    |
 //! | unknown folder (rename/remove)     | `NotFound`              | 3    |
 //! | duplicate name (add/rename)        | `Generic`               | 1    |
 //! | folder still contains feeds        | `Generic`               | 1    |
@@ -118,6 +119,31 @@ impl From<KindArg> for FolderKind {
 /// Text columns of one folder in `folders list`.
 fn folder_columns(folder: &Folder) -> Vec<String> {
     vec![folder.name().to_string()]
+}
+
+/// Check the arguments with the rules of the core that need no database, so
+/// that a usage error is reported before one is created.
+///
+/// # Errors
+///
+/// [`MetroError::Usage`] for a blank name, or a new name that is too long.
+pub fn check(args: &FoldersArgs) -> Result<(), MetroError> {
+    match &args.command {
+        FoldersCommand::List { .. } => {}
+        FoldersCommand::Add { name, .. } => {
+            folders::validated_name(name)?;
+        }
+        FoldersCommand::Rename {
+            old_name, new_name, ..
+        } => {
+            folders::trimmed_name(old_name)?;
+            folders::validated_name(new_name)?;
+        }
+        FoldersCommand::Remove { name, .. } => {
+            folders::trimmed_name(name)?;
+        }
+    }
+    Ok(())
 }
 
 /// Run a `metro folders` subcommand against a migrated connection.

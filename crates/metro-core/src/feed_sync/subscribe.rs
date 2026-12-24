@@ -298,6 +298,29 @@ fn store_subscription(
     })
 }
 
+/// Check the input of [`subscribe_url`] without a database or the network.
+///
+/// It runs the checks [`subscribe_url`] makes on the text it is given, so what
+/// passes here is only refused there for another reason. Callers that must
+/// reject bad input before opening the database can call it up front;
+/// [`subscribe_url`] does not rely on it.
+///
+/// # Errors
+///
+/// [`MetroError::Usage`] for an invalid URL, malformed channel input, a
+/// `YouTube` page that is not a channel, or a blank explicit title.
+pub fn validate_subscribe_input(url: &str, title: Option<&str>) -> Result<(), MetroError> {
+    match youtube::classify_input(url)? {
+        YoutubeInput::Unsupported { reason } => return Err(MetroError::Usage(reason)),
+        YoutubeInput::NotYoutube => {
+            feeds::normalize_feed_url(url)?;
+        }
+        YoutubeInput::ChannelId(_) | YoutubeInput::Handle(_) | YoutubeInput::LegacyName { .. } => {}
+    }
+    feeds::validate_explicit_title(title)?;
+    Ok(())
+}
+
 /// Subscribe to a feed given as a feed URL, a homepage URL or a `YouTube`
 /// channel.
 ///
@@ -1685,6 +1708,46 @@ mod tests {
         assert_eq!(resolver.calls(), Vec::<String>::new());
         assert_eq!(fetcher.calls(), []);
         assert_nothing_written(&conn);
+    }
+
+    /// The check made without a database refuses what `subscribe_url` refuses,
+    /// with the same message, and accepts every supported kind of input.
+    #[test]
+    fn test_validate_subscribe_input_agrees_with_subscribe_url() {
+        let mut conn = test_utils::test_conn();
+        let resolver = MockResolver::new(fixture_channel);
+        let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
+
+        for (input, title) in [
+            ("", None),
+            ("@", None),
+            ("UCtooShort", None),
+            ("not a url", None),
+            ("ftp://example.com/feed", None),
+            (SHORT_URL, None),
+            (ATOM_URL, Some(" ")),
+            (CHANNEL_ID, Some(" ")),
+            ("@name", Some(" ")),
+        ] {
+            let refused =
+                subscribe_youtube(&mut conn, &resolver, &fetcher, input, title, None, false)
+                    .unwrap_err();
+            let error = validate_subscribe_input(input, title).unwrap_err();
+            assert!(matches!(error, MetroError::Usage(_)), "{input}: {error:?}");
+            assert_eq!(error.to_string(), refused.to_string(), "{input}");
+        }
+
+        for input in [
+            ATOM_URL,
+            USERNAME_FEED,
+            CHANNEL_ID,
+            CHANNEL_FEED,
+            "@name",
+            "https://www.youtube.com/c/Name",
+        ] {
+            validate_subscribe_input(input, None).unwrap();
+            validate_subscribe_input(input, Some("Title")).unwrap();
+        }
     }
 
     #[test]

@@ -27,6 +27,10 @@
 //!
 //! - argument errors are reported by `clap`, whose exit code is 2 for usage
 //!   errors (matching `MetroError::Usage`) and 0 for `--help` / `--version`;
+//! - arguments that parse but break a rule of the core (a blank name, `--jobs
+//!   0`) are refused by the family's `check`, before the database is opened.
+//!   `clap` does not run these checks, because its messages quote the value as
+//!   it is, control characters included;
 //! - command failures are `MetroError`s, printed to stderr as
 //!   `metro: <error>` and mapped with `MetroError::exit_code`. Messages can
 //!   quote imported files, servers and paths, so they are sanitized like
@@ -189,7 +193,8 @@ fn execute(
 ///
 /// Each arm opens the database only if the command needs it, then hands the
 /// family's arguments, the connection and the shared output to the family
-/// module's `run`.
+/// module's `run`. Opening creates the file, so usage errors (the family's
+/// `check`) and unreadable import files are reported before it.
 fn dispatch(
     cli: &Cli,
     command: &Commands,
@@ -198,20 +203,24 @@ fn dispatch(
 ) -> Result<(), MetroError> {
     match command {
         Commands::Feeds(args) => {
+            feeds::check(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
             feeds::run(args, &mut conn, output)
         }
         Commands::Folders(args) => {
+            folders::check(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
             folders::run(args, &mut conn, output)
         }
         Commands::Refresh(args) => {
+            refresh::check_refresh(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
             // `--json` output is for machines: no progress noise at all.
             let progress = progress.filter(|_| !cli.json);
             refresh::run_refresh(args, &mut conn, output, progress)
         }
         Commands::View(args) => {
+            refresh::check_view(args)?;
             let conn = database::open(cli.db.as_deref())?;
             refresh::run_view(args, &conn, output)
         }
@@ -363,7 +372,7 @@ mod end_to_end_tests {
     use metro_core::{
         db,
         interchange::{self, ImportFormat},
-        store::feeds,
+        store::{feeds, folders::MAX_FOLDER_NAME_BYTES},
         test_server::{self, Reply},
         test_utils::{self, TempDir, TempPath},
     };
@@ -857,6 +866,52 @@ mod end_to_end_tests {
 
         let empty = metro(&db, &["folders", "add", " "]);
         assert_eq!(empty.code, 2);
+    }
+
+    /// Every usage error that can be told without the database is reported
+    /// before one is created.
+    #[test]
+    fn test_usage_errors_create_no_database_end_to_end() {
+        let too_long = "x".repeat(MAX_FOLDER_NAME_BYTES + 1);
+        let url = "https://example.com/feed";
+        let cases: &[&[&str]] = &[
+            &["feeds", "add", ""],
+            &["feeds", "add", "@"],
+            &["feeds", "add", "@a\u{1b}[31mb c"],
+            &["feeds", "add", "UCshort"],
+            &["feeds", "add", "https://youtu.be/x"],
+            &["feeds", "add", "not a url"],
+            &["feeds", "add", "ftp://example.com/feed"],
+            &["feeds", "add", url, "--title", " "],
+            &["feeds", "add", "@name", "--title", " "],
+            &["feeds", "add", url, "--folder", " "],
+            &["feeds", "list", "--folder", " "],
+            &["feeds", "move", "f1", "--folder", " "],
+            &["feeds", "rename", "f1", " "],
+            &["folders", "add", " "],
+            &["folders", "add", &too_long],
+            &["folders", "rename", " ", "Tech"],
+            &["folders", "rename", "Tech", " "],
+            &["folders", "rename", "Tech", &too_long],
+            &["folders", "remove", " "],
+            &["refresh", "--jobs", "0"],
+            &["refresh", "--folder", " "],
+            &["view", "f1", "--limit", "0"],
+            &["--json", "view", "f1", "--limit", "0"],
+        ];
+        for args in cases {
+            let db = TempPath::new();
+            let run = metro(&db, args);
+            assert_eq!(run.code, 2, "{args:?}: {}", run.err);
+            assert!(!db.path().exists(), "{args:?}");
+            assert_eq!(run.out, "", "{args:?}");
+            assert!(
+                run.err.starts_with("metro: Usage error: "),
+                "{args:?}: {}",
+                run.err
+            );
+            assert!(!run.err.contains('\u{1b}'), "{args:?}: {:?}", run.err);
+        }
     }
 
     /// Whole-file errors of `import`: the exit code, and a message on stderr

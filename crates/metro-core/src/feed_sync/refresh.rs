@@ -340,8 +340,15 @@ pub fn refresh_feeds<F: FeedFetcher>(
     })
 }
 
-/// Validate the requested pool size.
-fn resolve_concurrency(requested: Option<usize>) -> Result<usize, MetroError> {
+/// The worker pool size for a requested [`RefreshOptions::concurrency`].
+///
+/// [`refresh_feeds`] applies it. Callers that must reject a bad size before
+/// opening the database can call it up front.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Usage`] if `requested` is `Some(0)`.
+pub fn resolve_concurrency(requested: Option<usize>) -> Result<usize, MetroError> {
     match requested {
         None => Ok(DEFAULT_CONCURRENCY),
         Some(0) => Err(MetroError::Usage(

@@ -6,9 +6,9 @@
 //! "open + create parent directory + migrate" both live in
 //! `metro_core::db`, so the TUI opens exactly the same file the same way.
 //!
-//! The database is opened lazily by the commands that need it, never during
-//! argument parsing, so `--help`, `--version` and usage errors never create
-//! files.
+//! The database is opened lazily by the commands that need it, once their
+//! arguments are parsed and checked, so `--help`, `--version` and usage errors
+//! never create files.
 //!
 //! The default `Unsorted` folder is *not* created here: per the
 //! `folder-management` spec it appears on first use (the first feed added

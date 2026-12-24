@@ -67,6 +67,18 @@ pub enum EntryLimit {
 }
 
 impl EntryLimit {
+    /// Check the limit without a database.
+    ///
+    /// [`list_feed_entries`] applies the same check. Callers that must reject
+    /// a bad limit before opening the database can call it up front.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MetroError::Usage`] for [`EntryLimit::AtMost`]`(0)`.
+    pub fn validate(self) -> Result<(), MetroError> {
+        self.sql_limit().map(|_| ())
+    }
+
     /// The SQL `LIMIT` value, where `-1` means "no limit" in SQLite.
     fn sql_limit(self) -> Result<i64, MetroError> {
         let count = match self {

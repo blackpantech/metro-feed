@@ -236,10 +236,13 @@ pub fn validated_name(name: &str) -> Result<&str, MetroError> {
 /// Trim the name of a folder to look up. Its length does not matter, see the
 /// module documentation.
 ///
+/// [`find_folder`] applies it. Callers that must reject a blank name before
+/// opening the database can call it up front.
+///
 /// # Errors
 ///
 /// - [`MetroError::Usage`] if the trimmed name is empty.
-fn trimmed_name(name: &str) -> Result<&str, MetroError> {
+pub fn trimmed_name(name: &str) -> Result<&str, MetroError> {
     let name = name.trim();
     if name.is_empty() {
         return Err(MetroError::Usage(

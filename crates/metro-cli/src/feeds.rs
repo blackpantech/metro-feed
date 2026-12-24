@@ -18,11 +18,12 @@
 //!
 //! This module only parses arguments and renders results. Every rule lives in
 //! `metro-core` and errors are returned untouched, so their [`MetroError`]
-//! variant decides the exit code:
+//! variant decides the exit code. [`check`] reports the usage errors before the
+//! database is opened:
 //!
 //! | Situation                                                     | Core error | Exit |
 //! |---------------------------------------------------------------|------------|------|
-//! | invalid URL, blank `--title`                                  | `Usage`    | 2    |
+//! | invalid URL, blank title or `--folder`                        | `Usage`    | 2    |
 //! | malformed channel input, `YouTube` page that is not a channel | `Usage`    | 2    |
 //! | unknown feed ID or `--folder`                                 | `NotFound` | 3    |
 //! | homepage advertises no feed (autodiscovery)                   | `NotFound` | 3    |
@@ -231,6 +232,31 @@ enum AddRecord<'a> {
         /// Folder the feed would be stored in.
         folder_name: &'a str,
     },
+}
+
+/// Check the arguments with the rules of the core that need no database, so
+/// that a usage error is reported before one is created.
+///
+/// # Errors
+///
+/// [`MetroError::Usage`] for a blank folder name or title, or input of
+/// `feeds add` that cannot be a feed, a homepage or a channel.
+pub fn check(args: &FeedsArgs) -> Result<(), MetroError> {
+    match &args.command {
+        FeedsCommand::Add(add_args) => {
+            check_folder(add_args.folder.as_deref())?;
+            feed_sync::validate_subscribe_input(&add_args.url, add_args.title.as_deref())
+        }
+        FeedsCommand::List { folder } => check_folder(folder.as_deref()),
+        FeedsCommand::Move { folder, .. } => check_folder(Some(folder)),
+        FeedsCommand::Rename { title, .. } => feeds::validated_title(title).map(|_| ()),
+        FeedsCommand::Remove { .. } | FeedsCommand::Info { .. } => Ok(()),
+    }
+}
+
+/// Check the name given to a `--folder` that must exist.
+fn check_folder(name: Option<&str>) -> Result<(), MetroError> {
+    name.map(folders::trimmed_name).transpose().map(|_| ())
 }
 
 /// Run a `metro feeds` subcommand against a migrated connection, with the

@@ -330,10 +330,13 @@ pub(crate) fn validate_explicit_title(title: Option<&str>) -> Result<Option<&str
 
 /// Check and trim the title a user gives to a feed.
 ///
+/// Every function that stores such a title applies it. Callers that must
+/// reject a blank title before opening the database can call it up front.
+///
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if nothing is left once trimmed.
-fn validated_title(title: &str) -> Result<&str, MetroError> {
+pub fn validated_title(title: &str) -> Result<&str, MetroError> {
     let title = title.trim();
     if title.is_empty() {
         return Err(MetroError::Usage(

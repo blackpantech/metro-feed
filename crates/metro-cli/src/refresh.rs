@@ -46,7 +46,7 @@
 //! | some fetched feeds failed, at least one succeeded | 5 (`PartialSuccess`) |
 //! | every fetched feed failed                         | 1 (`Generic`) |
 //! | unknown feed ID or `--folder`                     | 3 (nothing fetched) |
-//! | `--jobs 0`, IDs together with `--folder`          | 2 |
+//! | `--jobs 0`, blank `--folder`, IDs together with `--folder` | 2 |
 //!
 //! # `view`
 //!
@@ -142,6 +142,29 @@ impl ViewArgs {
         };
         EntryFilter { read, limit }
     }
+}
+
+/// Check the arguments of `metro refresh` with the rules of the core that need
+/// no database, so that a usage error is reported before one is created.
+///
+/// # Errors
+///
+/// [`MetroError::Usage`] for a blank `--folder` or `--jobs 0`.
+pub fn check_refresh(args: &RefreshArgs) -> Result<(), MetroError> {
+    if let Some(name) = &args.folder {
+        folders::trimmed_name(name)?;
+    }
+    feed_sync::resolve_concurrency(args.jobs)?;
+    Ok(())
+}
+
+/// Same as [`check_refresh`], for `metro view`.
+///
+/// # Errors
+///
+/// [`MetroError::Usage`] for `--limit 0`.
+pub fn check_view(args: &ViewArgs) -> Result<(), MetroError> {
+    args.filter().limit.validate()
 }
 
 /// Run `metro refresh` with the production HTTP fetcher.

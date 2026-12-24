@@ -34,9 +34,11 @@ pub use fetcher::FeedFetcher;
 pub(crate) use pool::{FetchRequest, fetch_concurrently};
 pub use refresh::{
     DEFAULT_CONCURRENCY, FeedOutcome, FeedRefresh, FeedStatus, RefreshEvent, RefreshOptions,
-    RefreshReport, RefreshTarget, SkippedFeed, refresh_feeds,
+    RefreshReport, RefreshTarget, SkippedFeed, refresh_feeds, resolve_concurrency,
 };
-pub use subscribe::{SubscribeOptions, SubscribeOutcome, subscribe_feed, subscribe_url};
+pub use subscribe::{
+    SubscribeOptions, SubscribeOutcome, subscribe_feed, subscribe_url, validate_subscribe_input,
+};
 pub use writer::FeedPreview;
 pub(crate) use writer::{
     InsertedFeed, discard_entries_outside_window, insert_fetched_feed, new_feed_metadata, now_unix,
