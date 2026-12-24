@@ -3,14 +3,16 @@
 
 use std::{sync::mpsc, time::Duration};
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use super::*;
 use crate::{
+    MetroError,
     feed_sync::test_support::{self, MockFetcher},
-    models::{FeedKind, FolderKind},
+    http::client::FetchResult,
+    models::{FeedId, FeedKind, FolderKind},
     parse::FetchedEntry,
-    store::{feeds, folders},
+    store::{feeds, folders, prune::DEFAULT_WINDOW_DAYS},
     test_utils,
 };
 
