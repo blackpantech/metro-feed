@@ -15,7 +15,8 @@
 //! | another host, text that is not a URL | [`YoutubeInput::NotYoutube`] |
 //! | malformed channel input | [`MetroError::Usage`] |
 //!
-//! Paths stand for URLs on one of the [`CHANNEL_HOSTS`]. Query parameters,
+//! Paths stand for URLs on one of the [`CHANNEL_HOSTS`]. The scheme can be left
+//! out, as in `youtube.com/@name`: `https` is assumed. Query parameters,
 //! fragments, trailing slashes and extra path segments (`/@name/videos`) are
 //! ignored.
 //!
@@ -37,6 +38,8 @@
 //!   whitespace), because handles can be Unicode and only `YouTube` knows
 //!   which ones exist. Names are percent-decoded, so `@café`, `/@caf%C3%A9` and
 //!   `@caf%C3%A9`, copied from a URL, are the same handle.
+
+use std::borrow::Cow;
 
 use ::url::{Url, form_urlencoded};
 
@@ -146,7 +149,7 @@ pub fn classify_input(raw: &str) -> Result<YoutubeInput, MetroError> {
         return input.parse().map(YoutubeInput::ChannelId);
     }
 
-    let Ok(url) = Url::parse(input) else {
+    let Ok(url) = Url::parse(&with_scheme(input)) else {
         return Ok(YoutubeInput::NotYoutube);
     };
     let is_short_link = url.host_str() == Some(SHORT_LINK_HOST);
@@ -163,6 +166,21 @@ pub fn classify_input(raw: &str) -> Result<YoutubeInput, MetroError> {
         return Ok(unsupported("a youtu.be video link"));
     }
     classify_page(&url, input)
+}
+
+/// Put `https://` before text that starts with a known host, the way browsers
+/// show and accept URLs. Any other text is returned unchanged.
+fn with_scheme(input: &str) -> Cow<'_, str> {
+    let host = input.split(['/', '?', '#']).next().unwrap_or_default();
+    let is_known = CHANNEL_HOSTS
+        .iter()
+        .chain([&SHORT_LINK_HOST])
+        .any(|known| host.eq_ignore_ascii_case(known));
+    if is_known {
+        Cow::Owned(format!("https://{input}"))
+    } else {
+        Cow::Borrowed(input)
+    }
 }
 
 /// Classify an `http(s)` URL on one of the [`CHANNEL_HOSTS`].
@@ -499,6 +517,44 @@ mod tests {
     }
 
     #[test]
+    fn test_classify_known_hosts_without_a_scheme() {
+        assert_all(
+            &[
+                "youtube.com/@foo",
+                "www.youtube.com/@foo/videos",
+                "  M.YouTube.com/@foo?si=x ",
+            ],
+            &handle("foo"),
+        );
+        assert_all(
+            &[
+                "www.youtube.com/channel/UCmetroFixtureChannel001",
+                "youtube.com/feeds/videos.xml?channel_id=UCmetroFixtureChannel001",
+            ],
+            &channel(),
+        );
+        assert_all(&["youtube.com/foo"], &legacy(LegacyKind::Root, "foo"));
+        for input in ["youtu.be/xyz", "youtube.com", "youtube.com/watch?v=xyz"] {
+            let result = classify_input(input).unwrap();
+            assert!(
+                matches!(result, YoutubeInput::Unsupported { .. }),
+                "{input:?}: {result:?}"
+            );
+        }
+        assert_all_usage(&["youtube.com/channel/UCshort", "youtube.com/@"]);
+        // Only the exact hosts are recognized.
+        assert_all(
+            &[
+                "notyoutube.com/@foo",
+                "youtube.com.example.com/@foo",
+                "youtube.com@example.com/@foo",
+                "youtube.community/@foo",
+            ],
+            &YoutubeInput::NotYoutube,
+        );
+    }
+
+    #[test]
     fn test_classify_non_youtube_input() {
         assert_all(
             &[
@@ -512,7 +568,7 @@ mod tests {
                 "https://example.com/?u=https://www.youtube.com/@foo",
                 "https://www.youtube.com@example.com/@foo",
                 // Left to the regular path, which reports invalid URLs.
-                "youtube.com/@foo",
+                "example.com/@foo",
                 "foo",
                 "ftp://example.com/feed.xml",
             ],

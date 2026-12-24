@@ -24,6 +24,10 @@ The system SHALL classify YouTube input without network access as a channel id (
 - **WHEN** `https://m.youtube.com/channel/UC…/videos`, `http://youtube.com/channel/UC…` and `https://www.youtube.com/channel/UC…?si=x` are classified
 - **THEN** each is a channel id input carrying the same `UC…` id
 
+#### Scenario: URL without a scheme
+- **WHEN** `youtube.com/@foo` or `www.youtube.com/channel/UC…` is classified
+- **THEN** it is classified as the same URL with `https://`
+
 #### Scenario: Channel feed URL is channel id input
 - **WHEN** `http://youtube.com/feeds/videos.xml?channel_id=UC…` is classified
 - **THEN** it is a channel id input carrying that `UC…` id
