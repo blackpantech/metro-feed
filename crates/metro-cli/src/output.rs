@@ -412,6 +412,59 @@ mod tests {
         assert!(writer.flush().is_ok());
     }
 
+    /// A disk that is full once the given number of bytes is written.
+    struct FullDisk(usize);
+
+    impl Write for FullDisk {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let written = bytes.len().min(self.0);
+            if written == 0 {
+                return Err(ErrorKind::StorageFull.into());
+            }
+            self.0 -= written;
+            Ok(written)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Output that is lost must not look like a success, wherever it stops.
+    #[test]
+    fn test_failed_writes_are_generic_errors() {
+        type Render = fn(&mut Output<'_>) -> Result<(), MetroError>;
+        let renders: [(&str, Render); 6] = [
+            ("list", |output| output.list(&ROWS, columns)),
+            ("details", |output| {
+                output.details(&ROWS[0], &[("Name", Cow::Borrowed("a"))])
+            }),
+            ("report", |output| {
+                output.report(&ROWS[0], &[vec!["row".to_string()]], "done")
+            }),
+            ("outcome", |output| output.outcome(&ROWS[0], "done")),
+            ("note", |output| output.note("remark")),
+            ("document", |output| output.document(b"<opml/>\n")),
+        ];
+        for format in [
+            OutputFormat::Human,
+            OutputFormat::Tabular,
+            OutputFormat::Json,
+        ] {
+            for (name, write) in renders {
+                let length = render(format, |output| write(output).unwrap()).len();
+                for room in 0..length {
+                    let error = write(&mut Output::new(&mut FullDisk(room), format)).unwrap_err();
+                    let context = format!("{name} {format:?} {room}: {error}");
+                    assert_eq!(error.exit_code(), 1, "{context}");
+                    assert!(error.to_string().contains("output"), "{context}");
+                }
+                let mut enough = FullDisk(length);
+                assert!(write(&mut Output::new(&mut enough, format)).is_ok());
+            }
+        }
+    }
+
     #[test]
     fn test_document_is_written_unchanged() {
         let document = "a\tb\r\n\n  \u{1b}é";

@@ -429,6 +429,40 @@ mod end_to_end_tests {
         assert_eq!(metro(&db, &["folders", "list"]).out, "");
     }
 
+    /// Standard output is buffered, so a full disk may only show at the end.
+    #[test]
+    fn test_output_that_cannot_be_flushed_exits_1() {
+        /// Takes everything, then fails to pass it on.
+        struct LostBuffer;
+
+        impl Write for LostBuffer {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                Ok(bytes.len())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::ErrorKind::StorageFull.into())
+            }
+        }
+
+        let db = TempPath::new();
+        let command_line = [
+            OsStr::new("metro"),
+            OsStr::new("--db"),
+            db.path().as_os_str(),
+        ]
+        .into_iter()
+        .chain([OsStr::new("folders"), OsStr::new("list")]);
+        let cli = Cli::try_parse_from(command_line).unwrap();
+        let mut err = Vec::new();
+
+        let code = execute(&cli, &mut LostBuffer, &mut err, false, None);
+
+        assert_eq!(code, 1);
+        let err = String::from_utf8(err).unwrap();
+        assert!(err.contains("failed to write output"), "{err}");
+    }
+
     /// A local HTTP server answering `connections` requests by path, so
     /// `feeds add` runs its real autodiscovery and fetch code without the
     /// internet. Routes are `(path, content type, body)` served with
