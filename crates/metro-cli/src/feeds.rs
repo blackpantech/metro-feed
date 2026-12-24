@@ -101,7 +101,7 @@ use std::{borrow::Cow, collections::HashMap};
 use clap::{Args, Subcommand};
 use metro_core::{
     MetroError,
-    feed_sync::{self, FeedFetcher, FeedPreview, SubscribeOutcome},
+    feed_sync::{self, FeedFetcher, FeedPreview, SubscribeOptions, SubscribeOutcome},
     http::{
         client::Fetcher,
         discovery::{FeedDiscoverer, HttpDiscoverer},
@@ -287,9 +287,11 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
         resolver,
         fetcher,
         &args.url,
-        args.title.as_deref(),
-        folder.as_ref().map(Folder::id),
-        args.dry_run,
+        &SubscribeOptions {
+            title: args.title.as_deref(),
+            folder_id: folder.as_ref().map(Folder::id),
+            dry_run: args.dry_run,
+        },
     )?;
 
     match outcome {

@@ -61,7 +61,10 @@ use csv::Writer;
 use jiff::Timestamp;
 use metro_core::{
     MetroError, db,
-    feed_sync::{self, FeedFetcher, FeedOutcome, RefreshOptions, RefreshReport, RefreshTarget},
+    feed_sync::{
+        self, FeedFetcher, FeedOutcome, RefreshOptions, RefreshReport, RefreshTarget,
+        SubscribeOptions,
+    },
     http::client::{FetchResult, FetchStatus},
     interchange::{self, AddedFeed, ExportSummary, ImportFormat, ImportOptions, ImportReport},
     models::{Entry, Feed, FeedId, FeedKind, FolderId, FolderKind},
@@ -797,9 +800,10 @@ fn opml_round_trip_recreates_the_subscriptions() {
         &mut original.conn,
         &server,
         BLOG_URL,
-        None,
-        Some(folder),
-        false,
+        &SubscribeOptions {
+            folder_id: Some(folder),
+            ..SubscribeOptions::default()
+        },
     )
     .unwrap();
     server.take_requests();

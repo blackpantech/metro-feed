@@ -38,7 +38,7 @@ pub use refresh::{
     DEFAULT_CONCURRENCY, FeedOutcome, FeedRefresh, FeedStatus, RefreshEvent, RefreshOptions,
     RefreshReport, RefreshTarget, SkippedFeed, refresh_feeds,
 };
-pub use subscribe::{SubscribeOutcome, subscribe_feed, subscribe_url};
+pub use subscribe::{SubscribeOptions, SubscribeOutcome, subscribe_feed, subscribe_url};
 pub use writer::FeedPreview;
 pub(crate) use writer::{
     InsertedFeed, discard_entries_outside_window, insert_fetched_feed, new_feed_metadata, now_unix,

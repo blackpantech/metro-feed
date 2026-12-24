@@ -125,6 +125,17 @@ use crate::{
     youtube::{self, ChannelId, ChannelPage, YoutubeInput},
 };
 
+/// Options of [`subscribe_feed`] and [`subscribe_url`].
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SubscribeOptions<'a> {
+    /// Title that overrides the one the feed declares. It must not be blank.
+    pub title: Option<&'a str>,
+    /// Feed folder to put the feed in; `None` for the default `Unsorted` one.
+    pub folder_id: Option<FolderId>,
+    /// Make the requests and return what would be stored, but write nothing.
+    pub dry_run: bool,
+}
+
 /// Result of [`subscribe_feed`] and [`subscribe_url`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubscribeOutcome {
@@ -157,9 +168,7 @@ pub enum SubscribeOutcome {
 
 /// Fetch a feed and subscribe to it in one transaction.
 ///
-/// See the [module documentation](self) for the exact flow. `folder_id`
-/// `None` means the default `Unsorted` folder. `title` overrides the feed's
-/// declared title.
+/// See the [module documentation](self) for the exact flow.
 ///
 /// # Errors
 ///
@@ -176,16 +185,14 @@ pub fn subscribe_feed<F: FeedFetcher>(
     conn: &mut Connection,
     fetcher: &F,
     url: &str,
-    title: Option<&str>,
-    folder_id: Option<FolderId>,
-    dry_run: bool,
+    options: &SubscribeOptions<'_>,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let subscription = match check_subscription(conn, url, title, folder_id)? {
+    let subscription = match check_subscription(conn, url, options)? {
         Checked::New(subscription) => subscription,
         Checked::Duplicate(id) => return Ok(SubscribeOutcome::Duplicate { id }),
     };
     let result = fetcher.fetch(&subscription.url, None, None)?;
-    store_subscription(conn, subscription, dry_run, &result)
+    store_subscription(conn, subscription, options.dry_run, &result)
 }
 
 /// A subscription that passed the checks of [`check_subscription`].
@@ -220,21 +227,20 @@ enum Checked<'a> {
 fn check_subscription<'a>(
     conn: &Connection,
     url: &str,
-    title: Option<&'a str>,
-    folder_id: Option<FolderId>,
+    options: &SubscribeOptions<'a>,
 ) -> Result<Checked<'a>, MetroError> {
     let url = feeds::normalize_feed_url(url)?;
-    let explicit_title = feeds::validate_explicit_title(title)?;
+    let explicit_title = feeds::validate_explicit_title(options.title)?;
     if let Some(id) = feeds::find_feed_by_url(conn, &url)? {
         return Ok(Checked::Duplicate(id));
     }
-    if let Some(folder_id) = folder_id {
+    if let Some(folder_id) = options.folder_id {
         feeds::ensure_feed_folder(conn, folder_id)?;
     }
     Ok(Checked::New(NewSubscription {
         url,
         explicit_title,
-        folder_id,
+        folder_id: options.folder_id,
     }))
 }
 
@@ -306,8 +312,7 @@ fn store_subscription(
 /// advertised feed is handed to [`subscribe_feed`] (and fetched with
 /// `fetcher`). See the
 /// [module documentation](self#subscribing-from-user-input) for the flow.
-/// `folder_id`, `title`, and `dry_run` have the same meaning as for
-/// [`subscribe_feed`]. A dry run performs the requests but writes nothing.
+/// `options` are those of [`subscribe_feed`].
 ///
 /// # Errors
 ///
@@ -324,38 +329,32 @@ fn store_subscription(
 ///   discovered feed) does not parse, or a database operation fails.
 ///
 /// On any error, nothing is written.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "three independent network seams plus the parameters of `subscribe_feed`"
-)]
 pub fn subscribe_url<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
     conn: &mut Connection,
     discoverer: &D,
     resolver: &R,
     fetcher: &F,
     url: &str,
-    title: Option<&str>,
-    folder_id: Option<FolderId>,
-    dry_run: bool,
+    options: &SubscribeOptions<'_>,
 ) -> Result<SubscribeOutcome, MetroError> {
     let channel_id = match youtube::classify_input(url)? {
         YoutubeInput::ChannelId(id) => id,
         YoutubeInput::Handle(handle) => {
             let page = ChannelPage::Handle(&handle);
-            resolve_channel(conn, resolver, page, title, folder_id)?
+            resolve_channel(conn, resolver, page, options)?
         }
         YoutubeInput::LegacyName { kind, name } => {
             let page = ChannelPage::LegacyName { kind, name: &name };
-            resolve_channel(conn, resolver, page, title, folder_id)?
+            resolve_channel(conn, resolver, page, options)?
         }
         YoutubeInput::Unsupported { reason } => return Err(MetroError::Usage(reason)),
         YoutubeInput::NotYoutube => {
-            return subscribe_discovered(conn, discoverer, fetcher, url, title, folder_id, dry_run);
+            return subscribe_discovered(conn, discoverer, fetcher, url, options);
         }
     };
 
     let feed_url = youtube::canonical_feed_url(&channel_id);
-    subscribe_feed(conn, fetcher, &feed_url, title, folder_id, dry_run)
+    subscribe_feed(conn, fetcher, &feed_url, options)
 }
 
 /// Find the id of a channel known by name, after the checks that need no
@@ -366,17 +365,16 @@ pub fn subscribe_url<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
 ///
 /// # Errors
 ///
-/// [`MetroError::Usage`] or [`MetroError::NotFound`] for an invalid `title` or
+/// [`MetroError::Usage`] or [`MetroError::NotFound`] for an invalid title or
 /// folder, before any request; otherwise the resolver's error, unchanged.
 fn resolve_channel<R: ChannelResolver>(
     conn: &Connection,
     resolver: &R,
     page: ChannelPage<'_>,
-    title: Option<&str>,
-    folder_id: Option<FolderId>,
+    options: &SubscribeOptions<'_>,
 ) -> Result<ChannelId, MetroError> {
-    feeds::validate_explicit_title(title)?;
-    if let Some(folder_id) = folder_id {
+    feeds::validate_explicit_title(options.title)?;
+    if let Some(folder_id) = options.folder_id {
         feeds::ensure_feed_folder(conn, folder_id)?;
     }
     resolver.resolve(page)
@@ -393,11 +391,9 @@ fn subscribe_discovered<D: FeedDiscoverer, F: FeedFetcher>(
     discoverer: &D,
     fetcher: &F,
     url: &str,
-    title: Option<&str>,
-    folder_id: Option<FolderId>,
-    dry_run: bool,
+    options: &SubscribeOptions<'_>,
 ) -> Result<SubscribeOutcome, MetroError> {
-    let subscription = match check_subscription(conn, url, title, folder_id)? {
+    let subscription = match check_subscription(conn, url, options)? {
         Checked::New(subscription) => subscription,
         Checked::Duplicate(id) => return Ok(SubscribeOutcome::Duplicate { id }),
     };
@@ -405,10 +401,8 @@ fn subscribe_discovered<D: FeedDiscoverer, F: FeedFetcher>(
     // The normalized URL is requested so a direct feed's response is the one
     // of the URL it is stored under (and later refreshed from).
     match discoverer.discover(&subscription.url)? {
-        Discovery::Feed(result) => store_subscription(conn, subscription, dry_run, &result),
-        Discovery::Link(feed_url) => {
-            subscribe_feed(conn, fetcher, &feed_url, title, folder_id, dry_run)
-        }
+        Discovery::Feed(result) => store_subscription(conn, subscription, options.dry_run, &result),
+        Discovery::Link(feed_url) => subscribe_feed(conn, fetcher, &feed_url, options),
     }
 }
 
@@ -477,7 +471,8 @@ mod tests {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
-        let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
+        let outcome =
+            subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
 
         let SubscribeOutcome::Subscribed {
             id,
@@ -554,7 +549,8 @@ mod tests {
             ))
         });
 
-        let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
+        let outcome =
+            subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
 
         let SubscribeOutcome::Subscribed {
             feed, new_entries, ..
@@ -585,9 +581,10 @@ mod tests {
             &mut conn,
             &fetcher,
             ATOM_URL,
-            Some(" My Blog "),
-            None,
-            false,
+            &SubscribeOptions {
+                title: Some(" My Blog "),
+                ..SubscribeOptions::default()
+            },
         )
         .unwrap();
 
@@ -621,9 +618,7 @@ mod tests {
             &mut conn,
             &fetcher,
             "https://Blog.Example.com/feed.xml",
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
 
@@ -642,8 +637,16 @@ mod tests {
         let folder = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
-        let outcome =
-            subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, Some(folder), false).unwrap();
+        let outcome = subscribe_feed(
+            &mut conn,
+            &fetcher,
+            ATOM_URL,
+            &SubscribeOptions {
+                folder_id: Some(folder),
+                ..SubscribeOptions::default()
+            },
+        )
+        .unwrap();
 
         let SubscribeOutcome::Subscribed { id, .. } = outcome else {
             panic!("expected Subscribed, got {outcome:?}");
@@ -664,7 +667,8 @@ mod tests {
         let fetcher =
             MockFetcher::new(|_, _, _| Err(MetroError::Network("connection refused".to_string())));
 
-        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
+        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default())
+            .unwrap_err();
 
         assert!(matches!(error, MetroError::Network(_)));
         assert_eq!(test_support::row_count(&conn, "feeds"), 0);
@@ -680,7 +684,8 @@ mod tests {
             Err(MetroError::Generic("failed to parse feed".to_string()))
         });
 
-        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
+        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default())
+            .unwrap_err();
 
         assert!(matches!(error, MetroError::Generic(_)));
         assert_eq!(error.exit_code(), 1);
@@ -693,7 +698,8 @@ mod tests {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::not_modified()));
 
-        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
+        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default())
+            .unwrap_err();
 
         assert!(matches!(error, MetroError::Network(_)));
         assert_eq!(test_support::row_count(&conn, "feeds"), 0);
@@ -703,7 +709,8 @@ mod tests {
     fn test_subscribe_duplicate_is_returned_without_fetching() {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
-        let first = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
+        let first =
+            subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
             panic!("expected Subscribed, got {first:?}");
         };
@@ -712,9 +719,7 @@ mod tests {
             &mut conn,
             &fetcher,
             "https://ATOM.example.com/atom.xml?utm_source=x",
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
 
@@ -732,9 +737,13 @@ mod tests {
             let mut conn = test_utils::test_conn();
             let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(declared_site_url)));
 
-            let outcome =
-                subscribe_feed(&mut conn, &fetcher, CHANNEL_FEED_VARIANT, None, None, false)
-                    .unwrap();
+            let outcome = subscribe_feed(
+                &mut conn,
+                &fetcher,
+                CHANNEL_FEED_VARIANT,
+                &SubscribeOptions::default(),
+            )
+            .unwrap();
 
             let SubscribeOutcome::Subscribed { id, feed, .. } = outcome else {
                 panic!("expected Subscribed, got {outcome:?}");
@@ -769,8 +778,13 @@ mod tests {
             .id;
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
-        let outcome =
-            subscribe_feed(&mut conn, &fetcher, CHANNEL_FEED_VARIANT, None, None, false).unwrap();
+        let outcome = subscribe_feed(
+            &mut conn,
+            &fetcher,
+            CHANNEL_FEED_VARIANT,
+            &SubscribeOptions::default(),
+        )
+        .unwrap();
 
         assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
         assert_eq!(fetcher.calls(), []);
@@ -786,7 +800,8 @@ mod tests {
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
         for url in [LEGACY_CHANNEL_FEED, CHANNEL_FEED, CHANNEL_FEED_VARIANT] {
-            let outcome = subscribe_feed(&mut conn, &fetcher, url, None, None, false).unwrap();
+            let outcome =
+                subscribe_feed(&mut conn, &fetcher, url, &SubscribeOptions::default()).unwrap();
             assert_eq!(outcome, SubscribeOutcome::Duplicate { id }, "{url}");
         }
 
@@ -834,7 +849,8 @@ mod tests {
             Ok(test_support::atom_result())
         });
 
-        let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
+        let outcome =
+            subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
 
         assert_eq!(fetcher.calls().len(), 1);
         let id = feeds::find_feed_by_url(&conn, ATOM_URL).unwrap().unwrap();
@@ -859,7 +875,8 @@ mod tests {
         .unwrap();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
-        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
+        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default())
+            .unwrap_err();
 
         assert!(matches!(error, MetroError::Generic(message) if message.contains("refused")));
         assert_eq!(test_support::row_count(&conn, "feeds"), 0);
@@ -872,8 +889,16 @@ mod tests {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
-        let outcome =
-            subscribe_feed(&mut conn, &fetcher, CHANNEL_FEED_VARIANT, None, None, true).unwrap();
+        let outcome = subscribe_feed(
+            &mut conn,
+            &fetcher,
+            CHANNEL_FEED_VARIANT,
+            &SubscribeOptions {
+                dry_run: true,
+                ..SubscribeOptions::default()
+            },
+        )
+        .unwrap();
 
         let SubscribeOutcome::DryRun { feed } = outcome else {
             panic!("expected DryRun, got {outcome:?}");
@@ -900,9 +925,10 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             url,
-            None,
-            None,
-            dry_run,
+            &SubscribeOptions {
+                dry_run,
+                ..SubscribeOptions::default()
+            },
         )
         .unwrap()
     }
@@ -968,7 +994,8 @@ mod tests {
         let playlist = "https://www.youtube.com/feeds/videos.xml?playlist_id=PLfixture01";
         let fetcher = MockFetcher::new(|_, _, _| Ok(channel_result(None)));
 
-        let outcome = subscribe_feed(&mut conn, &fetcher, playlist, None, None, false).unwrap();
+        let outcome =
+            subscribe_feed(&mut conn, &fetcher, playlist, &SubscribeOptions::default()).unwrap();
 
         let SubscribeOutcome::Subscribed { id, .. } = outcome else {
             panic!("expected Subscribed, got {outcome:?}");
@@ -988,7 +1015,16 @@ mod tests {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
-        let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, true).unwrap();
+        let outcome = subscribe_feed(
+            &mut conn,
+            &fetcher,
+            ATOM_URL,
+            &SubscribeOptions {
+                dry_run: true,
+                ..SubscribeOptions::default()
+            },
+        )
+        .unwrap();
 
         let SubscribeOutcome::DryRun { feed } = outcome else {
             panic!("expected DryRun, got {outcome:?}");
@@ -1010,9 +1046,10 @@ mod tests {
             &mut conn,
             &fetcher,
             ATOM_URL,
-            None,
-            Some(FolderId::new(999)),
-            false,
+            &SubscribeOptions {
+                folder_id: Some(FolderId::new(999)),
+                ..SubscribeOptions::default()
+            },
         )
         .unwrap_err();
 
@@ -1025,9 +1062,17 @@ mod tests {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
 
-        let blank = subscribe_feed(&mut conn, &fetcher, ATOM_URL, Some("  "), None, false);
+        let blank = subscribe_feed(
+            &mut conn,
+            &fetcher,
+            ATOM_URL,
+            &SubscribeOptions {
+                title: Some("  "),
+                ..SubscribeOptions::default()
+            },
+        );
         assert!(matches!(blank, Err(MetroError::Usage(_))));
-        let bad_url = subscribe_feed(&mut conn, &fetcher, "ftp://x", None, None, false);
+        let bad_url = subscribe_feed(&mut conn, &fetcher, "ftp://x", &SubscribeOptions::default());
         assert!(matches!(bad_url, Err(MetroError::Usage(_))));
         assert_eq!(fetcher.calls(), []);
     }
@@ -1093,9 +1138,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             "https://Atom.example.com/?utm_source=x",
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
 
@@ -1126,9 +1169,10 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             "https://ATOM.example.com/atom.xml#top",
-            Some("Mine"),
-            None,
-            false,
+            &SubscribeOptions {
+                title: Some("Mine"),
+                ..SubscribeOptions::default()
+            },
         )
         .unwrap();
 
@@ -1184,9 +1228,10 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             ATOM_URL,
-            None,
-            None,
-            true,
+            &SubscribeOptions {
+                dry_run: true,
+                ..SubscribeOptions::default()
+            },
         )
         .unwrap();
 
@@ -1211,9 +1256,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             ATOM_URL,
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
@@ -1226,9 +1269,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             ATOM_URL,
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
 
@@ -1245,7 +1286,8 @@ mod tests {
     fn test_subscribe_url_discovered_duplicate_is_reported() {
         let mut conn = test_utils::test_conn();
         let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
-        let first = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
+        let first =
+            subscribe_feed(&mut conn, &fetcher, ATOM_URL, &SubscribeOptions::default()).unwrap();
         let SubscribeOutcome::Subscribed { id, .. } = first else {
             panic!("expected Subscribed, got {first:?}");
         };
@@ -1257,9 +1299,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             "https://atom.example.com",
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
 
@@ -1286,9 +1326,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             CHANNEL_FEED_VARIANT,
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
         assert_eq!(typed, SubscribeOutcome::Duplicate { id });
@@ -1300,9 +1338,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             "https://blog.example.com",
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
         assert_eq!(advertised, SubscribeOutcome::Duplicate { id });
@@ -1331,9 +1367,7 @@ mod tests {
                 &unused_resolver(),
                 &fetcher,
                 url,
-                None,
-                None,
-                false,
+                &SubscribeOptions::default(),
             )
             .unwrap();
             assert_eq!(outcome, SubscribeOutcome::Duplicate { id }, "{url}");
@@ -1359,9 +1393,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             CHANNEL_FEED_VARIANT,
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         )
         .unwrap();
 
@@ -1392,9 +1424,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             "nope",
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         );
         assert!(matches!(bad_url, Err(MetroError::Usage(_))));
         let blank = subscribe_url(
@@ -1403,9 +1433,10 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             ATOM_URL,
-            Some(" "),
-            None,
-            false,
+            &SubscribeOptions {
+                title: Some(" "),
+                ..SubscribeOptions::default()
+            },
         );
         assert!(matches!(blank, Err(MetroError::Usage(_))));
         let folder = subscribe_url(
@@ -1414,9 +1445,10 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             ATOM_URL,
-            None,
-            Some(FolderId::new(999)),
-            false,
+            &SubscribeOptions {
+                folder_id: Some(FolderId::new(999)),
+                ..SubscribeOptions::default()
+            },
         );
         assert!(matches!(folder, Err(MetroError::NotFound(_))));
 
@@ -1438,9 +1470,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             homepage,
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         );
         assert_eq!(network.unwrap_err().exit_code(), 4);
         let missing = subscribe_url(
@@ -1449,9 +1479,7 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             homepage,
-            None,
-            None,
-            false,
+            &SubscribeOptions::default(),
         );
         assert_eq!(missing.unwrap_err().exit_code(), 3);
 
@@ -1472,9 +1500,10 @@ mod tests {
             &unused_resolver(),
             &fetcher,
             "https://atom.example.com",
-            None,
-            None,
-            true,
+            &SubscribeOptions {
+                dry_run: true,
+                ..SubscribeOptions::default()
+            },
         )
         .unwrap();
 
@@ -1514,9 +1543,11 @@ mod tests {
             resolver,
             fetcher,
             input,
-            title,
-            folder_id,
-            dry_run,
+            &SubscribeOptions {
+                title,
+                folder_id,
+                dry_run,
+            },
         );
         assert_eq!(discoverer.calls(), Vec::<String>::new(), "{input}");
         outcome

@@ -461,7 +461,7 @@ mod command_tests {
 
     use metro_core::{
         db,
-        feed_sync::{self, FeedFetcher},
+        feed_sync::{self, FeedFetcher, SubscribeOptions},
         http::client::{FetchResult, FetchStatus},
         interchange::{ImportFormat, ImportOptions},
         models::{FeedKind, FolderKind},
@@ -528,8 +528,17 @@ mod command_tests {
         for (url, title, folder) in FEEDS {
             let folder = folder
                 .map(|name| folders::create_folder(&mut conn, name, FolderKind::Feeds).unwrap());
-            feed_sync::subscribe_feed(&mut conn, &MockFetcher, url, Some(title), folder, false)
-                .unwrap();
+            feed_sync::subscribe_feed(
+                &mut conn,
+                &MockFetcher,
+                url,
+                &SubscribeOptions {
+                    title: Some(title),
+                    folder_id: folder,
+                    ..SubscribeOptions::default()
+                },
+            )
+            .unwrap();
         }
         conn
     }
