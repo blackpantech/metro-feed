@@ -237,6 +237,31 @@ pub(crate) fn ensure_feed_folder(conn: &Connection, folder_id: FolderId) -> Resu
     Ok(())
 }
 
+/// Verify that a feed exists.
+///
+/// Writers call it inside their transaction (a [`Transaction`] dereferences
+/// to a [`Connection`]), so that the feed cannot be removed before the write
+/// that follows. Reads of what belongs to a feed call it to tell an unknown
+/// feed from one that has nothing.
+///
+/// # Errors
+///
+/// - [`MetroError::NotFound`] if no feed has the given ID.
+/// - [`MetroError::Generic`] if the database query fails.
+pub(crate) fn ensure_feed_exists(conn: &Connection, id: FeedId) -> Result<(), MetroError> {
+    let existing_id: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM feeds WHERE id = ?1",
+            params![id.inner()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if existing_id.is_none() {
+        return Err(MetroError::NotFound(format!("feed {id} not found")));
+    }
+    Ok(())
+}
+
 /// Normalize a feed URL into the form it is stored and compared under.
 ///
 /// Applies [`url::normalize_url`], then replaces any variant of a `YouTube`
@@ -644,18 +669,8 @@ pub fn move_feeds(
 
     let ids = unique_ids(ids);
     for id in &ids {
-        let existing_id: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM feeds WHERE id = ?1",
-                params![id.inner()],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if existing_id.is_none() {
-            return Err(MetroError::NotFound(format!("feed {id} not found")));
-        }
+        ensure_feed_exists(&tx, *id)?;
     }
-
     ensure_feed_folder(&tx, folder_id)?;
 
     let mut moved = Vec::with_capacity(ids.len());
@@ -693,18 +708,7 @@ pub fn rename_feed(conn: &mut Connection, id: FeedId, title: &str) -> Result<(),
     let title = validated_title(title)?;
 
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-    let existing_id: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM feeds WHERE id = ?1",
-            params![id.inner()],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if existing_id.is_none() {
-        return Err(MetroError::NotFound(format!("feed {id} not found")));
-    }
-
+    ensure_feed_exists(&tx, id)?;
     tx.execute(
         "UPDATE feeds SET title = ?1 WHERE id = ?2",
         params![title, id.inner()],

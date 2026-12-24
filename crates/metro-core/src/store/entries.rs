@@ -30,12 +30,13 @@
 //! Reads never write: listing entries does not mark them read (marking is
 //! the job of `metro read` / `metro mark`, later milestones).
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, Row, params};
 
 use crate::{
     MetroError,
     db::rows,
     models::{Entry, EntryId, FeedId},
+    store::feeds,
 };
 
 /// Number of entries [`EntryLimit::Recent`] returns.
@@ -134,7 +135,7 @@ pub fn list_feed_entries(
     filter: &EntryFilter,
 ) -> Result<Vec<Entry>, MetroError> {
     let limit = filter.limit.sql_limit()?;
-    ensure_feed_exists(conn, feed_id)?;
+    feeds::ensure_feed_exists(conn, feed_id)?;
 
     let unread_clause = match filter.read {
         ReadFilter::Any => "",
@@ -152,17 +153,6 @@ pub fn list_feed_entries(
         entries.push(row?.into_entry()?);
     }
     Ok(entries)
-}
-
-/// Fail with [`MetroError::NotFound`] unless the feed exists.
-fn ensure_feed_exists(conn: &Connection, feed_id: FeedId) -> Result<(), MetroError> {
-    conn.query_row(
-        "SELECT 1 FROM feeds WHERE id = ?1",
-        params![feed_id.inner()],
-        |_| Ok(()),
-    )
-    .optional()?
-    .ok_or_else(|| MetroError::NotFound(format!("feed {feed_id} not found")))
 }
 
 /// Raw entry columns as stored in SQLite, before conversion to [`Entry`].
@@ -243,7 +233,7 @@ mod limit_tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::{store::feeds, test_utils};
+    use crate::test_utils;
 
     fn feed(conn: &mut Connection, url: &str) -> FeedId {
         feeds::add_feed(conn, url, None, None).unwrap().id
