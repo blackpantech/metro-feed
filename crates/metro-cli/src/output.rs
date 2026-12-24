@@ -30,8 +30,9 @@
 //! that starts terminal escape sequences) with spaces. This keeps one record
 //! on one line, keeps tab-separated output parseable, and implements the
 //! spec's "remote text is stripped of terminal control sequences" rule for
-//! feed titles shown by later commands. JSON output needs no such step:
-//! `serde_json` escapes control characters.
+//! feed titles shown by later commands. JSON output keeps them, escaped:
+//! `serde_json` escapes those below U+0020, and [`escape_json_controls`] the
+//! others (U+007F to U+009F), which some terminals obey too.
 //!
 //! # Errors
 //!
@@ -89,6 +90,28 @@ pub fn sanitize(text: &str) -> Cow<'_, str> {
     } else {
         Cow::Borrowed(text)
     }
+}
+
+/// Escape the control characters that `serde_json` writes as they are: DEL and
+/// the C1 set (U+007F to U+009F), which JSON allows in strings.
+///
+/// `json` is a serialized value. Only its strings can hold such characters, so
+/// an escape sequence is valid wherever one is found, and the value does not
+/// change. Borrows when there is nothing to escape, which is the common case.
+fn escape_json_controls(json: &str) -> Cow<'_, str> {
+    if !json.contains(char::is_control) {
+        return Cow::Borrowed(json);
+    }
+    let mut escaped = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_control() {
+            let code = format!("\\u{:04x}", u32::from(c));
+            escaped.push_str(&code);
+        } else {
+            escaped.push(c);
+        }
+    }
+    Cow::Owned(escaped)
 }
 
 /// Map a write failure to the core error type (exit code 1).
@@ -306,9 +329,9 @@ impl<'w> Output<'w> {
 
     /// Write one compact JSON object followed by a newline.
     fn json_line<T: Serialize>(&mut self, record: &T) -> Result<(), MetroError> {
-        serde_json::to_writer(&mut *self.writer, record)
+        let json = serde_json::to_string(record)
             .map_err(|e| MetroError::Generic(format!("failed to serialize output: {e}")))?;
-        writeln!(self.writer).map_err(|e| write_error(&e))
+        writeln!(self.writer, "{}", escape_json_controls(&json)).map_err(|e| write_error(&e))
     }
 
     /// Write one record as tab-separated sanitized fields.
@@ -494,6 +517,19 @@ mod tests {
         assert_eq!(sanitize("plain"), "plain");
         assert!(matches!(sanitize("plain"), Cow::Borrowed(_)));
         assert_eq!(sanitize("a\tb\nc\u{1b}[31m"), "a b c [31m");
+    }
+
+    /// Every control character is escaped, and read back unchanged.
+    #[test]
+    fn test_json_holds_no_control_characters() {
+        let text: String = ('\0'..='\u{a0}').chain("é\u{9b}2J".chars()).collect();
+        let json = render(OutputFormat::Json, |o| o.outcome(&text, "").unwrap());
+
+        let line = json.strip_suffix('\n').unwrap();
+        assert!(!line.contains(char::is_control), "{line:?}");
+        assert!(line.ends_with("\u{a0}é\\u009b2J\""), "{line:?}");
+        assert!(line.contains("~\\u007f\\u0080"), "{line:?}");
+        assert_eq!(serde_json::from_str::<String>(line).unwrap(), text);
     }
 
     #[test]

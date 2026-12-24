@@ -325,7 +325,7 @@ The system SHALL expose `metro view <f-id> [--all|--unread] [--limit <n>]` to li
 - **THEN** `metro view` lists the undated entry first
 
 ### Requirement: Machine-readable output
-With `--json`, list commands (`folders list`, `feeds list`, `view`) SHALL print NDJSON (one JSON object per record per line), and single-result commands SHALL print one JSON object per line (one per affected feed for batch `remove`/`move`). Typed IDs SHALL appear as their prefixed strings (`"fo3"`, `"f12"`, `"e4031"`), and an `id` value copied from JSON output SHALL be accepted verbatim as a command argument. An empty list SHALL print nothing.
+With `--json`, list commands (`folders list`, `feeds list`, `view`) SHALL print NDJSON (one JSON object per record per line), and single-result commands SHALL print one JSON object per line (one per affected feed for batch `remove`/`move`). Typed IDs SHALL appear as their prefixed strings (`"fo3"`, `"f12"`, `"e4031"`), and an `id` value copied from JSON output SHALL be accepted verbatim as a command argument. An empty list SHALL print nothing. Control characters in strings, U+007F to U+009F included, SHALL be written as escape sequences, so that printing the output cannot drive a terminal.
 
 #### Scenario: JSON output format
 - **WHEN** `metro feeds list --json` is run
@@ -338,6 +338,10 @@ With `--json`, list commands (`folders list`, `feeds list`, `view`) SHALL print 
 #### Scenario: Entries JSON
 - **WHEN** `metro view f12 --json` is run
 - **THEN** each line is one entry object with prefixed `id` (`"e…"`) and `feed_id` (`"f12"`) strings
+
+#### Scenario: Control characters are escaped in JSON
+- **WHEN** a JSON record holds a string with U+009B
+- **THEN** it is written as `\u009b`, and parsing the line gives the original string
 
 #### Scenario: JSON IDs round-trip as arguments
 - **WHEN** the `id` of a line of `metro feeds list --json` (e.g. `"f12"`) is passed to `metro feeds info`
