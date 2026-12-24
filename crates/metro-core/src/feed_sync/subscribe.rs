@@ -42,9 +42,11 @@
 //!    else the URL host; the real kind and site URL.
 //! 6. With `dry_run`, return [`SubscribeOutcome::DryRun`] without writing
 //!    (not even the default `Unsorted` folder).
-//! 7. Otherwise resolve the folder (default `Unsorted`), then in one
-//!    `IMMEDIATE` transaction re-check for a concurrent duplicate, insert the
-//!    feed row, and apply the fetch result exactly as a refresh would.
+//! 7. Otherwise, in one `IMMEDIATE` transaction, re-check for a concurrent
+//!    duplicate, resolve the folder (creating the default `Unsorted` if
+//!    needed), insert the feed row, and apply the fetch result exactly as a
+//!    refresh would. A duplicate found here or a database error rolls all of
+//!    it back, the default folder included.
 //!
 //! # Subscribing from user input
 //!
@@ -222,13 +224,6 @@ fn store_subscription(
         return Ok(SubscribeOutcome::DryRun { feed });
     }
 
-    // Default-folder creation runs in its own (idempotent) transaction, so
-    // resolve it before taking the write lock, as `add_feed` does.
-    let target_folder = match folder_id {
-        Some(folder_id) => folder_id,
-        None => folders::ensure_default(conn)?,
-    };
-
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if let Some(id) = feeds::find_feed_by_url(&tx, &feed.url)? {
         // Another process subscribed the same URL while we were fetching.
@@ -236,6 +231,12 @@ fn store_subscription(
         return Ok(SubscribeOutcome::Duplicate { id });
     }
 
+    // Created in this transaction and only once the feed is known to be new,
+    // so neither a duplicate nor a failed insert leaves an empty folder.
+    let target_folder = match folder_id {
+        Some(folder_id) => folder_id,
+        None => folders::ensure_default_in(&tx)?.id(),
+    };
     let now = writer::now_unix();
     let cutoff = prune::window_cutoff(DEFAULT_WINDOW_DAYS, now)?;
     let InsertedFeed { id, new_entries } =
@@ -386,8 +387,10 @@ mod tests {
 
     use super::*;
     use crate::{
+        db,
         feed_sync::test_support::{self, MockFetcher, MockResolver},
         models::{FeedKind, FolderKind},
+        test_utils,
     };
 
     const ATOM_URL: &str = "https://atom.example.com/atom.xml";
@@ -778,6 +781,56 @@ mod tests {
         assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
         assert_eq!(test_support::row_count(&conn, "feeds"), 1);
         assert_eq!(test_support::row_count(&conn, "entries"), 0);
+    }
+
+    /// Another process subscribes the same feed, in its own folder, while the
+    /// feed is being fetched. The late subscription is a duplicate and leaves
+    /// nothing behind, not even the default folder it no longer needs.
+    #[test]
+    fn test_subscribe_losing_a_race_leaves_no_default_folder() {
+        let path = test_utils::temp_db_path();
+        let mut conn = db::open_migrated(&path).unwrap();
+        let fetcher = MockFetcher::new(|url, _, _| {
+            let mut other = db::open(&path)?;
+            let folder = folders::create_folder(&mut other, "Elsewhere", FolderKind::Feeds)?;
+            feeds::add_feed(&mut other, url, None, Some(folder))?;
+            Ok(test_support::atom_result())
+        });
+
+        let outcome = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap();
+
+        assert_eq!(fetcher.calls().len(), 1);
+        let id = feeds::find_feed_by_url(&conn, ATOM_URL).unwrap().unwrap();
+        assert_eq!(outcome, SubscribeOutcome::Duplicate { id });
+        let folder_names: Vec<String> = folders::list_folders(&conn, FolderKind::Feeds)
+            .unwrap()
+            .into_iter()
+            .map(|folder| folder.name)
+            .collect();
+        assert_eq!(folder_names, ["Elsewhere"]);
+        assert_eq!(test_support::row_count(&conn, "feeds"), 1);
+        assert_eq!(test_support::row_count(&conn, "entries"), 0);
+
+        drop(conn);
+        test_utils::cleanup_temp_db(&path);
+    }
+
+    #[test]
+    fn test_subscribe_database_error_writes_nothing() {
+        let mut conn = test_support::test_conn();
+        conn.execute_batch(
+            "CREATE TRIGGER refuse_entries BEFORE INSERT ON entries \
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
+        )
+        .unwrap();
+        let fetcher = MockFetcher::new(|_, _, _| Ok(test_support::atom_result()));
+
+        let error = subscribe_feed(&mut conn, &fetcher, ATOM_URL, None, None, false).unwrap_err();
+
+        assert!(matches!(error, MetroError::Generic(message) if message.contains("refused")));
+        assert_eq!(test_support::row_count(&conn, "feeds"), 0);
+        // Not even the default folder is created.
+        assert_eq!(test_support::row_count(&conn, "folders"), 0);
     }
 
     #[test]

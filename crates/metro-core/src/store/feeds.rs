@@ -28,10 +28,10 @@
 //!   copy could disagree.
 //! - **Folder assignment**: feeds always live in a folder of kind
 //!   [`FolderKind::Feeds`]. When no folder is supplied, [`add_feed`] assigns
-//!   the idempotent default `Unsorted` folder via
-//!   [`crate::store::folders::ensure_default`]. Adding or moving a feed into a
-//!   `Saved` folder is rejected because the two folder namespaces are
-//!   separate.
+//!   the default `Unsorted` folder, created if needed in the same transaction
+//!   as the feed, so neither a duplicate nor a failed insert leaves an empty
+//!   folder behind. Adding or moving a feed into a `Saved` folder is rejected
+//!   because the two folder namespaces are separate.
 //! - **Cascade deletion**: [`remove_feed`] deletes the feed row; the schema's
 //!   `ON DELETE CASCADE` on `entries.feed_id` removes its entries in the same
 //!   statement. Connections opened through [`crate::db::open`] enforce
@@ -444,11 +444,11 @@ pub(crate) fn insert_feed(tx: &Transaction<'_>, feed: &NewFeed<'_>) -> Result<Fe
 /// The URL is normalized before it is compared and stored (see the
 /// [module documentation](self)). A duplicate returns the existing feed's ID with
 /// [`AddFeedOutcome::created`] set to `false`; it never modifies the existing
-/// subscription.
+/// subscription and creates no folder.
 ///
-/// When `folder_id` is `None` the feed is assigned to the idempotent
-/// `Unsorted` feed folder. When a folder is supplied it must exist and be of
-/// kind [`FolderKind::Feeds`].
+/// When `folder_id` is `None` the feed is assigned to the default `Unsorted`
+/// feed folder, which is created with the feed if it does not exist yet. When
+/// a folder is supplied it must exist and be of kind [`FolderKind::Feeds`].
 ///
 /// `title` is trimmed. An explicitly empty title is rejected so the CLI does
 /// not silently store a blank display name; callers that have no title pass
@@ -471,14 +471,6 @@ pub fn add_feed(
     let explicit_title = validate_explicit_title(title)?;
     let title = explicit_title.unwrap_or(placeholders.title.as_str());
 
-    // Creating the default folder runs in its own transaction (folder
-    // creation is idempotent), so resolve it before taking the write lock for
-    // the subscription.
-    let target_folder = match folder_id {
-        Some(folder_id) => folder_id,
-        None => folders::ensure_default(conn)?,
-    };
-
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     if let Some(id) = find_feed_by_url(&tx, &normalized)? {
@@ -487,6 +479,12 @@ pub fn add_feed(
         return Ok(AddFeedOutcome { id, created: false });
     }
 
+    // Created in this transaction and only once the feed is known to be new,
+    // so neither a duplicate nor a failed insert leaves an empty folder.
+    let target_folder = match folder_id {
+        Some(folder_id) => folder_id,
+        None => folders::ensure_default_in(&tx)?.id(),
+    };
     let id = insert_feed(
         &tx,
         &NewFeed {
@@ -924,6 +922,39 @@ mod tests {
         assert!(!second.created);
         assert!(!second.is_new());
         assert_eq!(row_count(&conn, "feeds"), 1);
+    }
+
+    #[test]
+    fn test_add_feed_duplicate_creates_no_default_folder() {
+        let mut conn = test_conn();
+        let tech = folders::create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+        let first = add_feed(&mut conn, "https://example.com/feed.xml", None, Some(tech)).unwrap();
+
+        let second = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap();
+
+        assert_eq!(second.id, first.id);
+        assert!(!second.created);
+        let folders = folders::list_folders(&conn, FolderKind::Feeds).unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].id(), tech);
+        assert_eq!(list_feeds(&conn, None).unwrap()[0].folder_id(), tech);
+    }
+
+    #[test]
+    fn test_add_feed_database_error_writes_nothing() {
+        let mut conn = test_conn();
+        conn.execute_batch(
+            "CREATE TRIGGER refuse_feeds BEFORE INSERT ON feeds \
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END",
+        )
+        .unwrap();
+
+        let error = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap_err();
+
+        assert!(matches!(error, MetroError::Generic(message) if message.contains("refused")));
+        assert_eq!(row_count(&conn, "feeds"), 0);
+        // Not even the default folder is created.
+        assert_eq!(row_count(&conn, "folders"), 0);
     }
 
     #[test]

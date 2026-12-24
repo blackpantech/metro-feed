@@ -487,8 +487,9 @@ pub fn delete_folder(conn: &mut Connection, id: FolderId) -> Result<(), MetroErr
 /// Ensure the default `Unsorted` folder exists, returning its ID.
 ///
 /// Creates the default folder of kind [`DEFAULT_FOLDER_KIND`] on first use and
-/// returns the existing folder's ID on every subsequent call. Callers that
-/// add a feed without an explicit folder use this to obtain the target. The
+/// returns the existing folder's ID on every subsequent call. The folder is
+/// committed at once: a write that adds a feed to it uses `ensure_default_in`
+/// instead, so that the folder is only created together with the feed. The
 /// folder is protected from deletion and renaming (see [`delete_folder`] and
 /// [`rename_folder`]).
 ///

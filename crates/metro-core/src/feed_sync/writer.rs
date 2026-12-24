@@ -22,7 +22,7 @@
 //!      (the same rule as a refresh).
 //! 2. [`insert_fetched_feed`] inserts the row and applies the fetch result
 //!    exactly as a refresh would, inside the caller's transaction. The caller
-//!    also looks for a duplicate in that transaction.
+//!    also looks for a duplicate and picks the folder in that transaction.
 //!
 //! # What a successful fetch records
 //!
