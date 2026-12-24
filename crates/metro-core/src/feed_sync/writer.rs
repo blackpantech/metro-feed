@@ -202,9 +202,9 @@ pub(crate) fn new_feed_metadata(
 /// Insert a newly fetched feed and its entries inside `tx`.
 ///
 /// `metadata` comes from [`new_feed_metadata`] for the same `result`. `window`
-/// has the same meaning as for [`apply_fetch_success`], which
-/// stores the validators, `last_fetch` and the entries. The caller has
-/// checked in `tx` that the feed is not subscribed yet, and commits.
+/// has the same meaning as for [`apply_fetch_success`], which stores the
+/// validators, `last_fetch` and the entries. The caller has checked in `tx` that
+/// the feed is not subscribed yet, and commits.
 ///
 /// # Errors
 ///
@@ -237,11 +237,11 @@ pub(crate) fn insert_fetched_feed(
 ///
 /// `feed_url` is the feed's stored URL, see [`apply_fetch_success`].
 ///
-/// The parsed feed title (if any) is offered as the title candidate, so it
-/// is applied only on the feed's first successful fetch: titles are user-editable and the schema has
-/// no "custom title" flag, so a title is set once and never overwritten. Entries
-/// dated before `cutoff` (that of the refresh's [`EntryWindow`]) are
-/// skipped; see the module documentation.
+/// The parsed feed title (if any) is offered as the title candidate, so it is
+/// applied only on the feed's first successful fetch: titles are user-editable
+/// and the schema has no "custom title" flag, so a title is set once and never
+/// overwritten. Entries dated before `cutoff` (that of the refresh's
+/// [`EntryWindow`]) are skipped; see the module documentation.
 ///
 /// Returns the number of new entries inserted.
 ///
@@ -427,9 +427,9 @@ pub(crate) fn discard_entries_outside_window(result: &mut FetchResult, window: E
 /// Sets `error_state` to `message` and `last_error_at` to the failure time
 /// (now), increments `consecutive_failures`, and sets `next_retry` to the
 /// backoff deadline from [`backoff::next_retry_at`] for the incremented counter,
-/// relative to that same failure time. `last_fetch` is left
-/// untouched (it is success-only). A feed that was removed meanwhile is silently ignored:
-/// there is no row left to annotate.
+/// relative to that same failure time. `last_fetch` is left untouched (it is
+/// success-only). A feed that was removed meanwhile is silently ignored: there is
+/// no row left to annotate.
 ///
 /// # Errors
 ///

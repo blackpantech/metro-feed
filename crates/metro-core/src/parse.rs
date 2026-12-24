@@ -37,7 +37,6 @@
 //! `YouTube` channel feeds are plain Atom here; the store gives them their own
 //! kind.
 //!
-//!
 //! # Errors
 //!
 //! [`parse_feed`] returns [`MetroError::Generic`] when the body is not a

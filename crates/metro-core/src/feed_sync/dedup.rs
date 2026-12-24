@@ -18,7 +18,7 @@
 //!
 //! The URL tier is **also** enforced independently of the key by the writer
 //! (an entry whose URL is already stored for the same feed is skipped even
-//! when its guid is new); see `refresh::writer`.
+//! when its guid is new); see `feed_sync::writer`.
 //!
 //! # Hash stability
 //!

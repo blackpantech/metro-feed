@@ -18,11 +18,10 @@
 //! | 6 or more | 24 hours (cap) |
 //!
 //! The delay is relative to the failure time, so a stale deadline left by a
-//! long offline period resolves naturally on the next run (design risk
-//! table). A failing feed is never deleted automatically; only the counter
-//! and the deadline change, and a success resets both. These functions are
-//! pure (no clock, no database) so the schedule is unit-testable in
-//! isolation.
+//! long offline period resolves naturally on the next run. A failing feed is
+//! never deleted automatically; only the counter and the deadline change, and a
+//! success resets both. These functions are pure (no clock, no database) so the
+//! schedule is unit-testable in isolation.
 
 use std::time::Duration;
 
