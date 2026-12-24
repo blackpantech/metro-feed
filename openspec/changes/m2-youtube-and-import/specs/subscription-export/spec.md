@@ -40,14 +40,19 @@ Titles and URLs SHALL be escaped as XML, and characters that XML 1.0 forbids (su
 - **THEN** both documents list the same outlines in the same order
 
 ### Requirement: Export round-trips through import
-Importing an export into an empty database SHALL recreate the same feed URLs, titles, kinds and folder memberships, for every feed that is still reachable (an import fetches each feed and rejects unreachable ones). The exceptions are:
-- characters that XML 1.0 forbids are removed from titles and folder names;
-- a YouTube channel stored under another URL comes back under its canonical one, and two feeds of one channel come back as one;
-- the import refuses a file with a folder name over its length limit (see subscription-import).
+Importing an export into an empty database SHALL recreate the same feed URLs, titles, kinds and folder memberships, for every feed that is still reachable (an import fetches each feed and rejects unreachable ones). Characters that XML 1.0 forbids SHALL be the only part of a title or folder name that is lost.
 
 #### Scenario: Round trip into an empty database
 - **WHEN** a database's export is imported into an empty database while every feed is reachable
 - **THEN** both databases hold the same feed URLs, titles, kinds and folder memberships
+
+#### Scenario: One channel stored under two URLs
+- **WHEN** a database holds one YouTube channel twice, under two URLs, and its export is imported into an empty database
+- **THEN** both feeds are in the export under the canonical URL, and the import adds the first and reports the other as a duplicate
+
+#### Scenario: Folder name over the import's length limit
+- **WHEN** an exported folder has a name longer than the import accepts
+- **THEN** the export holds the full name, and importing it is refused with an error naming the limit
 
 ### Requirement: Export write failures
 A failure to write the export SHALL be a generic error (exit code 1).
