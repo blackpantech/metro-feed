@@ -51,6 +51,12 @@
 //! 5-second busy timeout configured by [`crate::db::open`], concurrent
 //! writers wait for each other instead of failing fast.
 //!
+//! A caller that creates a folder as one step of a larger write uses the
+//! transaction-scoped forms, `find_or_create_feed_folder_in` and
+//! `ensure_default_in`. They run in the caller's transaction, so a write that
+//! is rolled back leaves no empty folder behind. The public functions are the
+//! same code in a transaction of their own.
+//!
 //! # Usage notes for callers
 //!
 //! Callers must pass a migrated connection (see
@@ -75,7 +81,8 @@ use crate::{
 /// [`rename_folder`] refuse it (see [`is_default_folder`]).
 pub const DEFAULT_FOLDER_NAME: &str = "Unsorted";
 
-/// Kind of the default folder named [`DEFAULT_FOLDER_NAME`].
+/// Kind of the default folder named [`DEFAULT_FOLDER_NAME`]. It is created
+/// like any other feed folder.
 ///
 /// Only the feed-folder namespace has a default in M1; a saved folder named
 /// `Unsorted` is an ordinary folder. (The saved-items default, `Inbox`,
@@ -175,40 +182,95 @@ fn validated_name(name: &str) -> Result<&str, MetroError> {
     Ok(name)
 }
 
-/// Shared implementation of [`create_folder`] and [`create_new_folder`].
+/// Look up or insert a folder inside the caller's write transaction.
+///
+/// The one implementation behind every folder creation. `name` must already
+/// be validated with [`validated_name`]. Returns the stored folder, whose name
+/// keeps the casing of its first creation. The caller commits.
+///
+/// # Errors
+///
+/// - [`MetroError::Generic`] if the folder exists and `on_existing` is
+///   [`OnExisting::Reject`], or if the database lookup or insert fails.
+fn create_folder_in(
+    tx: &Transaction<'_>,
+    name: &str,
+    kind: FolderKind,
+    on_existing: OnExisting,
+) -> Result<Folder, MetroError> {
+    let existing: Option<(i64, String)> = tx
+        .query_row(
+            "SELECT id, name FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
+            params![kind.as_str(), name],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+
+    match (existing, on_existing) {
+        (None, _) => Ok(Folder::new(insert_folder(tx, name, kind)?, name, kind)),
+        (Some((row_id, stored_name)), OnExisting::Reuse) => Ok(Folder::new(
+            rows::folder_id_from_row_id(row_id)?,
+            stored_name,
+            kind,
+        )),
+        (Some(_), OnExisting::Reject) => Err(MetroError::Generic(format!(
+            "a {kind} folder named {name:?} already exists"
+        ))),
+    }
+}
+
+/// Shared implementation of [`create_folder`] and [`create_new_folder`]:
+/// [`create_folder_in`] in its own `IMMEDIATE` transaction.
 fn create_folder_with(
     conn: &mut Connection,
     name: &str,
     kind: FolderKind,
     on_existing: OnExisting,
-) -> Result<FolderId, MetroError> {
+) -> Result<Folder, MetroError> {
     let name = validated_name(name)?;
 
     // IMMEDIATE takes the write lock up front so the duplicate check and the
-    // insert are atomic with respect to other processes.
+    // insert are atomic with respect to other processes. An error drops the
+    // transaction, which rolls it back.
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-
-    let existing_id: Option<i64> = tx
-        .query_row(
-            "SELECT id FROM folders WHERE kind = ?1 AND lower(name) = lower(?2)",
-            params![kind.as_str(), name],
-            |row| row.get(0),
-        )
-        .optional()?;
-
-    let folder_id = match (existing_id, on_existing) {
-        (None, _) => insert_folder(&tx, name, kind)?,
-        (Some(row_id), OnExisting::Reuse) => rows::folder_id_from_row_id(row_id)?,
-        (Some(_), OnExisting::Reject) => {
-            // Dropping the transaction rolls it back; nothing was written.
-            return Err(MetroError::Generic(format!(
-                "a {kind} folder named {name:?} already exists"
-            )));
-        }
-    };
-
+    let folder = create_folder_in(&tx, name, kind, on_existing)?;
     tx.commit()?;
-    Ok(folder_id)
+    Ok(folder)
+}
+
+/// Find the feed folder called `name`, or create it, inside the caller's
+/// write transaction.
+///
+/// For callers that create folders as part of a larger write: if they roll
+/// back, the folder disappears with the rest. Same name rules as
+/// [`create_folder`] (trimmed, ASCII case-insensitive). A saved folder of the
+/// same name is ignored, since the two namespaces are separate. Returns the
+/// stored folder, whose name keeps the casing of its first creation.
+///
+/// # Errors
+///
+/// - [`MetroError::Usage`] if the trimmed name is empty.
+/// - [`MetroError::Generic`] if the database lookup or insert fails.
+pub(crate) fn find_or_create_feed_folder_in(
+    tx: &Transaction<'_>,
+    name: &str,
+) -> Result<Folder, MetroError> {
+    create_folder_in(
+        tx,
+        validated_name(name)?,
+        FolderKind::Feeds,
+        OnExisting::Reuse,
+    )
+}
+
+/// [`ensure_default`] inside the caller's write transaction, so that a
+/// default folder created for a write that is rolled back does not outlive it.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Generic`] if the database lookup or insert fails.
+pub(crate) fn ensure_default_in(tx: &Transaction<'_>) -> Result<Folder, MetroError> {
+    find_or_create_feed_folder_in(tx, DEFAULT_FOLDER_NAME)
 }
 
 /// Create a folder, or return the existing folder's ID if it already exists.
@@ -231,7 +293,7 @@ pub fn create_folder(
     name: &str,
     kind: FolderKind,
 ) -> Result<FolderId, MetroError> {
-    create_folder_with(conn, name, kind, OnExisting::Reuse)
+    create_folder_with(conn, name, kind, OnExisting::Reuse).map(|folder| folder.id())
 }
 
 /// Create a folder, failing if one with the same (kind, name) already exists,
@@ -255,10 +317,7 @@ pub fn create_new_folder(
     name: &str,
     kind: FolderKind,
 ) -> Result<Folder, MetroError> {
-    let id = create_folder_with(conn, name, kind, OnExisting::Reject)?;
-    // `create_folder_with` stores exactly the validated (trimmed) name, so the
-    // record can be built without a second query.
-    Ok(Folder::new(id, validated_name(name)?, kind))
+    create_folder_with(conn, name, kind, OnExisting::Reject)
 }
 
 /// Find a folder of the given kind by name.
@@ -437,7 +496,10 @@ pub fn delete_folder(conn: &mut Connection, id: FolderId) -> Result<(), MetroErr
 ///
 /// Same as [`create_folder`].
 pub fn ensure_default(conn: &mut Connection) -> Result<FolderId, MetroError> {
-    create_folder(conn, DEFAULT_FOLDER_NAME, DEFAULT_FOLDER_KIND)
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let folder = ensure_default_in(&tx)?;
+    tx.commit()?;
+    Ok(folder.id())
 }
 
 #[cfg(all(test, feature = "test-utils"))]
@@ -872,5 +934,97 @@ mod tests {
         let conn = test_conn();
         let err = find_folder(&conn, "", FolderKind::Feeds).unwrap_err();
         assert!(matches!(err, MetroError::Usage(_)), "got {err:?}");
+    }
+
+    /// All stored folders as `(name, kind)`, in creation order.
+    fn stored_folders(conn: &Connection) -> Vec<(String, String)> {
+        conn.prepare("SELECT name, kind FROM folders ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn write_transaction(conn: &mut Connection) -> Transaction<'_> {
+        conn.transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap()
+    }
+
+    #[test]
+    fn test_scoped_helpers_leave_nothing_after_rollback() {
+        let mut conn = test_conn();
+
+        let tx = write_transaction(&mut conn);
+        ensure_default_in(&tx).unwrap();
+        find_or_create_feed_folder_in(&tx, "Tech").unwrap();
+        assert_eq!(stored_folders(&tx).len(), 2);
+        tx.rollback().unwrap();
+
+        assert_eq!(stored_folders(&conn), []);
+    }
+
+    #[test]
+    fn test_scoped_helpers_are_stored_by_the_callers_commit() {
+        let mut conn = test_conn();
+
+        let tx = write_transaction(&mut conn);
+        let default = ensure_default_in(&tx).unwrap();
+        let tech = find_or_create_feed_folder_in(&tx, "  Tech ").unwrap();
+        // Repeated calls in the same transaction find what it created.
+        assert_eq!(ensure_default_in(&tx).unwrap(), default);
+        assert_eq!(find_or_create_feed_folder_in(&tx, "TECH").unwrap(), tech);
+        tx.commit().unwrap();
+
+        assert!(is_default_folder(&default));
+        assert_eq!(tech.name(), "Tech");
+        assert_eq!(
+            list_folders(&conn, FolderKind::Feeds).unwrap(),
+            [tech, default]
+        );
+    }
+
+    /// The returned folder carries the stored casing, not the requested one.
+    #[test]
+    fn test_scoped_helpers_reuse_existing_folders() {
+        let mut conn = test_conn();
+        let default = create_folder(&mut conn, "unsorted", FolderKind::Feeds).unwrap();
+        let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
+
+        let tx = write_transaction(&mut conn);
+
+        assert_eq!(
+            ensure_default_in(&tx).unwrap(),
+            Folder::new(default, "unsorted", FolderKind::Feeds)
+        );
+        assert_eq!(
+            find_or_create_feed_folder_in(&tx, "tech").unwrap(),
+            Folder::new(tech, "Tech", FolderKind::Feeds)
+        );
+    }
+
+    #[test]
+    fn test_find_or_create_feed_folder_in_ignores_saved_folder() {
+        let mut conn = test_conn();
+        let saved = create_folder(&mut conn, "Reading", FolderKind::Saved).unwrap();
+
+        let tx = write_transaction(&mut conn);
+        let folder = find_or_create_feed_folder_in(&tx, "Reading").unwrap();
+
+        assert_ne!(folder.id(), saved);
+        assert_eq!(folder.kind(), FolderKind::Feeds);
+    }
+
+    #[test]
+    fn test_find_or_create_feed_folder_in_rejects_blank_name() {
+        let mut conn = test_conn();
+        let tx = write_transaction(&mut conn);
+
+        for name in ["", "  \t"] {
+            let error = find_or_create_feed_folder_in(&tx, name).unwrap_err();
+            assert!(matches!(error, MetroError::Usage(_)), "{name:?}: {error}");
+        }
+
+        assert_eq!(stored_folders(&tx), []);
     }
 }

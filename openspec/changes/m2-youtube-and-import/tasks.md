@@ -179,7 +179,7 @@ Each numbered section is one planned commit (title in backticks). The plan does 
 - **Verification**: `cargo test -p metro-core --features test-utils store::folders::`.
 - **Done when**: the public folder functions behave as before and the new helpers are tested.
 
-- [ ] 17.1 Extract `ensure_default_in(tx)` and `find_or_create_feed_folder_in(tx, name)` (trimmed, case-insensitive among feed folders, blank → `Usage`, a saved folder of the same name ignored) and make `ensure_default` / `create_folder` use them — verify the existing folder tests plus new tests for the helpers inside a rolled-back transaction
+- [x] 17.1 Extract `ensure_default_in(tx)` and `find_or_create_feed_folder_in(tx, name)` (trimmed, case-insensitive among feed folders, blank → `Usage`, a saved folder of the same name ignored) and make `ensure_default` / `create_folder` use them — verify the existing folder tests plus new tests for the helpers inside a rolled-back transaction
 
 ## 18. `feat: adding the subscription import engine`
 
