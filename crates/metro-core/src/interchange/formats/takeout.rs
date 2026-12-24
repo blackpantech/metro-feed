@@ -11,9 +11,9 @@
 //!   the channel URL and the channel title. They are read by position, since
 //!   Google translates the header.
 //! - The first row that is not blank is the header, and is skipped, unless its
-//!   first cell is a valid channel id. As a translated header can be any text,
-//!   a file without a header whose first id is damaged loses that row: the two
-//!   cannot be told apart. No later row is taken for a header.
+//!   id or its URL holds a valid channel id. As a translated header can be any
+//!   text, a file without a header whose first row has neither loses that row,
+//!   which names no usable channel anyway. No later row is taken for a header.
 //! - A row without a valid id falls back to its URL, if that one holds an id.
 //!   When both are valid but name different channels, the id wins. A row with
 //!   neither becomes an [`ItemFailure`], also when all its cells are blank
@@ -142,12 +142,13 @@ pub fn parse_takeout(bytes: &[u8]) -> Result<ParsedImport, MetroError> {
     let mut parsed = ParsedImport::default();
     let mut may_be_header = true;
     while let Some(row) = rows.next_row()? {
-        let is_header = may_be_header && parse_id(row.id).is_none();
+        let channel = find_channel(&row);
+        let is_header = may_be_header && channel.is_err();
         may_be_header = false;
         if is_header {
             continue;
         }
-        match find_channel(&row) {
+        match channel {
             Ok(id) => parsed.items.push(ImportItem {
                 url: youtube::canonical_feed_url(&id),
                 title: Some(row.title.to_string()),
@@ -435,15 +436,15 @@ mod tests {
     }
 
     #[test]
-    fn test_first_row_is_the_header_unless_it_has_an_id() {
+    fn test_first_row_is_the_header_unless_it_names_a_channel() {
         let first = row(ID_1, "One");
         let second = row(ID_2, "Two");
         for header in [
             HEADER,
             "ID de la chaîne,URL de la chaîne,Titre de la chaîne",
             r#""チャンネル ID","チャンネルの URL","チャンネルのタイトル""#,
-            // A header is not told apart from a row with a damaged id.
-            "UCdamaged,http://www.youtube.com/channel/UCmetroFixtureChannel003,Three",
+            // A header is not told apart from a row that names no channel.
+            "UCdamaged,http://www.youtube.com/channel/UCdamaged,Three",
             ",,",
         ] {
             assert_eq!(
@@ -461,6 +462,17 @@ mod tests {
                 "{start:?}"
             );
         }
+    }
+
+    /// A damaged id does not turn the first channel into a header.
+    #[test]
+    fn test_first_row_with_only_a_valid_url_is_a_channel() {
+        let damaged = format!("UCbroken,http://www.youtube.com/channel/{ID_1},One");
+        assert_eq!(items(&damaged), [item(ID_1, "One")]);
+        assert_eq!(
+            items(&format!("{damaged}\n{}", row(ID_2, "Two"))),
+            [item(ID_1, "One"), item(ID_2, "Two")]
+        );
     }
 
     #[test]

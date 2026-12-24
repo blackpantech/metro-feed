@@ -107,7 +107,7 @@ Each subscription of a NewPipe export with service id `0` (YouTube) and a URL ho
 - **THEN** nothing is imported and no error is returned
 
 ### Requirement: Takeout import rules
-A Takeout `subscriptions.csv` SHALL be read by column position (channel id, channel URL, channel title), because its header is localized. A first row whose first cell is not a channel id SHALL be treated as the header. A UTF-8 BOM and blank lines SHALL be ignored. A row with an invalid id SHALL fall back to its URL column, and fail (with its row number) when both are unusable.
+A Takeout `subscriptions.csv` SHALL be read by column position (channel id, channel URL, channel title), because its header is localized. A first row with neither a valid channel id nor a URL holding one SHALL be treated as the header. A UTF-8 BOM and blank lines SHALL be ignored. A row with an invalid id SHALL fall back to its URL column, and fail (with its row number) when both are unusable.
 
 #### Scenario: English and localized exports
 - **WHEN** an English Takeout file and a localized one starting with a BOM are imported
@@ -122,7 +122,11 @@ A Takeout `subscriptions.csv` SHALL be read by column position (channel id, chan
 - **THEN** it is reported as failed with its row number and the other rows are imported
 
 #### Scenario: No header and a damaged first id
-- **WHEN** a file without a header has a malformed channel id in its first row
+- **WHEN** a file without a header has a malformed channel id and a `/channel/UC…` URL in its first row
+- **THEN** the channel is taken from the URL, like for any other row
+
+#### Scenario: No header and an unusable first row
+- **WHEN** a file without a header has neither a valid id nor a URL holding one in its first row
 - **THEN** that row counts as the header and is not reported, and the other rows are imported
 
 #### Scenario: Damaged quotes
