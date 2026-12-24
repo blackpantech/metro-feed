@@ -823,10 +823,7 @@ mod tests {
         // The folder and its feed are still there.
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(folders.len(), 1);
-        let feed_count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM feeds", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(feed_count, 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     #[test]

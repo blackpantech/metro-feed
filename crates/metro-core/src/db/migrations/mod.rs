@@ -56,7 +56,7 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), MetroError> {
 #[cfg(all(test, feature = "test-utils"))]
 mod tests {
     use super::*;
-    use crate::db;
+    use crate::{db, test_utils};
 
     #[test]
     fn test_fresh_db_version_zero() {
@@ -178,19 +178,13 @@ mod tests {
         .unwrap();
 
         // Verify entry exists
-        let count: i64 = conn
-            .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(count, 1);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 1);
 
         // Delete the feed - entries should be cascade deleted
         conn.execute("DELETE FROM feeds WHERE id = 1", []).unwrap();
 
         // Verify entry is gone
-        let count_after: i64 = conn
-            .query_row("SELECT COUNT(*) FROM entries", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(count_after, 0);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
     }
 
     /// `entries` dedup keys are unique per feed: a duplicate

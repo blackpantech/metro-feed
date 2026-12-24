@@ -833,14 +833,6 @@ mod tests {
         .unwrap();
     }
 
-    /// Count rows in a table, used to verify deletes.
-    fn row_count(conn: &Connection, table: &str) -> i64 {
-        conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-            row.get(0)
-        })
-        .unwrap()
-    }
-
     #[test]
     fn test_add_feed_returns_new_id_and_default_folder() {
         let mut conn = test_utils::test_conn();
@@ -891,7 +883,7 @@ mod tests {
             add_feed(&mut conn, "https://example.com/feed.xml", Some("   "), None),
             Err(MetroError::Usage(_))
         ));
-        assert_eq!(row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
     }
 
     #[test]
@@ -904,7 +896,7 @@ mod tests {
         assert_eq!(first.id, second.id);
         assert!(!second.created);
         assert!(!second.is_new());
-        assert_eq!(row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     #[test]
@@ -935,9 +927,9 @@ mod tests {
         let error = add_feed(&mut conn, "https://example.com/feed.xml", None, None).unwrap_err();
 
         assert!(matches!(error, MetroError::Generic(message) if message.contains("refused")));
-        assert_eq!(row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
         // Not even the default folder is created.
-        assert_eq!(row_count(&conn, "folders"), 0);
+        assert_eq!(test_utils::row_count(&conn, "folders"), 0);
     }
 
     #[test]
@@ -955,7 +947,7 @@ mod tests {
 
         assert_eq!(first.id, second.id);
         assert!(!second.created);
-        assert_eq!(row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
         assert_eq!(
             list_feeds(&conn, None).unwrap()[0].url(),
             "https://example.com/feed.xml"
@@ -1005,7 +997,7 @@ mod tests {
 
         assert_eq!(second.id, first.id);
         assert!(!second.created);
-        assert_eq!(row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     /// A channel stored under a non-canonical URL is still found, whichever
@@ -1113,7 +1105,7 @@ mod tests {
             ),
             Err(MetroError::NotFound(_))
         ));
-        assert_eq!(row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
     }
 
     #[test]
@@ -1130,7 +1122,7 @@ mod tests {
             ),
             Err(MetroError::Usage(_))
         ));
-        assert_eq!(row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
     }
 
     #[test]
@@ -1141,7 +1133,7 @@ mod tests {
             add_feed(&mut conn, "not a url", None, None),
             Err(MetroError::Usage(_))
         ));
-        assert_eq!(row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
     }
 
     #[test]
@@ -1239,8 +1231,8 @@ mod tests {
 
         remove_feed(&mut conn, outcome.id).unwrap();
 
-        assert_eq!(row_count(&conn, "feeds"), 0);
-        assert_eq!(row_count(&conn, "entries"), 0);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 0);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
     }
 
     #[test]
@@ -1311,10 +1303,10 @@ mod tests {
             .map(Feed::id)
             .collect();
         assert_eq!(remaining, vec![three.id]);
-        assert_eq!(row_count(&conn, "entries"), 0);
+        assert_eq!(test_utils::row_count(&conn, "entries"), 0);
         // An empty batch is a no-op.
         assert_eq!(remove_feeds(&mut conn, &[]).unwrap(), []);
-        assert_eq!(row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     #[test]
@@ -1326,7 +1318,7 @@ mod tests {
 
         assert!(matches!(error, MetroError::NotFound(_)));
         assert!(error.to_string().contains("f999"), "{error}");
-        assert_eq!(row_count(&conn, "feeds"), 1);
+        assert_eq!(test_utils::row_count(&conn, "feeds"), 1);
     }
 
     #[test]
