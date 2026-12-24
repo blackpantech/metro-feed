@@ -225,7 +225,7 @@ mod command_tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::output::OutputFormat;
+    use crate::output::{self, OutputFormat};
 
     /// (URL, title, folder) of the feeds of [`sample_conn`].
     const FEEDS: [(&str, &str, Option<&str>); 4] = [
@@ -321,9 +321,7 @@ mod command_tests {
             format: ExportFormat::Opml,
             file: file.map(Path::to_path_buf),
         };
-        let mut buf = Vec::new();
-        let result = run_export(&args, conn, &mut Output::new(&mut buf, format));
-        (String::from_utf8(buf).unwrap(), result)
+        output::capture(format, |output| run_export(&args, conn, output))
     }
 
     /// The document without its date, the only part that changes from one

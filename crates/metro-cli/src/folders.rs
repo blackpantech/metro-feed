@@ -274,7 +274,7 @@ mod command_tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::output::OutputFormat;
+    use crate::output::{self, OutputFormat};
 
     fn kind(kind: KindArg) -> KindOption {
         KindOption { kind }
@@ -286,13 +286,9 @@ mod command_tests {
         format: OutputFormat,
         command: FoldersCommand,
     ) -> Result<String, MetroError> {
-        let mut buf = Vec::new();
-        run(
-            &FoldersArgs { command },
-            conn,
-            &mut Output::new(&mut buf, format),
-        )?;
-        Ok(String::from_utf8(buf).unwrap())
+        let (out, result) =
+            output::capture(format, |output| run(&FoldersArgs { command }, conn, output));
+        result.map(|()| out)
     }
 
     fn list(conn: &mut Connection, format: OutputFormat, k: KindArg) -> String {

@@ -384,6 +384,18 @@ impl<'w> Output<'w> {
     }
 }
 
+/// Run `f` with an [`Output`] in `format` and return what it wrote, with its
+/// result. The way every test reads the output of a command.
+#[cfg(test)]
+pub(crate) fn capture<R>(
+    format: OutputFormat,
+    f: impl FnOnce(&mut Output<'_>) -> R,
+) -> (String, R) {
+    let mut buf = Vec::new();
+    let result = f(&mut Output::new(&mut buf, format));
+    (String::from_utf8(buf).unwrap(), result)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::Value;
@@ -409,9 +421,7 @@ mod tests {
     }
 
     fn render(format: OutputFormat, f: impl FnOnce(&mut Output<'_>)) -> String {
-        let mut buf = Vec::new();
-        f(&mut Output::new(&mut buf, format));
-        String::from_utf8(buf).unwrap()
+        capture(format, f).0
     }
 
     /// A writer whose reader has gone away.
@@ -497,11 +507,9 @@ mod tests {
             OutputFormat::Tabular,
             OutputFormat::Json,
         ] {
-            let mut buf = Vec::new();
-            Output::new(&mut buf, format)
-                .document(document.as_bytes())
-                .unwrap();
-            assert_eq!(buf, document.as_bytes(), "{format:?}");
+            let (written, result) = capture(format, |output| output.document(document.as_bytes()));
+            result.unwrap();
+            assert_eq!(written, document, "{format:?}");
         }
     }
 

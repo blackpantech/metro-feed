@@ -458,7 +458,7 @@ mod command_tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::output::OutputFormat;
+    use crate::output::{self, OutputFormat};
 
     const DAY: u64 = 24 * 60 * 60;
 
@@ -609,12 +609,10 @@ mod command_tests {
         args: &ImportArgs,
         fetcher: &MockFetcher,
     ) -> (String, Result<(), MetroError>) {
-        let mut buf = Vec::new();
-        let result = read_import(args).and_then(|parsed| {
-            let mut output = Output::new(&mut buf, format);
-            import(args, parsed, conn, &mut output, fetcher, None)
-        });
-        (String::from_utf8(buf).unwrap(), result)
+        output::capture(format, |output| {
+            let parsed = read_import(args)?;
+            import(args, parsed, conn, output, fetcher, None)
+        })
     }
 
     /// (folder, title, URL) of every subscription, sorted by folder and title.
@@ -1033,41 +1031,33 @@ mod command_tests {
         let args = fixture("subscriptions.opml");
         let fetcher = MockFetcher::new(all_recent);
 
-        let (mut out, mut progress) = (Vec::new(), Vec::new());
-        let mut output = Output::new(&mut out, OutputFormat::Tabular);
-        let parsed = read_import(&args).unwrap();
-        import(
-            &args,
-            parsed,
-            &mut conn,
-            &mut output,
-            &fetcher,
-            Some(&mut progress),
-        )
-        .unwrap();
+        let mut run = || {
+            let mut progress = Vec::new();
+            let (out, result) = output::capture(OutputFormat::Tabular, |output| {
+                let parsed = read_import(&args)?;
+                import(
+                    &args,
+                    parsed,
+                    &mut conn,
+                    output,
+                    &fetcher,
+                    Some(&mut progress),
+                )
+            });
+            result.unwrap();
+            (out, String::from_utf8(progress).unwrap())
+        };
+
+        let (out, progress) = run();
+        assert_eq!(out, "5 added, 0 skipped, 0 failed; 10 new entries\n");
         assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "5 added, 0 skipped, 0 failed; 10 new entries\n"
-        );
-        assert_eq!(
-            String::from_utf8(progress).unwrap(),
+            progress,
             "\rFetching feeds: 1/5\rFetching feeds: 2/5\rFetching feeds: 3/5\
              \rFetching feeds: 4/5\rFetching feeds: 5/5\n"
         );
 
         // Nothing to fetch the second time, so there is no line.
-        let (mut out, mut progress) = (Vec::new(), Vec::new());
-        let mut output = Output::new(&mut out, OutputFormat::Tabular);
-        let parsed = read_import(&args).unwrap();
-        import(
-            &args,
-            parsed,
-            &mut conn,
-            &mut output,
-            &fetcher,
-            Some(&mut progress),
-        )
-        .unwrap();
-        assert_eq!(progress, b"");
+        let (_, progress) = run();
+        assert_eq!(progress, "");
     }
 }

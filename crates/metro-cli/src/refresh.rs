@@ -564,7 +564,7 @@ mod command_tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::output::OutputFormat;
+    use crate::output::{self, OutputFormat};
 
     /// Fetcher answering every request from a closure.
     struct MockFetcher<R>(R);
@@ -633,21 +633,15 @@ mod command_tests {
         args: &RefreshArgs,
         progress: Option<&mut (dyn Write + Send)>,
     ) -> (String, Result<(), MetroError>) {
-        let mut buf = Vec::new();
-        let result = refresh(
-            args,
-            conn,
-            &mut Output::new(&mut buf, format),
-            &MockFetcher(respond),
-            progress,
-        );
-        (String::from_utf8(buf).unwrap(), result)
+        output::capture(format, |output| {
+            refresh(args, conn, output, &MockFetcher(respond), progress)
+        })
     }
 
     fn exec_view(conn: &Connection, format: OutputFormat, args: &ViewArgs) -> String {
-        let mut buf = Vec::new();
-        run_view(args, conn, &mut Output::new(&mut buf, format)).unwrap();
-        String::from_utf8(buf).unwrap()
+        let (out, result) = output::capture(format, |output| run_view(args, conn, output));
+        result.unwrap();
+        out
     }
 
     fn feed(conn: &mut Connection, url: &str) -> FeedId {

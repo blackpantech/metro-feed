@@ -658,7 +658,7 @@ mod command_tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::output::OutputFormat;
+    use crate::output::{self, OutputFormat};
 
     const FEED_URL: &str = "https://atom.example.com/atom.xml";
     const HOMEPAGE: &str = "https://atom.example.com";
@@ -804,16 +804,10 @@ mod command_tests {
         args: &AddArgs,
         fetcher: &MockFetcher<R>,
     ) -> Result<String, MetroError> {
-        let mut buf = Vec::new();
-        add(
-            args,
-            conn,
-            &mut Output::new(&mut buf, format),
-            fetcher,
-            &UnusedResolver,
-            fetcher,
-        )?;
-        Ok(String::from_utf8(buf).unwrap())
+        let (out, result) = output::capture(format, |output| {
+            add(args, conn, output, fetcher, &UnusedResolver, fetcher)
+        });
+        result.map(|()| out)
     }
 
     /// Run `feeds add` with `YouTube` input and return the rendered stdout.
@@ -831,16 +825,10 @@ mod command_tests {
         C: ChannelResolver,
         R: Fn(&str) -> Result<FetchResult, MetroError> + Sync,
     {
-        let mut buf = Vec::new();
-        add(
-            args,
-            conn,
-            &mut Output::new(&mut buf, format),
-            &UnusedDiscoverer,
-            resolver,
-            fetcher,
-        )?;
-        Ok(String::from_utf8(buf).unwrap())
+        let (out, result) = output::capture(format, |output| {
+            add(args, conn, output, &UnusedDiscoverer, resolver, fetcher)
+        });
+        result.map(|()| out)
     }
 
     /// Assert that a failed or dry-run `feeds add` left the database empty,
@@ -856,13 +844,9 @@ mod command_tests {
         format: OutputFormat,
         command: FeedsCommand,
     ) -> Result<String, MetroError> {
-        let mut buf = Vec::new();
-        run(
-            &FeedsArgs { command },
-            conn,
-            &mut Output::new(&mut buf, format),
-        )?;
-        Ok(String::from_utf8(buf).unwrap())
+        let (out, result) =
+            output::capture(format, |output| run(&FeedsArgs { command }, conn, output));
+        result.map(|()| out)
     }
 
     /// Subscribe to [`FEED_URL`] (or `url`) and return its ID.
