@@ -293,8 +293,9 @@ impl<'w> Output<'w> {
     /// Write a complete document (`export`), byte for byte in every format.
     ///
     /// It is not sanitized: it may be redirected to a file, so any change could
-    /// damage it. The OPML writer removes the characters XML forbids, ESC
-    /// included; the other control characters are part of the data and are kept.
+    /// damage it. Keeping terminal control characters out is thus the job of the
+    /// writer of the document. The OPML one removes those XML forbids, ESC
+    /// included, and writes the others as character references.
     ///
     /// # Errors
     ///

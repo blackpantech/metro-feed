@@ -86,6 +86,12 @@
 //! `type="rss"`, whatever its real format: other readers expect it, and find
 //! out the format when they fetch the feed.
 //!
+//! The document can be printed on a terminal, and titles are remote text. XML
+//! forbids most control characters, but not U+007F to U+009F, some of which
+//! start a terminal command (U+009B is `ESC [` in one character). They are
+//! written as character references (`&#x9B;`), so the only control characters in
+//! a document are the line breaks between its elements.
+//!
 //! [`parse_opml`] gives back the same texts, line breaks and tabs included,
 //! except for what XML or the reader cannot take:
 //!
@@ -99,7 +105,7 @@
 //!   that other readers get it, but [`parse_opml`] refuses the document.
 
 use std::{
-    fmt::Display,
+    fmt::{Display, Write as _},
     io::{self, Write},
 };
 
@@ -689,9 +695,27 @@ fn render_document(tree: &ExportTree, created: &str) -> io::Result<Vec<u8>> {
             Ok(())
         })?;
 
-    let mut document = xml.into_inner();
-    document.push(b'\n');
-    Ok(document)
+    let document = String::from_utf8(xml.into_inner()).map_err(io::Error::other)?;
+    let mut document = reference_controls(&document);
+    document.push('\n');
+    Ok(document.into_bytes())
+}
+
+/// Replace the control characters U+007F to U+009F by character references.
+///
+/// `document` holds texts of the user in attribute values only, where a
+/// reference stands for the character itself.
+fn reference_controls(document: &str) -> String {
+    let mut referenced = String::with_capacity(document.len());
+    for character in document.chars() {
+        if matches!(character, '\u{7f}'..='\u{9f}') {
+            // Writing to a `String` does not fail.
+            let _ = write!(referenced, "&#x{:X};", u32::from(character));
+        } else {
+            referenced.push(character);
+        }
+    }
+    referenced
 }
 
 /// Write the outline of a folder, with its feeds inside.
@@ -1538,6 +1562,37 @@ mod tests {
         ] {
             assert_eq!(reread(text), (text.to_string(), text.to_string()));
         }
+    }
+
+    /// The document may be printed on a terminal. What is read back is still the
+    /// same text.
+    #[test]
+    fn test_written_document_holds_no_terminal_control() {
+        let controls: String = ('\0'..='\u{9f}').filter(|c| c.is_control()).collect();
+        let text = format!("a{controls}b\u{9b}31mRed");
+        let url = format!("https://example.com/{controls}");
+        let document = write(&tree(
+            Vec::new(),
+            vec![folder(
+                &text,
+                vec![ExportFeed {
+                    site_url: Some(url.clone()),
+                    ..feed(&text, &url)
+                }],
+            )],
+        ));
+
+        let found: Vec<char> = document
+            .chars()
+            .filter(|c| c.is_control() && *c != '\n')
+            .collect();
+        assert!(found.is_empty(), "{found:?} in {document}");
+        assert!(document.contains("&#x7F;&#x80;"), "{document}");
+        assert!(document.contains("b&#x9B;31mRed"), "{document}");
+
+        let (_, title, _) = items(&document).remove(0);
+        let expected: String = text.chars().filter(|c| is_xml_character(*c)).collect();
+        assert_eq!(title, Some(expected));
     }
 
     #[test]
