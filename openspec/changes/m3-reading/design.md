@@ -264,6 +264,6 @@ No schema change and no data migration. An older version can open the database a
 
 - **Approach**: fetch, decode, extract, render, with the feed's text as a fallback; video sites and `metro open` go through one checked browser call.
 - **Mandatory constraints**: network only in `http/`; `reader/`, `sites/`, `video/` and `html/` without I/O; control characters removed in the core; nothing stored but `is_read`; no test launches a browser.
-- **References**: specs `article-reading`, `link-opening`, `entry-read-state`, `feeds-cli`; tasks sections 1 to 13.
+- **References**: specs `article-reading`, `link-opening`, `entry-read-state`, `feeds-cli`; tasks sections 1 to 14.
 - **Remaining assumptions**: none.
 - **Residual risks**: pages of a kind that was not measured, and sites that refuse Metro's User-Agent.
