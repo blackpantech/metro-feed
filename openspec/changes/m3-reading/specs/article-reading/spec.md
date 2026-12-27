@@ -1,0 +1,135 @@
+# Spec Delta
+
+## Purpose
+
+Turns the web page of an entry into text that reads well in a terminal: fetching, decoding, extracting the article, and falling back to the feed's own text when the page is unavailable.
+
+## ADDED Requirements
+
+### Requirement: Read an entry's article
+Reading an entry SHALL fetch its page, extract the main article and render it as plain text. The result SHALL carry the article's title, its text, its links, and whether the text comes from the page or from the feed.
+
+#### Scenario: Article is extracted from the page
+- **GIVEN** an entry whose page holds an article between a menu and a footer
+- **WHEN** the entry is read
+- **THEN** the text holds the article, without the menu and the footer, and its source is the page
+
+#### Scenario: Page has no title
+- **WHEN** the page declares no title
+- **THEN** the entry's own title is shown
+
+#### Scenario: Unknown entry
+- **WHEN** an entry that does not exist is read
+- **THEN** a not-found error is returned and nothing is requested
+
+### Requirement: Fall back to the feed's text
+When the page of an entry cannot be fetched, is not HTML, or holds no article, reading SHALL show the entry's content from the feed, or else its summary, and SHALL report why the page was not used. An entry without a link SHALL be read from the feed's text without any request, except with the raw option (see "Whole page").
+
+#### Scenario: No network
+- **GIVEN** an entry for which the feed provided its content
+- **WHEN** it is read without network access
+- **THEN** the feed's content is shown, its source is the feed, and the reason names the network failure
+
+#### Scenario: Summary only
+- **WHEN** the page cannot be used and the feed provided a summary but no content
+- **THEN** the summary is shown
+
+#### Scenario: Entry without a link
+- **WHEN** an entry whose link is blank is read
+- **THEN** the feed's text is shown and nothing is requested
+
+#### Scenario: Plain-text summary
+- **WHEN** the feed's text holds no HTML element
+- **THEN** its line breaks are kept
+
+### Requirement: Unreadable entry
+When neither the page nor the feed gives any text, reading SHALL fail with the error of the page (network error for a failed request, generic error for a page without an article) and SHALL suggest opening the entry in the browser. An entry with neither a link nor any text SHALL be a generic error.
+
+#### Scenario: Offline without feed text
+- **WHEN** an entry without content or summary is read without network access
+- **THEN** a network error suggests `metro open` with the entry's ID
+
+#### Scenario: Page without an article
+- **WHEN** the page is only a script-driven shell and the feed provided no text
+- **THEN** a generic error says that the page holds no readable article
+
+### Requirement: Whole page
+Reading with the raw option SHALL render the whole page instead of the extracted article, for pages on which the extraction picks the wrong part. It SHALL NOT fall back to the feed's text: an entry without a link SHALL be a generic error, since it has no page.
+
+#### Scenario: Raw page keeps every part
+- **WHEN** an entry is read with the raw option
+- **THEN** the text also holds the menu and the footer of the page
+
+#### Scenario: Raw page cannot be fetched
+- **WHEN** an entry with feed content is read with the raw option without network access
+- **THEN** a network error is returned
+
+#### Scenario: Raw entry without a link
+- **WHEN** an entry with feed content whose link is blank is read with the raw option
+- **THEN** a generic error says that the entry has no link, nothing is requested, and the entry stays unread
+
+### Requirement: Page request limits
+Fetching a page SHALL use the limits of autodiscovery: a 10 MiB body, 5 redirects, 15 seconds overall, and Metro's User-Agent. A response whose `Content-Type` names something other than HTML or XHTML SHALL be refused as not readable; a response without a `Content-Type` SHALL be read as HTML.
+
+#### Scenario: Server that does not answer
+- **WHEN** the server keeps the connection open without answering
+- **THEN** the page is reported as unavailable after 15 seconds at most
+
+#### Scenario: PDF document
+- **WHEN** the link leads to `application/pdf`
+- **THEN** the page is not used, and the reason names the type
+
+### Requirement: Page encoding
+A page SHALL be decoded with the encoding given by, in order: its byte order mark, the `charset` of its `Content-Type`, the encoding declared in its first 1,024 bytes, UTF-8 if the whole page is valid UTF-8, and windows-1252 otherwise. An unknown encoding name SHALL be ignored. Decoding SHALL never fail.
+
+#### Scenario: Encoding from the header
+- **WHEN** a page is served with `Content-Type: text/html; charset=iso-8859-1` and holds the byte `0xE9`
+- **THEN** the text shows `é`
+
+#### Scenario: Encoding declared in the page
+- **WHEN** the header names no charset and the page starts with `<meta charset="shift_jis">`
+- **THEN** its Japanese text is shown correctly
+
+#### Scenario: Undeclared legacy encoding
+- **WHEN** a page declares nothing and is not valid UTF-8
+- **THEN** it is decoded as windows-1252
+
+### Requirement: Rendered text
+The article SHALL be rendered at a given width with paragraphs, headings, lists, quotes, code blocks and simple tables kept distinct. Lines of code blocks SHALL NOT be reflowed. An image SHALL appear as `[image: <alt>]`, and an image without alternative text SHALL be left out. Text that does not fit the width SHALL be shown on a longer line rather than fail.
+
+#### Scenario: Text is wrapped
+- **WHEN** a long paragraph is rendered at 60 columns
+- **THEN** none of its lines is longer than 60 columns
+
+#### Scenario: Code block keeps its lines
+- **WHEN** a code block holds indented lines
+- **THEN** its line breaks and indentation are kept
+
+#### Scenario: Images
+- **WHEN** the article holds an image with the alternative text "A map" and one without any
+- **THEN** the text holds `[image: A map]` once, and nothing for the other image
+
+### Requirement: Numbered links
+Each link of the article SHALL be marked with a number in the text, and the result SHALL list the absolute URL of each number in order. Relative links SHALL be resolved against the final URL of the page.
+
+#### Scenario: Link list
+- **WHEN** an article holds two links, one of them relative
+- **THEN** the text marks them `[1]` and `[2]`, and the list gives both absolute URLs in that order
+
+### Requirement: Safe text
+Text and links produced by reading SHALL hold no control character other than the line break, whether they come from a page or a feed, so that printing them cannot drive a terminal.
+
+#### Scenario: Escape sequence in an article
+- **WHEN** an article holds an ESC character, written as it is or as a character reference
+- **THEN** the rendered text does not hold it
+
+#### Scenario: Escape sequence in a link
+- **WHEN** the address of a link holds a control character
+- **THEN** the link list does not hold it
+
+### Requirement: Hostile pages
+A page built to exhaust the reader SHALL result in an error or in the feed's text, never in a crash.
+
+#### Scenario: Deeply nested page
+- **WHEN** a page within the size limit nests tens of thousands of elements
+- **THEN** reading ends without a crash
