@@ -32,7 +32,7 @@ The system SHALL expose `metro view <f-id> [--unread] [--limit <n>]` to list one
 ## ADDED Requirements
 
 ### Requirement: `read` command
-The system SHALL expose `metro read <e-id> [--raw] [--width <n>] [--no-mark]` to print an entry's article, or open it in the browser when it is on a video site (see article-reading and link-opening). `--raw` prints the whole page. Without `--width`, the text SHALL be as wide as the terminal, up to 100 columns, and 80 columns wide when stdout is not a terminal. A width below 20 SHALL be a usage error. `--no-mark` leaves the read state unchanged.
+The system SHALL expose `metro read <e-id> [--raw] [--width <n>] [--no-mark]` to print an entry's article, or open it in the browser when it is on a video site or on Wikipedia (see article-reading and link-opening). `--raw` prints the whole page. Without `--width`, the text SHALL be as wide as the terminal, up to 100 columns, and 80 columns wide when stdout is not a terminal. A width below 20 SHALL be a usage error. `--no-mark` leaves the read state unchanged.
 
 #### Scenario: Read an article
 - **WHEN** `metro read e12` is run

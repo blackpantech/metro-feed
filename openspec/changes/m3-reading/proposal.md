@@ -9,6 +9,7 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 - **`metro read <e-id>`**: fetches the entry's page, extracts the article and prints it as wrapped plain text with a numbered link list. Images show as `[image: alt]`. The article is not cached yet: until `m3-saving` adds that, every read fetches the current page.
 - **Fallback to the feed's text**: when the page cannot be fetched or holds no article, `read` shows the content or summary the feed provided, with a note. This is what makes entries partly readable offline.
 - **YouTube opens in the browser**: `read` never renders a page of a video site. It is recognized from the URL alone, with no flag. YouTube is the only site in M3; others can be added later without changing a command.
+- **Wikipedia opens in the browser too**, because the extraction loses sections of its articles.
 - **`metro open <e-id|f-id>`**: opens the entry's page, or the feed's site, in the default browser. Only `http` and `https` links are opened.
 - **Read state**: `read` and `open` mark an entry read unless `--no-mark` is given. `metro mark <read|unread>` changes entries by ID, feed, folder, or all at once.
 - **`metro list unread|feeds`**: unread entries across feeds, and an alias of `metro feeds list`.
@@ -36,9 +37,9 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 
 **Scope**:
 - In scope: `read`, `open`, `mark` and `list unread|feeds` for feed entries, the default size of `view`, the page fetch, decoding, extraction and rendering behind them, the YouTube rule, and the matching documentation.
-- Out of scope: saved items, the copies of read entries and the v002 migration (`m3-saving`); `read --refresh`, which only means something with a copy (`m3-saving`); search and config keys (M4); a pager; the TUI reader (M6); sites other than YouTube; showing video descriptions; login or paywalled pages.
+- Out of scope: saved items, the copies of read entries and the v002 migration (`m3-saving`); `read --refresh`, which only means something with a copy (`m3-saving`); search and config keys (M4); a pager; the TUI reader (M6); video sites other than YouTube; showing video descriptions; login or paywalled pages.
 
-**Constraints**: no async runtime; network access only in `http/`; no schema change; all remote text is stripped of terminal control sequences (spec §4); release binary of roughly 10 MB or less (spec §4); `cargo deny` stays green; CI covers Linux, macOS and Windows; tests never reach the network or launch a browser.
+**Constraints**: no async runtime; network access only in `http/`; no schema change; all remote text is stripped of terminal control sequences (spec §4); the size of the release binary is left alone (decided by the user on 2026-12-27, although it is over the budget of spec §4); `cargo deny` stays green; CI covers Linux, macOS and Windows; tests never reach the network or launch a browser.
 
 **Acceptance criteria summary**:
 - `metro read e12` prints the article of a blog post, wrapped, with its links, and marks the entry read.
@@ -59,6 +60,7 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 - `open` marks the entry read unless `--no-mark` is given, and also accepts a feed, whose site it opens.
 - `mark --all` covers feed entries only, never saved items.
 - `list unread` and `view` print every row unless `--limit` is given, and `view --all` is removed.
+- Decided on 2026-12-27, after the measurements: Wikipedia opens in the browser like a video; every page goes through one bounded parse; a page that does not look readable gives way to the feed's text.
 - Text is as wide as the terminal up to 100 columns, and 80 columns wide when piped. The user may revise these figures after using them.
 
 **Deductions** (from the repository and the crate sources):
@@ -70,8 +72,7 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 
 **Provisional assumptions**: none.
 
-**Missing information**:
-- Extraction quality on real blogs, and the size added to the release binary. Section 1 of the tasks measures both before anything is built on them.
+**Missing information**: none. Extraction quality, robustness and the size of the binary were measured on 2026-12-27 (`design.md`, "Measurements").
 
 **Contradictions to flag**:
 - Product spec decision 5 and §5 say that entry content is cached when opened. This holds for `read`, but only once `m3-saving` is implemented; `open` stores nothing.
@@ -85,12 +86,12 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 
 **Optional**: none.
 
-**Readiness**: provisional, only because extraction quality, robustness and the binary size are not measured yet (tasks, section 1). The behaviour is settled.
+**Readiness**: ready.
 
 ## Impact
 
-- **Core (`crates/metro-core`)**: new `reader/` (extraction and rendering, no I/O), `video/` (video sites, no I/O), `browser/` and `reading/` (the read and open flows); new `html/decode.rs` and `http/page.rs`; `store/entries.rs` gains the entry lookup, marking and the unread list, and loses its default limit.
+- **Core (`crates/metro-core`)**: new `reader/` (extraction and rendering, no I/O), `video/` (video sites, no I/O), `sites/` (sites that open in the browser, no I/O), `browser/` and `reading/` (the read and open flows); new `html/decode.rs` and `http/page.rs`; `store/entries.rs` gains the entry lookup, marking and the unread list, and loses its default limit.
 - **CLI (`crates/metro-cli`)**: new `reading/` folder (`read`, `open`, `mark`), `list.rs`, `terminal.rs`; a sanitized multi-line text path in `output.rs`; `lib.rs` command list; the flags of `view` in `refresh.rs`.
-- **Dependencies**: new `dom_smoothie`, `html2text` and `open` (all MIT) in core, `terminal_size` in the CLI, and `encoding_rs` as a direct dependency.
+- **Dependencies**: new `dom_smoothie`, `html2text` and `open` (all MIT) in core, `terminal_size` in the CLI, and `encoding_rs`, `html5ever` and `dom_query` as direct dependencies (already compiled, or brought by `dom_smoothie`).
 - **Data**: no schema change. Entries' existing `is_read` column is written for the first time.
 - **Main regression risks**: `metro view` prints more rows than before, on purpose; the shared HTTP client serves a new kind of page. New risks are third-party parsers fed with hostile HTML, and launching a program with a URL that comes from a feed.

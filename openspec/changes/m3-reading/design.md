@@ -25,7 +25,72 @@ See `proposal.md` (Why) for the motivation. This section records the current sta
 - `html2text` 0.17 wraps at a width, numbers links and ends with a list of URLs. `TextDecorator` controls how each element looks. It returns `TooNarrow` unless `allow_width_overflow` is set, and does nothing about control characters. By default it ignores images without alternative text.
 - Both use `html5ever` 0.40, `selectors` 0.41 and `cssparser` 0.38, the versions `scraper` already brings.
 - `open` 5.4 has `that`, which waits for the launcher and checks its exit status, and `that_detached`, which does not. Its documentation warns against URLs from untrusted sources with some schemes.
-- Extraction quality, robustness on nested pages and the size of the binary are **not measured yet** (tasks, section 1).
+- Extraction quality, robustness on nested pages and the size of the binary were measured on 2026-12-27: see "Measurements" below.
+
+### Measurements (2026-12-27)
+
+Made with throwaway code that follows D1 to D3: `encoding_rs`, `dom_smoothie` 0.20 with its default configuration, then `html2text` 0.17 with a custom decorator, links as a list and `allow_width_overflow`. Each page was requested once, with a generic User-Agent, and read from the saved copy. The answers that sites give to Metro's own User-Agent were therefore **not measured**.
+
+**Real pages** (80 columns, output read against the page)
+
+| Page type | Title | Body complete | Menus gone | Code intact |
+|---|---|---|---|---|
+| Static blog, not in English | Right | No: one heading lost, because its `id` contains "comment" | Yes; tags and reading time stay | No code |
+| Static blog, not in English, one code block | Right | Yes | Yes | No: 1 of 14 lines broken |
+| Static blog, one code block | Right | Yes | Yes | No: its only line (152 characters) broken |
+| Static blog, 13 code blocks | Right | Yes, footnotes included | Yes | No: 1 of 37 lines broken |
+| Static blog, 2 tables | Right | Yes, tables readable | Yes | No code block |
+| News site, declared as not free to read (1) | Right | Yes, not cut off; pull quotes look like paragraphs | Yes; a "follow" notice stays | No code |
+| News site, declared as not free to read (2) | Right | Yes, not cut off | Yes; a "follow" notice stays | No code |
+| Encyclopedia, 11 tables, 450 links | Right | **No**: 6 of 12 section headings and one paragraph of about 700 characters lost | Yes | No code |
+| Hand-written HTML | Right, with the site's name | Yes | The page's header and footer stay | No code |
+| Documentation, 15 code blocks | Right, with the site's name | Yes | Yes | No: 1 of 122 lines broken; lines hidden by the style sheet are shown |
+| Substack | Right | Yes | Yes | No code |
+| WordPress, long post | Right; byline wrong ("by") | Yes | Yes | No code |
+| Book in Japanese, Shift_JIS declared in the page, no paragraph element | Right | Yes, decoded correctly | Yes | No code |
+| Script-driven (4 synthetic shells) | "App" | Two are refused; two give a **false article** ("Loading...", a menu) | - | - |
+
+Extraction and rendering take under 20 ms per page, and 80 ms for the book (618 kB). The two pages declared as not free were served whole, so a page that a paywall cuts off is not covered.
+
+**Crate behaviour that differs from the specs**
+
+- Code lines longer than the width are cut, and their indentation is left alone on the line before ("Rendered text"). All 4 pages with code blocks have such a line. The crate tags the continuation lines, so `render.rs` can join them again: tried, and all 174 code lines were then intact.
+- The crate's plain decoration puts a backtick at the start and the end of a code block. Treating `<code>` inside `<pre>` as plain text avoids it.
+- `dom_smoothie` leaves links to a fragment of the same page relative, and `html2text` resolves nothing, so no link of a raw page is absolute ("Numbered links"). `render` needs the final URL of the page. `mailto:` links are kept, and `javascript:` links are kept on a raw page.
+- A link around an image without alternative text gives an empty `[][16]`, and a footnote gives `^{[1][2]}`.
+- A heading whose `id` or `class` contains a word such as "comment" is removed. Removing these attributes from headings first keeps it. The headings lost on the encyclopedia are short ones next to an "edit" link; no setting that was tried brings them back without the clutter.
+- `is_probably_readable` is false for the 4 shells and a bot check, and true for the 13 real pages. It is also false for a genuine one-sentence post.
+- A missing title gives an empty string. Struck-out text uses combining characters unless `unicode_strikeout(false)` is set.
+- The menu of a page laid out with a table stays in the article.
+
+**Hostile pages** (release build, 2 MiB thread stack, one process per case; N nested elements around the text)
+
+| Step | Result |
+|---|---|
+| Extraction, overflow | `clean_styles` of `dom_smoothie` calls itself once per level. The process **aborts** at a depth of about 32,000 elements (16,000 in a debug build; 16,000 in a release build on a 1 MiB stack, the size of the main thread on Windows). This is 32,000 `span`, 16,000 `ul` + `li`, or 8,100 tables. |
+| Extraction, time | 10,000 `div`: 1.1 s; 30,000: 11.8 s; 100,000: over 90 s. 10,000 lists: 2.1 s. 8,000 tables: 8.2 s. |
+| Rendering of nested HTML, as for a raw page | No overflow, tree drop included, in any case that finished: up to 100,000 levels, and 30,000 for quotes and lists. 10,000 `blockquote`: 1 s; 30,000: 21 s; 100,000: over 90 s. |
+| Parsing alone, in `html5ever` | Quadratic in the depth: 10,000 `div` 0.2 s, 30,000 1.6 s, 100,000 20 s; 30,000 lists 10 s; 100,000 over 90 s. 10 MiB of `<div>`, or one element with 10 MiB of attributes: stopped after 40 s. |
+| Memory while parsing | Unclosed formatting elements are copied into each paragraph: 80 kB of HTML gives 22.8 million nodes and 2.9 GB, and 200 kB aborts under a cap of 6 GB. |
+| Memory while rendering | Each quote level repeats its prefix on every line: 10 MiB of text in 100 quotes gives 711 MB of text and uses 2.8 GB. |
+| 10 MiB of ordinary flat content | Extraction 0.1 to 2.1 s, rendering 0.2 to 2 s, up to 2.9 GB for tiny elements. |
+
+**Element limit: 50,000**, twice the largest real page (24,688 elements; the next one has 3,853). **It does not satisfy "Hostile pages" on its own**: `dom_smoothie` counts after the parse, so it stops neither the slow parses nor the memory use; 40,000 nested `span` pass it and abort; and a raw page never reaches it. A limit low enough to prevent the overflow in a debug build (15,000) would refuse the largest real page.
+
+One bounded parse in front of both paths was tried, and covers every case above: the page is given to `html5ever` 256 bytes at a time, and refused beyond 200,000 nodes, 512 levels (the deepest real page has 25) or 5 seconds; quotes and lists nested more than 8 deep lose their indentation. In a release build, the nested and unclosed pages are refused within 45 ms and the attributes after 5 s. No case aborts on a 1 MiB stack, in either build. A 10 MiB page of ordinary paragraphs is refused too. The tree of the 13 real pages is identical and their parse up to 1.5 ms slower. It needs `html5ever` as a direct dependency (already compiled). D1 adopts it, and its limits replace the element limit.
+
+**Release binary** (Linux x86-64, repository's profile, new crates called from a reachable command)
+
+| Build | Without | With | Added |
+|---|---|---|---|
+| As released today | 14.8 MB | 17.2 MB | 2.3 MB |
+| Symbols stripped | 12.4 MB | 14.2 MB | 1.8 MB |
+| Stripped, fat LTO, one codegen unit | 11.2 MB | 12.8 MB | 1.6 MB |
+| Compressed archive (as released today) | 5.6 MB | 6.4 MB | 0.8 MB |
+
+The binary was **already over the 10 MB budget** before this change, and no profile that was tried brings it under. The user decided on 2026-12-27 to leave its size alone: the release profile does not change.
+
+**`cargo deny check`**: passes with the current `deny.toml`. No new license to allow. One new warning: `windows-sys` in three versions (0.52 and 0.61 through `terminal_size`, 0.101 already there). 18 packages are added to `Cargo.lock`.
 
 ## Goals / Non-Goals
 
@@ -47,9 +112,21 @@ See `proposal.md` (Why) for the motivation. This section records the current sta
 
 **Alternatives**: `dom_smoothie`'s own Markdown output would avoid `html2text`, but the terminal would still need a Markdown renderer. Keeping only wrapped text would tie an article to one width.
 
+`reader/document.rs` has the one bounded parse that all HTML goes through, whether it comes from a page or a feed. `extract_article` and `render` both start with it, so no caller can skip it. It feeds `html5ever` in chunks of 256 bytes and stops with a generic error beyond 200,000 nodes, 512 levels or 5 seconds. It replaces the element limit of `dom_smoothie`, which only counts after the parse. Quotes and lists nested more than 8 deep lose their indentation, because each level repeats its prefix on every line. `html5ever` and `dom_query` become direct dependencies; both are already compiled through `dom_smoothie`.
+
+`extract_article` reports "no article" when `is_probably_readable` is false, before extracting: otherwise the "Loading..." or the menu of a script-driven page would hide the feed's text. A genuine one-sentence post fails that check too; it is then read from the feed's text, or with `--raw`.
+
+`extract_article` also removes `id` and `class` from headings first, because `dom_smoothie` drops a heading whose `id` contains a word such as "comment".
+
+**Alternatives**: a thread with a larger stack would only prevent the overflow, not the slow parses or the memory use. A minimum text length instead of the readability check would refuse short posts and accept long menus.
+
 ### D2: A custom decorator, and one place that removes control characters
 
 `render.rs` implements `TextDecorator` for `[image: alt]` and otherwise follows the crate's plain decorator. Links are collected as a list next to the text instead of being printed by the crate, so that `--json` and the TUI get them as data. `allow_width_overflow` is set, so a narrow table is never an error.
+
+`render` also takes the URL that relative links are resolved against, because `html2text` resolves nothing and `dom_smoothie` leaves links to a fragment relative: its signature is `render(html, base_url, width)`. The base is the final URL of the page, or the link of the entry for the feed's text; without a base, a relative link is shown as plain text without a number. A link with nothing to show (an image without alternative text) is dropped and gets no number.
+
+The crate cuts code lines longer than the width, and tags the lines that continue another one. `render.rs` joins them again. `<code>` inside `<pre>` gets no backticks.
 
 Control characters are removed from the finished text and links in `reader/text.rs`, after rendering, so a character reference such as `&#27;` is covered too. Only `\n` is kept; a tab becomes spaces. The CLI still sanitizes titles and other single-line fields as it does today.
 
@@ -61,13 +138,16 @@ Control characters are removed from the finished text and links in `reader/text.
 
 `HttpPages` (behind the `PageFetcher` trait) makes one request with `discovery_config`, checks the media type with `html::matches_media_type`, decodes, and returns `Page { final_url, html }`. It follows the pattern of `FeedDiscoverer` and `ChannelResolver`, so that tests inject a mock.
 
-### D5: `video/` answers "does this open in the browser?"
+### D5: `sites/` answers "does this open in the browser?"
+
+`sites::opens_in_browser(url)` is the question that `reading/` asks. It is true for a video site and for Wikipedia, whose articles lose sections in the extraction (see "Measurements"). `sites/wikipedia.rs` recognizes `wikipedia.org` and all its subdomains, since each language has its own, and mobile pages too.
 
 `video::is_video_site(url)` parses the URL and asks each site module; YouTube's hosts are in `youtube/`. The answer depends on the host only, so a playlist or a channel page also opens in the browser: it has no article text either.
 
 ```
-reading/  -->  video::is_video_site  -->  youtube::is_youtube_page
-                                     -->  (later) vimeo::...
+reading/ --> sites::opens_in_browser --> video::is_video_site --> youtube::is_youtube_page
+                                     |                        --> (later) vimeo::...
+                                     --> sites/wikipedia.rs
 ```
 
 `m3-saving` adds `video::recognize`, which needs the video's ID for duplicates. It is left out here because nothing would call it. PeerTube cannot be recognized by host; reading `og:type` from a fetched page is a possible later step, and needs no flag either.
@@ -85,7 +165,7 @@ entry --> blank link? --yes--> raw? --yes--> error: the entry has no link; nothi
    |                             |no
    |                             +--> feed's text
    |no
-video site? --yes--> browser --> mark read --> Opened { url }
+video site or Wikipedia? --yes, raw or not--> browser --> mark read --> Opened { url }
    |no
 fetch --> decode --> extract --> render --> mark read --> Article { source: Page }
    |fails (not raw)
@@ -126,11 +206,12 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 
 | File | Action | Affected component | Change to make | Justification | Risks |
 |---|---|---|---|---|---|
-| `Cargo.toml`, `crates/metro-core/Cargo.toml`, `crates/metro-cli/Cargo.toml` | Modify | Dependencies | `dom_smoothie`, `html2text`, `open`, `encoding_rs`; `terminal_size` in the CLI | D1-D3, D6, D9 | Binary size, licenses |
+| `Cargo.toml`, `crates/metro-core/Cargo.toml`, `crates/metro-cli/Cargo.toml` | Modify | Dependencies | `dom_smoothie`, `html2text`, `open`, `encoding_rs`, and `html5ever` and `dom_query`, already compiled; `terminal_size` in the CLI | D1-D3, D6, D9 | Binary size, licenses |
 | `crates/metro-core/src/html/decode.rs` | Create (new path) | Decoding | `decode_page` | D3 | Wrong order of sources |
 | `crates/metro-core/src/http/page.rs` | Create (new path) | Page fetch | `PageFetcher`, `HttpPages`, `Page` | D4 | None |
-| `crates/metro-core/src/reader/{mod,extract,render,text}.rs` | Create (new paths) | Article pipeline | `extract_article`, `render`, control character removal | D1, D2 | Panics or stack overflow on hostile pages |
+| `crates/metro-core/src/reader/{mod,document,extract,render,text}.rs` | Create (new paths) | Article pipeline | Bounded parse, `extract_article`, `render`, control character removal | D1, D2 | Panics or stack overflow on hostile pages |
 | `crates/metro-core/src/video/mod.rs`, `video/site.rs` | Create (new paths) | Video sites | `is_video_site` | D5 | None |
+| `crates/metro-core/src/sites/{mod,browser_only,wikipedia}.rs` | Create (new paths) | Sites that open in the browser | `opens_in_browser` | D5 | Look-alike hosts |
 | `crates/metro-core/src/youtube/site.rs` | Create (new path) | YouTube hosts | `is_youtube_page` | D5 | Look-alike hosts |
 | `crates/metro-core/src/browser/{mod,system}.rs` | Create (new paths) | Browser | `Browser`, `SystemBrowser`, scheme check | D6 | Launching with a remote URL |
 | `crates/metro-core/src/store/entries.rs` | Modify | Entries | `get_entry`, `mark`, `list_unread_entries`; no default limit | D8, D10 | `list_feed_entries` shares the SQL |
@@ -151,10 +232,10 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 | Article extracted, menu dropped, title | `reader::extract_article` | Unit + fixture | Synthetic blog page | Article only | `reader/extract.rs` |
 | Rendered text, links, images, code | `reader::render` | Unit | Small HTML pieces at 20, 60 and 100 columns | As specified | `reader/render.rs` |
 | Safe text | `reader::render` | Unit (security) | ESC, `&#27;`, U+009B, tab, in text and `href` | Only `\n` left | `reader/text.rs`, `render.rs` |
-| Hostile pages | `reader` | Unit (robustness) | Generated deep nesting, too many elements | Error, no crash | `reader/extract.rs` |
+| Hostile pages | `reader` | Unit (robustness) | Generated deep nesting, too many nodes, unclosed elements, a slow parse; extracted and rendered | Error, no crash | `reader/document.rs`, `extract.rs`, `render.rs` |
 | Page encoding | `html::decode_page` | Unit | One case per source, plus an unknown name | Decoded text | `html/decode.rs` |
 | Request limits, PDF, timeout | `HttpPages` | Contract (local server) | `test_server` replies | Error classes | `http/page.rs` |
-| Video sites, look-alike hosts | `video` | Unit | URL table | Yes or no | `video/site.rs` |
+| Video sites, Wikipedia, look-alike hosts | `video`, `sites` | Unit | URL tables | Yes or no | `video/site.rs`, `sites/` |
 | Only web links, no browser | `browser`, `reading` | Unit | `MockBrowser`, `file:`, `javascript:` | Refused; URL in the error | `browser/`, `reading/open.rs` |
 | Fallback, raw, marking | `reading::read_entry` | Persistence | `test_conn`, `MockPages` | Outcome and `is_read` | `reading/read.rs` |
 | Marking, unread list | `store::entries` | Persistence | Two folders and feeds | Counts, order, all-or-nothing | `store/entries.rs` |
@@ -165,9 +246,10 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 
 ## Risks / Trade-offs
 
-- [Extraction is poor on real blogs] → Section 1 measures it before the pipeline is built; `--raw` and `metro open` are the ways out.
-- [Parsers recurse or panic on hostile HTML] → Body cap, element limit set from the measurements, and a nesting test. Fuzzing is planned in M7.
-- [Binary grows past 10 MB] → Measured in section 1; the user decides if it does.
+- [Extraction loses headings or paragraphs on some pages] → Measured: good on blogs, incomplete on the encyclopedia. `--raw` and `metro open` are the ways out, and Wikipedia opens in the browser (D5).
+- [A script-driven page gives a false article instead of the feed's text] → The readability check (D1), false for the 4 shells measured. Very short posts are treated the same way.
+- [Hostile HTML overflows the stack, or uses up time or memory] → The bounded parse (D1). It also refuses a 10 MiB page of ordinary paragraphs. Fuzzing is planned in M7.
+- [Binary is over 10 MB] → It already was, and grows by 2.3 MB. Accepted by the user.
 - [Sites refuse Metro's User-Agent] → The feed's text is shown, with the reason. The User-Agent stays honest.
 - [`xdg-open` succeeds without showing anything] → Not detectable; the status line prints the URL.
 - [Characters that change text direction stay in the text] → They are not control characters for this rule, and removing them would damage right-to-left articles. Accepted.
@@ -181,7 +263,7 @@ No schema change and no data migration. An older version can open the database a
 ## Operational Summary
 
 - **Approach**: fetch, decode, extract, render, with the feed's text as a fallback; video sites and `metro open` go through one checked browser call.
-- **Mandatory constraints**: network only in `http/`; `reader/`, `video/` and `html/` without I/O; control characters removed in the core; nothing stored but `is_read`; no test launches a browser.
+- **Mandatory constraints**: network only in `http/`; `reader/`, `sites/`, `video/` and `html/` without I/O; control characters removed in the core; nothing stored but `is_read`; no test launches a browser.
 - **References**: specs `article-reading`, `link-opening`, `entry-read-state`, `feeds-cli`; tasks sections 1 to 13.
-- **Remaining assumptions**: none beyond the measurements of section 1.
-- **Residual risks**: extraction quality and binary size until section 1 is done.
+- **Remaining assumptions**: none.
+- **Residual risks**: pages of a kind that was not measured, and sites that refuse Metro's User-Agent.

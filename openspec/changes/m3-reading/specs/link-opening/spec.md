@@ -33,7 +33,7 @@ Only absolute `http` and `https` URLs SHALL be handed to the browser. Any other 
 - **THEN** the operation fails and nothing is launched
 
 ### Requirement: Video sites open in the browser
-Reading an entry whose link is on a video site SHALL open it in the browser instead of rendering it, without requesting the page. The site SHALL be recognized from the URL alone. YouTube is recognized over `http` and `https` on `youtube.com`, `www.`, `m.` and `music.youtube.com`, `youtu.be` and `www.youtube-nocookie.com`. Any page of these hosts SHALL open in the browser, a playlist or a channel included.
+Reading an entry whose link is on a video site SHALL open it in the browser instead of rendering it, without requesting the page, with the raw option too. The site SHALL be recognized from the URL alone. YouTube is recognized over `http` and `https` on `youtube.com`, `www.`, `m.` and `music.youtube.com`, `youtu.be` and `www.youtube-nocookie.com`. Any page of these hosts SHALL open in the browser, a playlist or a channel included.
 
 #### Scenario: Read a video
 - **WHEN** an entry whose link is `https://www.youtube.com/watch?v=abc` is read
@@ -50,6 +50,17 @@ Reading an entry whose link is on a video site SHALL open it in the browser inst
 #### Scenario: Look-alike host
 - **WHEN** an entry whose link is `https://youtube.com.example.org/watch?v=abc` is read
 - **THEN** it is not treated as a video site
+
+### Requirement: Wikipedia opens in the browser
+Reading an entry whose link is on Wikipedia SHALL open it in the browser as for a video site, because the extraction loses sections of its articles. Wikipedia is recognized from the URL alone, over `http` and `https`, on `wikipedia.org` and all its subdomains.
+
+#### Scenario: Read a Wikipedia article
+- **WHEN** an entry whose link is `https://fr.m.wikipedia.org/wiki/Monnaie` is read
+- **THEN** the browser opens it, and no page is requested
+
+#### Scenario: Host that only ends like Wikipedia
+- **WHEN** an entry whose link is `https://notwikipedia.org/wiki/Currency` is read
+- **THEN** its page is requested and rendered
 
 ### Requirement: No browser available
 When the browser cannot be launched, the operation SHALL fail with a generic error that contains the URL, so that it can be opened by hand, and SHALL leave the read state unchanged.

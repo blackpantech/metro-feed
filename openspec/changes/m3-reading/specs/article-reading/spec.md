@@ -7,7 +7,7 @@ Turns the web page of an entry into text that reads well in a terminal: fetching
 ## ADDED Requirements
 
 ### Requirement: Read an entry's article
-Reading an entry SHALL fetch its page, extract the main article and render it as plain text. The result SHALL carry the article's title, its text, its links, and whether the text comes from the page or from the feed.
+Reading an entry SHALL fetch its page, unless its site opens in the browser (see link-opening), extract the main article and render it as plain text. The result SHALL carry the article's title, its text, its links, and whether the text comes from the page or from the feed.
 
 #### Scenario: Article is extracted from the page
 - **GIVEN** an entry whose page holds an article between a menu and a footer
@@ -41,6 +41,10 @@ When the page of an entry cannot be fetched, is not HTML, or holds no article, r
 #### Scenario: Plain-text summary
 - **WHEN** the feed's text holds no HTML element
 - **THEN** its line breaks are kept
+
+#### Scenario: Script-driven page
+- **WHEN** the page only holds a loading message or a menu, and the feed provided text
+- **THEN** the feed's text is shown, and the reason says that the page holds no readable article
 
 ### Requirement: Unreadable entry
 When neither the page nor the feed gives any text, reading SHALL fail with the error of the page (network error for a failed request, generic error for a page without an article) and SHALL suggest opening the entry in the browser. An entry with neither a link nor any text SHALL be a generic error.
@@ -95,7 +99,7 @@ A page SHALL be decoded with the encoding given by, in order: its byte order mar
 - **THEN** it is decoded as windows-1252
 
 ### Requirement: Rendered text
-The article SHALL be rendered at a given width with paragraphs, headings, lists, quotes, code blocks and simple tables kept distinct. Lines of code blocks SHALL NOT be reflowed. An image SHALL appear as `[image: <alt>]`, and an image without alternative text SHALL be left out. Text that does not fit the width SHALL be shown on a longer line rather than fail.
+The article SHALL be rendered at a given width with paragraphs, headings, lists, quotes, code blocks and simple tables kept distinct. Lines of code blocks SHALL NOT be reflowed. An image SHALL appear as `[image: <alt>]`, and an image without alternative text SHALL be left out. A line of a code block and any other text that does not fit the width SHALL be shown on a longer line rather than fail.
 
 #### Scenario: Text is wrapped
 - **WHEN** a long paragraph is rendered at 60 columns
@@ -105,16 +109,24 @@ The article SHALL be rendered at a given width with paragraphs, headings, lists,
 - **WHEN** a code block holds indented lines
 - **THEN** its line breaks and indentation are kept
 
+#### Scenario: Long code line
+- **WHEN** a line of a code block is longer than the width
+- **THEN** it stays on one line
+
 #### Scenario: Images
 - **WHEN** the article holds an image with the alternative text "A map" and one without any
 - **THEN** the text holds `[image: A map]` once, and nothing for the other image
 
 ### Requirement: Numbered links
-Each link of the article SHALL be marked with a number in the text, and the result SHALL list the absolute URL of each number in order. Relative links SHALL be resolved against the final URL of the page.
+Each link of the article SHALL be marked with a number in the text, and the result SHALL list the absolute URL of each number in order. Relative links SHALL be resolved against the final URL of the page, or against the entry's link for the feed's text; one that cannot be resolved SHALL be shown without a number. A link without any text to show SHALL be left out and SHALL get no number.
 
 #### Scenario: Link list
 - **WHEN** an article holds two links, one of them relative
 - **THEN** the text marks them `[1]` and `[2]`, and the list gives both absolute URLs in that order
+
+#### Scenario: Link around an image without alternative text
+- **WHEN** a link holds nothing but an image without alternative text
+- **THEN** neither the text nor the list holds it
 
 ### Requirement: Safe text
 Text and links produced by reading SHALL hold no control character other than the line break, whether they come from a page or a feed, so that printing them cannot drive a terminal.
@@ -128,8 +140,12 @@ Text and links produced by reading SHALL hold no control character other than th
 - **THEN** the link list does not hold it
 
 ### Requirement: Hostile pages
-A page built to exhaust the reader SHALL result in an error or in the feed's text, never in a crash.
+HTML built to exhaust the reader, from a page or a feed, SHALL result in an error or in the feed's text, never in a crash. HTML of more than 200,000 nodes, nested more than 512 levels deep, or that takes more than 5 seconds to parse SHALL be refused as not readable, with the raw option too. Quotes and lists nested more than 8 deep MAY lose their indentation.
 
 #### Scenario: Deeply nested page
 - **WHEN** a page within the size limit nests tens of thousands of elements
-- **THEN** reading ends without a crash
+- **THEN** reading ends without a crash, with the raw option or not
+
+#### Scenario: Unclosed elements
+- **WHEN** a page leaves thousands of formatting elements unclosed
+- **THEN** it is refused before it uses up the memory
