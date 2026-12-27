@@ -18,5 +18,5 @@ rustc-ice-*.txt
 
 docs/tickets
 
-# Per-ticket worktrees created by the implement-tickets workflow
+# Local worktrees of Claude Code
 .claude/worktrees/
