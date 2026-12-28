@@ -23,8 +23,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils store::entries::`; `cargo test -p metro-cli --features test-utils refresh::`.
 - **Done when**: `DEFAULT_RECENT_LIMIT` and `EntryLimit::Recent` no longer exist, `metro view` has no `--all`, and no help or doc comment mentions either.
 
-- [ ] 2.1 Make "no limit" the default of `EntryLimit` and remove the 20-entry case. Verify core tests that a feed of 25 entries is returned whole by default, unread entries included, and that a limit of 0 is still a usage error
-- [ ] 2.2 Remove `--all` from `metro view` and map the other flags to the new default. Verify command tests for no flag, `--unread`, `--limit`, `--unread --limit 5`, and `--all` refused with exit code 2 without creating a database
+- [x] 2.1 Make "no limit" the default of `EntryLimit` and remove the 20-entry case. Verify core tests that a feed of 25 entries is returned whole by default, unread entries included, and that a limit of 0 is still a usage error
+- [x] 2.2 Remove `--all` from `metro view` and map the other flags to the new default. Verify command tests for no flag, `--unread`, `--limit`, `--unread --limit 5`, and `--all` refused with exit code 2 without creating a database
 
 ## 3. `feat: adding the read state of entries`
 

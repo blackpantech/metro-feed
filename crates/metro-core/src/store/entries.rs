@@ -1,9 +1,9 @@
 //! Entry read API for Metro: listing a feed's entries (`metro view`).
 //!
 //! This module implements the core side of the `feeds-cli` `view` command
-//! (`metro view <f-id> [--all|--unread] [--limit <n>]`): the CLI only
-//! translates its flags into an [`EntryFilter`] and renders the result, so the
-//! TUI can list a feed's entries with exactly the same rules.
+//! (`metro view <f-id> [--unread] [--limit <n>]`): the CLI only translates its
+//! flags into an [`EntryFilter`] and renders the result, so the TUI can list a
+//! feed's entries with exactly the same rules.
 //!
 //! # Semantics
 //!
@@ -20,12 +20,12 @@
 //!   missing and `first_seen` unset, `0`) come last. Ties (same second) are
 //!   broken by entry ID, descending, so the most recently inserted entry
 //!   comes first and the order is deterministic.
-//! - **Size** ([`EntryLimit`]): by default only the
-//!   [`DEFAULT_RECENT_LIMIT`] most recent matching entries are returned
-//!   ("recent entries", `metro view f12`). [`EntryLimit::Unlimited`]
-//!   (`--all`) returns every matching entry and [`EntryLimit::AtMost`]
-//!   (`--limit <n>`) at most `n`. The limit applies after the read-state
-//!   filter, so `--unread --limit 5` yields the 5 newest unread entries.
+//! - **Size** ([`EntryLimit`]): every matching entry is returned by default
+//!   ([`EntryLimit::Unlimited`]): the prune after each refresh deletes old
+//!   entries, so there is no other cap. [`EntryLimit::AtMost`]
+//!   (`--limit <n>`) returns at most the `n` newest. The limit applies after
+//!   the read-state filter, so `--unread --limit 5` yields the 5 newest
+//!   unread entries.
 //!
 //! Reads never write: listing entries does not mark them read (marking is
 //! the job of `metro read` / `metro mark`, later milestones).
@@ -38,12 +38,6 @@ use crate::{
     models::{Entry, EntryId, FeedId},
     store::feeds,
 };
-
-/// Number of entries [`EntryLimit::Recent`] returns.
-///
-/// The product spec does not pin a number for "recent entries"; 20 fits one
-/// terminal screen. `--all` or `--limit <n>` override it.
-pub const DEFAULT_RECENT_LIMIT: usize = 20;
 
 /// Which entries of a feed to list, by read state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -58,10 +52,8 @@ pub enum ReadFilter {
 /// How many entries to list at most.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EntryLimit {
-    /// The [`DEFAULT_RECENT_LIMIT`] most recent entries.
-    #[default]
-    Recent,
     /// Every matching entry.
+    #[default]
     Unlimited,
     /// At most this many entries; `0` is a usage error.
     AtMost(usize),
@@ -82,24 +74,20 @@ impl EntryLimit {
 
     /// The SQL `LIMIT` value, where `-1` means "no limit" in SQLite.
     fn sql_limit(self) -> Result<i64, MetroError> {
-        let count = match self {
-            EntryLimit::Recent => DEFAULT_RECENT_LIMIT,
-            EntryLimit::Unlimited => return Ok(-1),
-            EntryLimit::AtMost(0) => {
-                return Err(MetroError::Usage(
-                    "entry limit must be at least 1".to_string(),
-                ));
-            }
-            EntryLimit::AtMost(count) => count,
-        };
-        // A limit beyond i64::MAX cannot be reached anyway: treat it as
-        // unlimited rather than failing.
-        Ok(i64::try_from(count).unwrap_or(-1))
+        match self {
+            EntryLimit::Unlimited => Ok(-1),
+            EntryLimit::AtMost(0) => Err(MetroError::Usage(
+                "entry limit must be at least 1".to_string(),
+            )),
+            // A limit beyond i64::MAX cannot be reached anyway: treat it as
+            // unlimited rather than failing.
+            EntryLimit::AtMost(count) => Ok(i64::try_from(count).unwrap_or(-1)),
+        }
     }
 }
 
-/// Filter for [`list_feed_entries`]. The default lists the
-/// [`DEFAULT_RECENT_LIMIT`] most recent entries regardless of read state.
+/// Filter for [`list_feed_entries`]. The default lists every entry, read or
+/// unread.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct EntryFilter {
     /// Read-state filter.
@@ -212,7 +200,6 @@ mod limit_tests {
 
     #[test]
     fn test_sql_limit_values() {
-        assert_eq!(EntryLimit::Recent.sql_limit().unwrap(), 20);
         assert_eq!(EntryLimit::Unlimited.sql_limit().unwrap(), -1);
         assert_eq!(EntryLimit::AtMost(3).sql_limit().unwrap(), 3);
         assert_eq!(EntryLimit::AtMost(usize::MAX).sql_limit().unwrap(), -1);
@@ -223,10 +210,10 @@ mod limit_tests {
     }
 
     #[test]
-    fn test_default_filter_is_recent_any() {
+    fn test_default_filter_is_every_entry() {
         let filter = EntryFilter::default();
         assert_eq!(filter.read, ReadFilter::Any);
-        assert_eq!(filter.limit, EntryLimit::Recent);
+        assert_eq!(filter.limit, EntryLimit::Unlimited);
     }
 }
 
@@ -322,22 +309,17 @@ mod tests {
     }
 
     #[test]
-    fn test_limits() {
+    fn test_every_entry_is_listed_unless_limited() {
         let mut conn = test_utils::test_conn();
         let id = feed(&mut conn, "https://example.com/feed.xml");
         for n in 0..25 {
             insert(&conn, id, &format!("g{n:02}"), Some(n), 1, n % 2 == 0);
         }
 
-        let recent = list_feed_entries(&conn, id, &EntryFilter::default()).unwrap();
-        assert_eq!(recent.len(), DEFAULT_RECENT_LIMIT);
-        assert_eq!(recent.first().map(Entry::guid), Some("g24"));
-
-        let all = EntryFilter {
-            limit: EntryLimit::Unlimited,
-            ..EntryFilter::default()
-        };
-        assert_eq!(list_feed_entries(&conn, id, &all).unwrap().len(), 25);
+        let entries = list_feed_entries(&conn, id, &EntryFilter::default()).unwrap();
+        assert_eq!(entries.len(), 25);
+        assert_eq!(entries.iter().filter(|entry| !entry.is_read()).count(), 12);
+        assert_eq!(entries.first().map(Entry::guid), Some("g24"));
 
         // The limit applies after the unread filter.
         let unread_three = EntryFilter {
@@ -346,6 +328,24 @@ mod tests {
         };
         let entries = list_feed_entries(&conn, id, &unread_three).unwrap();
         assert_eq!(guids(&entries), ["g23", "g21", "g19"]);
+    }
+
+    #[test]
+    fn test_every_unread_entry_is_listed_unless_limited() {
+        let mut conn = test_utils::test_conn();
+        let id = feed(&mut conn, "https://example.com/feed.xml");
+        for n in 0..25 {
+            insert(&conn, id, &format!("unread{n:02}"), Some(n), 1, false);
+        }
+        insert(&conn, id, "read", Some(99), 1, true);
+
+        let filter = EntryFilter {
+            read: ReadFilter::Unread,
+            ..EntryFilter::default()
+        };
+        let entries = list_feed_entries(&conn, id, &filter).unwrap();
+        assert_eq!(entries.len(), 25);
+        assert!(entries.iter().all(|entry| !entry.is_read()), "{entries:?}");
     }
 
     #[test]

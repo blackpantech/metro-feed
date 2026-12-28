@@ -327,7 +327,7 @@ mod tests {
     fn test_refresh_and_view_help_work() {
         for (command, flags) in [
             ("refresh", &["--folder", "--jobs", "FEED_ID"][..]),
-            ("view", &["--all", "--unread", "--limit", "FEED_ID"][..]),
+            ("view", &["--unread", "--limit", "FEED_ID"][..]),
         ] {
             let err = command_line::try_parse(&[command, "--help"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::DisplayHelp);
@@ -954,6 +954,17 @@ mod end_to_end_tests {
             assert_eq!(run(&args.map(OsString::from)), 2, "{flag}");
             assert!(!db.path().exists(), "{flag}");
         }
+    }
+
+    /// Listing every entry is the default of `view` and has no flag of its own:
+    /// asking for one is an unknown option, refused before a database exists.
+    #[test]
+    fn test_view_all_exits_2_end_to_end() {
+        let db = TempPath::new();
+        let db_path = db.path().to_string_lossy();
+        let args = ["metro", "--db", &db_path, "view", "f1", "--all"];
+        assert_eq!(run(&args.map(OsString::from)), 2);
+        assert!(!db.path().exists());
     }
 
     /// Paths and parse errors can hold control characters, which must not
