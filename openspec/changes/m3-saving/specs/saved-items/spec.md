@@ -128,7 +128,7 @@ The ID of a removed item SHALL never be given to another one, so that an ID in a
 - **THEN** the new item has a higher ID than the removed one
 
 ### Requirement: List saved items
-The system SHALL list the unarchived items or the archived ones, of every saved folder or of one, most recently saved first or by title case-insensitively, with an optional limit. Each item SHALL come with the name of its folder and whether it has a copy. Listing SHALL change nothing.
+The system SHALL list the unarchived items or the archived ones, of every saved folder or of one, most recently saved first or by title case-insensitively, with an optional limit, which SHALL keep the most recently saved items whatever the sort. Each item SHALL come with the name of its folder and whether it has a copy. Listing SHALL change nothing.
 
 #### Scenario: Saved list
 - **GIVEN** two items, one of them archived
@@ -138,6 +138,10 @@ The system SHALL list the unarchived items or the archived ones, of every saved 
 #### Scenario: One folder by title
 - **WHEN** the items of the folder "Later" are listed by title
 - **THEN** only its items are returned, in alphabetical order
+
+#### Scenario: Limit with the title sort
+- **WHEN** 30 items are saved, the limit is 10 and the sort is by title
+- **THEN** the 10 most recently saved are returned, in title order
 
 ### Requirement: Read state of a saved item
 An item SHALL have its own read state, set by reading, opening or marking it, with the rules of feed entries. Marking all feed entries SHALL NOT change saved items.

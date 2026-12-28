@@ -104,7 +104,7 @@ The system SHALL expose `metro move <s-id>... --folder <name>`, `metro archive <
 - **THEN** the command exits with code 2 and hints at the `s<number>` form
 
 ### Requirement: Saved items in `list`
-The system SHALL expose `metro list [saved|archived] [--folder <name>] [--limit <n>] [--sort date|title]`, where `metro list` alone means `metro list saved` and `--folder` names a saved folder. Every matching item SHALL be printed unless `--limit` is given. Text output SHALL show `id  saved date  read-state  kind  folder  copy  title  url`, where `copy` is `cached` or `-`.
+The system SHALL expose `metro list [saved|archived] [--folder <name>] [--limit <n>] [--sort date|title]`, where `metro list` alone means `metro list saved` and `--folder` names a saved folder. Every matching item SHALL be printed unless `--limit` is given, which SHALL keep the most recently saved items whatever the sort. Text output SHALL show `id  saved date  read-state  kind  folder  copy  title  url`, where `copy` is `cached` or `-`.
 
 #### Scenario: Default list
 - **WHEN** `metro list` is run
