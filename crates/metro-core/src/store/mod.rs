@@ -10,7 +10,7 @@
 //!
 //! - [`folders`]: feed and saved-item folders.
 //! - [`feeds`]: feed subscriptions.
-//! - [`entries`]: entry listing for `metro view`.
+//! - [`entries`]: finding, listing and marking feed entries.
 //! - [`prune`]: age-based entry deletion and the shared window cutoff.
 
 pub mod entries;

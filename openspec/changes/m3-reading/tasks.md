@@ -34,8 +34,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils store::entries::`.
 - **Done when**: the bulk, all-or-nothing and listing scenarios pass.
 
-- [ ] 3.1 Add `get_entry` and `mark` with `EntrySelection`. Verify tests for each selection, an unknown ID, feed or folder, a saved folder ID, and the count of changes
-- [ ] 3.2 Add `list_unread_entries` with the feed title, folder, limit and sort, sharing the columns and the order of `list_feed_entries`. Verify tests for each option, for more than 20 entries without a limit, and that the `view` tests still pass
+- [x] 3.1 Add `get_entry` and `mark` with `EntrySelection`. Verify tests for each selection, an unknown ID, feed or folder, a saved folder ID, and the count of changes
+- [x] 3.2 Add `list_unread_entries` with the feed title, folder, limit and sort, sharing the columns and the order of `list_feed_entries`. Verify tests for each option, for a limit with the title sort, for more than 20 entries without a limit, and that the `view` tests still pass
 
 ## 4. `feat: adding the mark and list commands`
 

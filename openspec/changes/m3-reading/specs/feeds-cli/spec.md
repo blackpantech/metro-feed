@@ -108,7 +108,7 @@ The system SHALL expose `metro mark <read|unread> <e-id>... | --feed <f-id> | --
 - **THEN** the command exits with code 3 and e12 is unchanged
 
 ### Requirement: `list` command
-The system SHALL expose `metro list unread [--folder <name>] [--limit <n>] [--sort date|title]` to list unread entries, with `--folder` naming a feed folder, and `metro list feeds [--folder <name>]` as an alias of `metro feeds list`. Every matching entry SHALL be printed unless `--limit` is given. Text output of `list unread` SHALL show `id  published  feed title  title  url`, one entry per line. A limit of 0, or an option that the chosen list does not have, SHALL be a usage error.
+The system SHALL expose `metro list unread [--folder <name>] [--limit <n>] [--sort date|title]` to list unread entries, with `--folder` naming a feed folder, and `metro list feeds [--folder <name>]` as an alias of `metro feeds list`. Every matching entry SHALL be printed, or the `n` newest with `--limit`. Text output of `list unread` SHALL show `id  published  feed title  title  url`, one entry per line. A limit of 0, or an option that the chosen list does not have, SHALL be a usage error.
 
 #### Scenario: List unread entries
 - **WHEN** `metro list unread` is run
@@ -116,7 +116,7 @@ The system SHALL expose `metro list unread [--folder <name>] [--limit <n>] [--so
 
 #### Scenario: Limited list
 - **WHEN** `metro list unread --limit 10` is run
-- **THEN** at most the 10 newest unread entries are printed
+- **THEN** at most the 10 newest unread entries are printed, with `--sort title` too
 
 #### Scenario: Unread entries as JSON
 - **WHEN** `metro list unread --json` is run

@@ -52,7 +52,7 @@ The system SHALL mark read or unread every entry of a feed, of a feed folder, or
 - **THEN** a not-found error is returned
 
 ### Requirement: List unread entries
-The system SHALL list unread entries across all feeds or those of one feed folder, each with the title of its feed. Entries SHALL be sorted newest first with the date rule of a feed's entry list, or by title case-insensitively. Every matching entry SHALL be returned unless a limit is given. Listing SHALL NOT mark entries.
+The system SHALL list unread entries across all feeds or those of one feed folder, each with the title of its feed. Entries SHALL be sorted newest first with the date rule of a feed's entry list, or by title case-insensitively. Every matching entry SHALL be returned unless a limit is given, which SHALL keep the newest entries whatever the sort. Listing SHALL NOT mark entries.
 
 #### Scenario: Unread entries of several feeds
 - **GIVEN** two feeds with unread entries, and one read entry
@@ -70,3 +70,7 @@ The system SHALL list unread entries across all feeds or those of one feed folde
 #### Scenario: Limit
 - **WHEN** 30 unread entries exist and the limit is 10
 - **THEN** the 10 newest are returned
+
+#### Scenario: Limit with the title sort
+- **WHEN** 30 unread entries exist, the limit is 10 and the sort is by title
+- **THEN** the 10 newest are returned, in title order

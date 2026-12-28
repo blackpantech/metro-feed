@@ -184,7 +184,7 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 
 `entries::mark(conn, EntrySelection, ReadState) -> usize`, with `EntrySelection::{Ids, Feed, Folder, All}`, in one `IMMEDIATE` transaction. The statement only touches rows whose state differs, so its count is the number of changes. `Ids` first checks that every ID exists, as `feeds::remove_feeds` does.
 
-`list_unread_entries` shares the columns, the order and `EntryLimit` with `list_feed_entries`, and joins the feed's title.
+`list_unread_entries` shares the columns, the order and `EntryLimit` with `list_feed_entries`, and joins the feed's title. A limit keeps the newest entries whatever the sort, so that `--limit` means the same as in `view`; the title sort then orders the entries kept.
 
 ### D9: CLI
 
