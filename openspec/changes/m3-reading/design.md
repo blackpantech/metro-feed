@@ -184,7 +184,7 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 
 `entries::mark(conn, EntrySelection, ReadState) -> usize`, with `EntrySelection::{Ids, Feed, Folder, All}`, in one `IMMEDIATE` transaction. The statement only touches rows whose state differs, so its count is the number of changes. `Ids` first checks that every ID exists, as `feeds::remove_feeds` does.
 
-`list_unread_entries` shares the columns, the order and `EntryLimit` with `list_feed_entries`, and joins the feed's title. A limit keeps the newest entries whatever the sort, so that `--limit` means the same as in `view`; the title sort then orders the entries kept.
+`list_unread_entries` shares the columns, the order and `EntryLimit` with `list_feed_entries`, and joins the feed's title. A limit keeps the newest entries whatever the sort, so that `--limit` means the same as in `view`; the title sort then orders the entries kept. It compares titles in lower case and without their accents (Unicode decomposition, then the combining diacritical marks U+0300 to U+036F are dropped), so "Éclair" sorts with the letter E and not after Z. A letter without a decomposition, such as "ø", keeps its own place. `icu_normalizer` does the decomposition; it is already compiled through `url`, and becomes a direct dependency.
 
 ### D9: CLI
 
@@ -206,7 +206,7 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 
 | File | Action | Affected component | Change to make | Justification | Risks |
 |---|---|---|---|---|---|
-| `Cargo.toml`, `crates/metro-core/Cargo.toml`, `crates/metro-cli/Cargo.toml` | Modify | Dependencies | `dom_smoothie`, `html2text`, `open`, `encoding_rs`, and `html5ever` and `dom_query`, already compiled; `terminal_size` in the CLI | D1-D3, D6, D9 | Binary size, licenses |
+| `Cargo.toml`, `crates/metro-core/Cargo.toml`, `crates/metro-cli/Cargo.toml` | Modify | Dependencies | `dom_smoothie`, `html2text`, `open`, `encoding_rs`, and `html5ever`, `dom_query` and `icu_normalizer`, already compiled; `terminal_size` in the CLI | D1-D3, D6, D8, D9 | Binary size, licenses |
 | `crates/metro-core/src/html/decode.rs` | Create (new path) | Decoding | `decode_page` | D3 | Wrong order of sources |
 | `crates/metro-core/src/http/page.rs` | Create (new path) | Page fetch | `PageFetcher`, `HttpPages`, `Page` | D4 | None |
 | `crates/metro-core/src/reader/{mod,document,extract,render,text}.rs` | Create (new paths) | Article pipeline | Bounded parse, `extract_article`, `render`, control character removal | D1, D2 | Panics or stack overflow on hostile pages |

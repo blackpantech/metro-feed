@@ -28,8 +28,8 @@
 //!   (`published` missing and `first_seen` unset, `0`) come last. Ties (same
 //!   second) are broken by entry ID, descending, so the most recently inserted
 //!   entry comes first and the order is deterministic. The unread list can be
-//!   sorted by title instead ([`EntrySort::Title`]), without regard to case,
-//!   accented letters included; entries with the same title stay newest first.
+//!   sorted by title instead ([`EntrySort::Title`]), ignoring case and
+//!   accents; entries whose titles are then equal stay newest first.
 //! - **Size** ([`EntryLimit`]): every matching entry is returned by default
 //!   ([`EntryLimit::Unlimited`]): the prune after each refresh deletes old
 //!   entries, so there is no other cap. [`EntryLimit::AtMost`]
@@ -55,6 +55,7 @@
 //! - **Feed entries only**: [`EntrySelection::All`] covers the entries of every
 //!   feed and nothing else.
 
+use icu_normalizer::DecomposingNormalizerBorrowed;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
 
@@ -121,7 +122,8 @@ pub enum EntrySort {
     /// Newest first.
     #[default]
     Date,
-    /// By title, case-insensitively, then newest first.
+    /// By title, ignoring case and accents ("Éclair" sorts like "eclair"), then
+    /// newest first.
     Title,
 }
 
@@ -306,11 +308,27 @@ pub fn list_unread_entries(
         });
     }
     // Sorting here rather than in SQL makes the limit keep the newest entries.
-    // The sort is stable, so equal titles stay newest first.
+    // The sort is stable, so titles with equal keys stay newest first.
     if filter.sort == EntrySort::Title {
-        entries.sort_by_cached_key(|unread| unread.entry.title().to_lowercase());
+        entries.sort_by_cached_key(|unread| title_sort_key(unread.entry.title()));
     }
     Ok(entries)
+}
+
+/// The key that orders titles: lower case, without accents.
+///
+/// The title is decomposed (Unicode NFD), which splits "é" into "e" and a
+/// combining accent, then the combining diacritical marks (U+0300 to U+036F)
+/// are dropped. "Éclair" thus sorts with the letter E rather than after Z,
+/// whether its accent is part of the letter or a separate character. A letter
+/// without a decomposition, such as "ø", keeps its own place, after Z.
+///
+/// The key is only for sorting: two different titles can have the same one.
+fn title_sort_key(title: &str) -> String {
+    DecomposingNormalizerBorrowed::new_nfd()
+        .normalize_iter(title.to_lowercase().chars())
+        .filter(|c| !matches!(c, '\u{300}'..='\u{36F}'))
+        .collect()
 }
 
 /// Mark the selected entries read or unread, all or nothing.
@@ -461,6 +479,41 @@ mod limit_tests {
         let filter = EntryFilter::default();
         assert_eq!(filter.read, ReadFilter::Any);
         assert_eq!(filter.limit, EntryLimit::Unlimited);
+    }
+}
+
+#[cfg(test)]
+mod title_sort_key_tests {
+    use super::*;
+
+    #[test]
+    fn test_case_and_accents_are_ignored() {
+        for title in [
+            "eclair",
+            "ECLAIR",
+            "éclair",
+            "Éclair",
+            // The accent as a separate combining character.
+            "e\u{301}clair",
+            "E\u{301}clair",
+        ] {
+            assert_eq!(title_sort_key(title), "eclair", "{title:?}");
+        }
+        // Several marks on one letter, and the two ends of the dropped range.
+        assert_eq!(title_sort_key("Ệ"), "e");
+        assert_eq!(title_sort_key("a\u{300}b\u{36F}c"), "abc");
+    }
+
+    #[test]
+    fn test_only_combining_diacritical_marks_are_dropped() {
+        // "ø" has no decomposition, so it is not an "o".
+        assert_eq!(title_sort_key("Øre"), "øre");
+        // The neighbours of the range; the second one is a capital letter.
+        assert_eq!(title_sort_key("a\u{2FF}"), "a\u{2FF}");
+        assert_eq!(title_sort_key("a\u{370}"), "a\u{371}");
+        // A mark of another script stays: with the Japanese voiced sound mark,
+        // "か" is another letter.
+        assert_eq!(title_sort_key("が"), "か\u{3099}");
     }
 }
 
@@ -905,6 +958,41 @@ mod tests {
             unread_guids(&entries),
             [
                 "Apple", "apple", "APPLE", "Banana", "cherry", "éa", "Éclair"
+            ]
+        );
+    }
+
+    #[test]
+    fn test_unread_entries_by_title_ignore_accents_then_newest_first() {
+        let mut conn = test_utils::test_conn();
+        let id = feed(&mut conn, "https://example.com/feed.xml");
+        // The title of an entry is made from its GUID.
+        insert(&conn, id, "Zebra", Some(900), 1, false);
+        insert(&conn, id, "øre", Some(800), 1, false);
+        insert(&conn, id, "fig", Some(700), 1, false);
+        insert(&conn, id, "apple", Some(100), 1, false);
+        // The same word four times: only the date orders them.
+        insert(&conn, id, "eclair", Some(300), 1, false);
+        insert(&conn, id, "Éclair", Some(500), 1, false);
+        insert(&conn, id, "éclair", Some(200), 1, false);
+        insert(&conn, id, "E\u{301}clair", Some(400), 1, false);
+
+        let by_title = UnreadFilter {
+            sort: EntrySort::Title,
+            ..UnreadFilter::default()
+        };
+        let entries = list_unread_entries(&conn, &by_title).unwrap();
+        assert_eq!(
+            unread_guids(&entries),
+            [
+                "apple",
+                "Éclair",
+                "E\u{301}clair",
+                "eclair",
+                "éclair",
+                "fig",
+                "Zebra",
+                "øre"
             ]
         );
     }

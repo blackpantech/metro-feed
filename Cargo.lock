@@ -810,6 +810,7 @@ dependencies = [
  "csv",
  "directories",
  "feed-rs",
+ "icu_normalizer",
  "jiff",
  "quick-xml",
  "rusqlite",

@@ -29,13 +29,14 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 ## 3. `feat: adding the read state of entries`
 
 - **Objective**: find, mark and list entries across feeds (D8, spec `entry-read-state`).
-- **Files**: `store/entries.rs`.
+- **Files**: `store/entries.rs`; both `Cargo.toml`.
 - **Depends on**: section 2 (the limits of a list).
 - **Verification**: `cargo test -p metro-core --features test-utils store::entries::`.
 - **Done when**: the bulk, all-or-nothing and listing scenarios pass.
 
 - [x] 3.1 Add `get_entry` and `mark` with `EntrySelection`. Verify tests for each selection, an unknown ID, feed or folder, a saved folder ID, and the count of changes
 - [x] 3.2 Add `list_unread_entries` with the feed title, folder, limit and sort, sharing the columns and the order of `list_feed_entries`. Verify tests for each option, for a limit with the title sort, for more than 20 entries without a limit, and that the `view` tests still pass
+- [x] 3.3 Ignore accents in the title sort, with `icu_normalizer`. Verify tests for an accented letter among plain ones, in both cases, written as one character or with a combining mark, and for equal titles that only differ by an accent (newest first)
 
 ## 4. `feat: adding the mark and list commands`
 

@@ -60,6 +60,7 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 - `open` marks the entry read unless `--no-mark` is given, and also accepts a feed, whose site it opens.
 - `mark --all` covers feed entries only, never saved items.
 - `list unread` and `view` print every row unless `--limit` is given, and `view --all` is removed.
+- Decided on 2026-12-28: a limit keeps the newest entries whatever the sort, and the title sort ignores accents as well as case.
 - Decided on 2026-12-27, after the measurements: Wikipedia opens in the browser like a video; every page goes through one bounded parse; a page that does not look readable gives way to the feed's text.
 - Text is as wide as the terminal up to 100 columns, and 80 columns wide when piped. The user may revise these figures after using them.
 
@@ -92,6 +93,6 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 
 - **Core (`crates/metro-core`)**: new `reader/` (extraction and rendering, no I/O), `video/` (video sites, no I/O), `sites/` (sites that open in the browser, no I/O), `browser/` and `reading/` (the read and open flows); new `html/decode.rs` and `http/page.rs`; `store/entries.rs` gains the entry lookup, marking and the unread list, and loses its default limit.
 - **CLI (`crates/metro-cli`)**: new `reading/` folder (`read`, `open`, `mark`), `list.rs`, `terminal.rs`; a sanitized multi-line text path in `output.rs`; `lib.rs` command list; the flags of `view` in `refresh.rs`.
-- **Dependencies**: new `dom_smoothie`, `html2text` and `open` (all MIT) in core, `terminal_size` in the CLI, and `encoding_rs`, `html5ever` and `dom_query` as direct dependencies (already compiled, or brought by `dom_smoothie`).
+- **Dependencies**: new `dom_smoothie`, `html2text` and `open` (all MIT) in core, `terminal_size` in the CLI, and `encoding_rs`, `html5ever`, `dom_query` and `icu_normalizer` as direct dependencies (already compiled, or brought by `dom_smoothie`).
 - **Data**: no schema change. Entries' existing `is_read` column is written for the first time.
 - **Main regression risks**: `metro view` prints more rows than before, on purpose; the shared HTTP client serves a new kind of page. New risks are third-party parsers fed with hostile HTML, and launching a program with a URL that comes from a feed.

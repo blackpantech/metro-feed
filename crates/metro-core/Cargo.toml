@@ -23,6 +23,7 @@ quick-xml = { workspace = true }
 csv = { workspace = true }
 scraper = { workspace = true }
 url = { workspace = true }
+icu_normalizer = { workspace = true }
 
 [features]
 test-utils = []
