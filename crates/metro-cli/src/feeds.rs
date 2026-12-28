@@ -366,7 +366,14 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
 }
 
 /// `feeds list`: grouped by folder, or flat for one `--folder`.
-fn list(
+///
+/// `metro list feeds` calls it too, so that both print the same.
+///
+/// # Errors
+///
+/// [`MetroError::NotFound`] for an unknown folder, [`MetroError::Usage`] for a
+/// blank name, [`MetroError::Generic`] for database or output failures.
+pub fn list(
     conn: &Connection,
     output: &mut Output<'_>,
     folder: Option<&str>,

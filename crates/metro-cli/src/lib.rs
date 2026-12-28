@@ -8,15 +8,17 @@
 //!
 //! - [`Cli`] / [`Commands`]: the argument model. Global flags live on
 //!   [`Cli`]; each command family is one [`Commands`] variant whose argument
-//!   types and handler live in their own module (`feeds`, `folders`,
-//!   `refresh` for `refresh` and `view`, `data` for `import` and `export`), each
-//!   exposing a handler taking `(args, conn, output)`.
+//!   types and handler live in their own module (`feeds`, `folders`, `list`,
+//!   `refresh` for `refresh` and `view`, `reading` for `mark`, `data` for
+//!   `import` and `export`), each exposing a handler taking `(args, conn,
+//!   output)`.
 //! - stderr carries errors and, for `refresh` and `import` only, a progress
 //!   line (`progress`) drawn when stderr is a terminal and `--json` is off;
 //!   stdout only carries results, or the document of an `export` without `-o`.
 //! - `database`: opens the migrated database (`--db` override or the
 //!   platform default), delegating to `metro_core::db`.
-//! - `folder_flag`: the optional `--folder` of `feeds` and `refresh`.
+//! - `folder_flag`: the optional `--folder` of `feeds`, `refresh`, `mark` and
+//!   `list`.
 //! - `output`: the human / tab-separated / NDJSON renderings every command
 //!   shares, selected once from `--json` and whether stdout is a terminal.
 //!
@@ -59,7 +61,9 @@ use crate::{
     data::{ExportArgs, ImportArgs},
     feeds::FeedsArgs,
     folders::FoldersArgs,
+    list::ListArgs,
     output::{IgnoreBrokenPipe, Output, OutputFormat},
+    reading::MarkArgs,
     refresh::{RefreshArgs, ViewArgs},
 };
 
@@ -70,8 +74,10 @@ mod database;
 mod feeds;
 mod folder_flag;
 mod folders;
+mod list;
 mod output;
 mod progress;
+mod reading;
 mod refresh;
 
 /// Metro feed manager
@@ -111,6 +117,10 @@ pub enum Commands {
     Refresh(RefreshArgs),
     /// List a feed's entries, newest first
     View(ViewArgs),
+    /// Mark entries read or unread: by ID, feed or folder, or all at once
+    Mark(MarkArgs),
+    /// List the unread entries of all feeds, or the feeds
+    List(ListArgs),
     /// Subscribe to the feeds listed in a file.
     // Explicit text: the backticks clippy's doc_markdown wants around
     // "NewPipe" would show in the help.
@@ -228,6 +238,16 @@ fn dispatch(
             let conn = database::open(cli.db.as_deref())?;
             refresh::run_view(args, &conn, output)
         }
+        Commands::Mark(args) => {
+            reading::check_mark(args)?;
+            let mut conn = database::open(cli.db.as_deref())?;
+            reading::run_mark(args, &mut conn, output)
+        }
+        Commands::List(args) => {
+            list::check(args)?;
+            let conn = database::open(cli.db.as_deref())?;
+            list::run(args, &conn, output)
+        }
         Commands::Import(args) => {
             // A bad file must not create a database, so it is read first.
             let subscriptions = data::read_import(args)?;
@@ -324,10 +344,18 @@ mod tests {
     }
 
     #[test]
-    fn test_refresh_and_view_help_work() {
+    fn test_help_of_commands_with_flags_works() {
         for (command, flags) in [
             ("refresh", &["--folder", "--jobs", "FEED_ID"][..]),
             ("view", &["--unread", "--limit", "FEED_ID"][..]),
+            (
+                "mark",
+                &["unread", "ENTRY_ID", "--feed", "--folder", "--all"][..],
+            ),
+            (
+                "list",
+                &["unread", "feeds", "--folder", "--limit", "--sort"][..],
+            ),
         ] {
             let err = command_line::try_parse(&[command, "--help"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::DisplayHelp);
@@ -349,6 +377,8 @@ mod tests {
         assert!(out.contains("feeds"), "{out}");
         assert!(out.contains("refresh"), "{out}");
         assert!(out.contains("view"), "{out}");
+        assert!(out.contains("mark"), "{out}");
+        assert!(out.contains("  list "), "{out}");
         assert!(out.contains("import"), "{out}");
         assert!(out.contains("export"), "{out}");
         assert_eq!(err, b"");
@@ -901,6 +931,12 @@ mod end_to_end_tests {
             &["refresh", "--folder", " "],
             &["view", "f1", "--limit", "0"],
             &["--json", "view", "f1", "--limit", "0"],
+            &["mark", "read", "--folder", " "],
+            &["list", "unread", "--limit", "0"],
+            &["list", "unread", "--folder", " "],
+            &["list", "feeds", "--folder", " "],
+            &["list", "feeds", "--limit", "5"],
+            &["list", "feeds", "--sort", "title"],
         ];
         for args in cases {
             let db = TempPath::new();
@@ -965,6 +1001,68 @@ mod end_to_end_tests {
         let args = ["metro", "--db", &db_path, "view", "f1", "--all"];
         assert_eq!(run(&args.map(OsString::from)), 2);
         assert!(!db.path().exists());
+    }
+
+    /// `mark` needs exactly one way of choosing the entries, and `list` a known
+    /// list: anything else is refused before a database exists.
+    #[test]
+    fn test_mark_and_list_parse_errors_exit_2_end_to_end() {
+        let db = TempPath::new();
+        let db_path = db.path().to_string_lossy();
+        for args in [
+            &["mark", "read"][..],
+            &["mark", "read", "e1", "--all"][..],
+            &["mark", "read", "--feed", "f1", "--folder", "Tech"][..],
+            &["mark", "read", "12"][..],
+            &["list"][..],
+            &["list", "entries"][..],
+        ] {
+            let args = [&["metro", "--db", &db_path], args].concat();
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            assert_eq!(run(&args), 2, "{args:?}");
+            assert!(!db.path().exists(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn test_mark_and_list_end_to_end() {
+        let db = TempPath::new();
+        add_feeds_offline(&db, &["https://a.example.com/feed".to_string()]);
+        let conn = db::open_migrated(db.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO entries (feed_id, guid, url, title) \
+             VALUES (1, 'g1', 'u1', 'One'), (1, 'g2', 'u2', 'Two')",
+        )
+        .unwrap();
+
+        // An unknown ID changes nothing, so both entries are still listed.
+        let run = metro(&db, &["mark", "read", "e1", "e999"]);
+        assert_eq!(run.code, 3, "{}", run.err);
+        assert!(run.err.contains("e999"), "{}", run.err);
+        let run = metro(&db, &["list", "unread"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(
+            run.out,
+            "e2\t-\ta.example.com\tTwo\tu2\ne1\t-\ta.example.com\tOne\tu1\n"
+        );
+
+        let run = metro(&db, &["--json", "mark", "read", "e1"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out, "{\"state\":\"read\",\"changed\":1}\n");
+
+        let run = metro(&db, &["mark", "read", "--all"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out, "Marked 1 entry read\n");
+        let run = metro(&db, &["list", "unread"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out, "");
+
+        let run = metro(&db, &["list", "feeds"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out, metro(&db, &["feeds", "list"]).out);
+
+        let run = metro(&db, &["list", "unread", "--folder", "Missing"]);
+        assert_eq!(run.code, 3, "{}", run.err);
     }
 
     /// Paths and parse errors can hold control characters, which must not
@@ -1140,6 +1238,11 @@ mod end_to_end_tests {
             &["feeds", "rename", "f1"][..],
             &["refresh", "--folder"][..],
             &["view"][..],
+            &["mark"][..],
+            &["mark", "read"][..],
+            &["mark", "read", "--folder"][..],
+            &["list"][..],
+            &["list", "unread", "--folder"][..],
             &["import", "subs", "--format"][..],
             &["import", "subs", "--folder"][..],
             &["export"][..],

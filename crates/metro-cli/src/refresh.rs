@@ -80,7 +80,7 @@ use metro_core::{
     http::client::Fetcher,
     models::{Entry, FeedId},
     store::{
-        entries::{self, EntryFilter, EntryLimit, ReadFilter},
+        entries::{self, EntryFilter, ReadFilter},
         feeds,
     },
 };
@@ -132,8 +132,10 @@ impl ViewArgs {
         } else {
             ReadFilter::Any
         };
-        let limit = self.limit.map_or(EntryLimit::Unlimited, EntryLimit::AtMost);
-        EntryFilter { read, limit }
+        EntryFilter {
+            read,
+            limit: self.limit.into(),
+        }
     }
 }
 
@@ -195,9 +197,7 @@ pub fn run_view(
 fn entry_columns(entry: &Entry) -> Vec<String> {
     vec![
         entry.id().to_string(),
-        entry
-            .published()
-            .map_or_else(|| "-".to_string(), output::format_timestamp),
+        output::format_published(entry.published()),
         if entry.is_read() { "read" } else { "unread" }.to_string(),
         entry.title().to_string(),
         entry.url().to_string(),
@@ -409,7 +409,7 @@ fn summary_message(record: &RefreshRecord<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use metro_core::feed_sync::FeedStatus;
+    use metro_core::{feed_sync::FeedStatus, store::entries::EntryLimit};
 
     use super::*;
     use crate::{Commands, command_line};
@@ -813,8 +813,7 @@ mod command_tests {
         let id = feed(&mut conn, "https://a.example.com/feed");
         let (_, result) = exec_refresh(&mut conn, OutputFormat::Json, &args(&[], None), None);
         assert!(result.is_ok(), "{result:?}");
-        // Mark the older entry read through SQL (`metro mark` is a later
-        // milestone).
+        // Through SQL, to choose the older entry by its title.
         conn.execute(
             "UPDATE entries SET is_read = 1 WHERE title = ?1",
             params!["Entry 2"],

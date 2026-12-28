@@ -114,6 +114,17 @@ impl EntryLimit {
     }
 }
 
+/// An optional count, such as the value of a `--limit <n>` flag: without one,
+/// the default limit applies.
+///
+/// `Some(0)` converts too, and is refused by [`EntryLimit::validate`] and by
+/// the lists.
+impl From<Option<usize>> for EntryLimit {
+    fn from(count: Option<usize>) -> Self {
+        count.map_or_else(Self::default, Self::AtMost)
+    }
+}
+
 /// How to order the entries of [`list_unread_entries`].
 ///
 /// The sort never changes which entries a limit keeps: always the newest.
@@ -470,6 +481,17 @@ mod limit_tests {
         assert_eq!(EntryLimit::AtMost(usize::MAX).sql_limit().unwrap(), -1);
         assert!(matches!(
             EntryLimit::AtMost(0).sql_limit(),
+            Err(MetroError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn test_limit_from_an_optional_count() {
+        assert_eq!(EntryLimit::from(None), EntryLimit::Unlimited);
+        assert_eq!(EntryLimit::from(Some(3)), EntryLimit::AtMost(3));
+        // Zero is not taken for "no limit": it stays a usage error.
+        assert!(matches!(
+            EntryLimit::from(Some(0)).validate(),
             Err(MetroError::Usage(_))
         ));
     }

@@ -1,5 +1,5 @@
-//! The optional `--folder <name>` flag of `feeds add`, `feeds list` and
-//! `refresh`: a feed folder that must exist.
+//! The optional `--folder <name>` flag of `feeds add`, `feeds list`, `refresh`,
+//! `mark` and `list`: a feed folder that must exist.
 //!
 //! The commands [`check`] the name before the database is opened, then
 //! [`find`] the folder. The rules on names are those of

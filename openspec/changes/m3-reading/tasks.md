@@ -46,8 +46,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-cli --features test-utils`.
 - **Done when**: every scenario passes in text and JSON.
 
-- [ ] 4.1 Add `metro mark` with exactly one selection. Verify tests for each selection, none, two, and an unknown ID
-- [ ] 4.2 Add `metro list unread|feeds`. Verify that `list feeds` prints the same as `feeds list`, and tests for the folder, no limit with more than 20 entries, the limit, the sort, and an option of the other list
+- [x] 4.1 Add `metro mark` with exactly one selection. Verify tests for each selection, none, two, and an unknown ID
+- [x] 4.2 Add `metro list unread|feeds`. Verify that `list feeds` prints the same as `feeds list`, and tests for the folder, no limit with more than 20 entries, the limit, the sort, and an option of the other list
 
 ## 5. `feat: adding the default browser`
 

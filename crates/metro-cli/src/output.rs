@@ -20,8 +20,9 @@
 //! [`Output::document`] is the exception: a file printed on stdout (`export`)
 //! has a format of its own, so it is written as it is.
 //!
-//! The text helpers [`format_timestamp`] and [`plural`] are shared by the
-//! command modules so dates and counts read the same everywhere.
+//! The text helpers [`format_timestamp`], [`format_published`] and [`plural`]
+//! are shared by the command modules so dates and counts read the same
+//! everywhere.
 //!
 //! # Safety of displayed text
 //!
@@ -128,6 +129,13 @@ pub fn format_timestamp(seconds: u64) -> String {
         .ok()
         .and_then(|seconds| Timestamp::from_second(seconds).ok())
         .map_or_else(|| seconds.to_string(), |timestamp| timestamp.to_string())
+}
+
+/// Format the publication date of an entry for a list, or `-` when the feed
+/// gave none.
+#[must_use]
+pub fn format_published(published: Option<u64>) -> String {
+    published.map_or_else(|| "-".to_string(), format_timestamp)
 }
 
 /// Pick the singular or plural form of a noun for `count`.
@@ -638,6 +646,15 @@ mod tests {
         assert_eq!(format_timestamp(0), "1970-01-01T00:00:00Z");
         assert_eq!(format_timestamp(1_767_312_000), "2026-01-02T00:00:00Z");
         assert_eq!(format_timestamp(u64::MAX), u64::MAX.to_string());
+    }
+
+    #[test]
+    fn test_format_published() {
+        assert_eq!(
+            format_published(Some(1_767_312_000)),
+            "2026-01-02T00:00:00Z"
+        );
+        assert_eq!(format_published(None), "-");
     }
 
     #[test]
