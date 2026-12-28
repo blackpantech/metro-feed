@@ -66,7 +66,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 
 - [ ] 6.1 Add `normalize_saved_url`, insertion inside a transaction and lookup by key. Verify tests for tracking parameters, videos, and a duplicate inserted by another connection
 - [ ] 6.2 Add move, archive, unarchive, remove and mark, all or nothing, including marking entries and items together. Verify tests for each, an unknown ID, and a repeated operation
-- [ ] 6.3 Add the lists with folder, sort, limit and `cached`. Verify tests for each option, for a limit with the title sort, and for a title in another casing
+- [ ] 6.3 Add the lists with folder, sort, limit and `cached`. Verify tests for each option, for a limit with the title sort, and for titles in another casing or with accents (the title order of `list_unread_entries`, reused)
 
 ## 7. `feat: adding the copies of saved articles`
 
