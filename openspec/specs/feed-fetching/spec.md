@@ -68,7 +68,7 @@ The system SHALL parse the fetched body using `feed-rs` (RSS 0.9x/1.0/2.0, Atom,
 - **THEN** a generic parse error (exit code 1) is returned
 
 ### Requirement: Entry field normalization
-Each parsed entry SHALL carry: guid, url (the alternate link, else the first link, resolved against the final URL), title, author (first named author), published (Unix seconds of the published date, else the updated date), summary (the entry's summary, else its first non-blank media description), and content. Blank text values SHALL be treated as absent.
+Each parsed entry SHALL carry: guid, url (the alternate link, else the first link, resolved against the final URL; without a link, an RSS guid that is an absolute `http(s)` URL), title, author (first named author), published (Unix seconds of the published date, else the updated date), summary (the entry's summary, else its first non-blank media description), and content. Blank text values SHALL be treated as absent.
 
 #### Scenario: Atom entry without published uses updated
 - **WHEN** an Atom entry carries only `<updated>`
@@ -93,6 +93,45 @@ Each parsed entry SHALL carry: guid, url (the alternate link, else the first lin
 #### Scenario: Shorts links are kept
 - **WHEN** a YouTube feed entry's alternate link is `https://www.youtube.com/shorts/<id>`
 - **THEN** its url is kept as that `/shorts/` link
+
+#### Scenario: RSS guid used as the link
+- **WHEN** an RSS item has no link and its guid is `https://example.com/post`
+- **THEN** its url is `https://example.com/post`
+
+#### Scenario: RSS guid marked as not a permalink
+- **WHEN** an RSS item has no link and its guid is `https://example.com/?p=12` with `isPermaLink="false"`
+- **THEN** its url is that guid, since a link that may fail is more useful than none
+
+#### Scenario: RSS link wins over the guid
+- **WHEN** an RSS item has both a link and a guid that is a URL
+- **THEN** its url is the link
+
+#### Scenario: RSS guid that is not a web address
+- **WHEN** an RSS item has no link and its guid is `post-1`, a relative path, or a URL of another scheme
+- **THEN** its url is absent, and the entry is kept
+
+#### Scenario: Atom ID is never a link
+- **WHEN** an Atom or JSON Feed entry has no link and its ID is a URL
+- **THEN** its url is absent
+
+### Requirement: Comments are not an entry's link
+An address that an entry gives for its comments, in `<comments>` or `wfw:commentRss`, SHALL NOT be used as the entry's url.
+
+#### Scenario: Comments before the link
+- **WHEN** the `<comments>` of an RSS item comes before its `<link>`
+- **THEN** its url is the link
+
+#### Scenario: Comments and a guid
+- **WHEN** an RSS item has no link, a comments address, and a guid that is an absolute `http(s)` URL
+- **THEN** its url is the guid
+
+#### Scenario: Only comments
+- **WHEN** an RSS item has a comments address, no link, and a guid that is not a web address
+- **THEN** its url is absent
+
+#### Scenario: Atom entry with only a comments feed
+- **WHEN** the only address of an Atom entry is its `wfw:commentRss`
+- **THEN** its url is absent
 
 ### Requirement: User-Agent header
 The system SHALL send a polite User-Agent header: `metro-feed/<major>.<minor> (terminal; local-first)`, with the version of the running Metro.

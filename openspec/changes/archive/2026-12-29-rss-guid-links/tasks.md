@@ -17,5 +17,5 @@
 - **Depends on**: section 1.
 - **Not applicable**: migrations (no schema change), API/ABI (no signature of a public function changes), observability, performance (one check for each entry without a link).
 
-- [ ] 2.1 Run the finishing sequence of `openspec/config.yaml` and `cargo doc` with and without private items. Verify that each command passes, and report earlier failures apart
-- [ ] 2.2 With the debug binary, a throwaway `--db`, a local feed and a stub launcher, never a real browser, subscribe to a feed whose item only has a guid URL. Verify that `metro view` shows the link and that the launcher receives it from `metro open`
+- [x] 2.1 Run the finishing sequence of `openspec/config.yaml` and `cargo doc` with and without private items. Verify that each command passes, and report earlier failures apart
+- [x] 2.2 With the debug binary, a throwaway `--db`, a local feed and a stub launcher, never a real browser, subscribe to a feed whose item only has a guid URL. Verify that `metro view` shows the link and that the launcher receives it from `metro open`
