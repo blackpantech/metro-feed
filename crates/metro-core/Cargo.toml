@@ -25,6 +25,7 @@ scraper = { workspace = true }
 open = { workspace = true }
 url = { workspace = true }
 icu_normalizer = { workspace = true }
+encoding_rs = { workspace = true }
 
 [features]
 test-utils = []

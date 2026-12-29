@@ -89,7 +89,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core html::`.
 - **Done when**: every source of the encoding has a test that fails without it.
 
-- [ ] 8.1 Implement `decode_page` with `encoding_rs` in the order of the spec. Verify unit tests for the byte order mark, the header, `<meta charset>`, `<meta http-equiv>`, valid UTF-8, windows-1252, an unknown name, and a declaration after the first 1,024 bytes
+- [x] 8.1 Implement `decode_page` with `encoding_rs` in the order of the spec. Verify unit tests for the byte order mark, the header, `<meta charset>`, `<meta http-equiv>`, the XML declaration, valid UTF-8, windows-1252, an unknown name, UTF-16 declared in the page, and a declaration after the first 1,024 bytes
 
 ## 9. `feat: adding the page fetcher`
 

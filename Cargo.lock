@@ -828,6 +828,7 @@ version = "0.2.0"
 dependencies = [
  "csv",
  "directories",
+ "encoding_rs",
  "feed-rs",
  "icu_normalizer",
  "jiff",

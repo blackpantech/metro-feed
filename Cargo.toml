@@ -41,6 +41,8 @@ open = "5.4.5"
 url = "2.5"
 # Already compiled through `url`, with these same features.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# Already compiled through `quick-xml`.
+encoding_rs = "0.8"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -13,7 +13,8 @@
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
 //! - [`url`]: feed URL normalization, with no I/O.
 //! - `html` (private): reading the elements of a page and their attributes, for
-//!   autodiscovery and `YouTube` channel pages, with no I/O.
+//!   autodiscovery and `YouTube` channel pages, and decoding the bytes of a
+//!   page, with no I/O.
 //! - [`youtube`]: channel ids, input classification, channel URLs, reading the
 //!   id from a channel page and recognizing the pages of the site, with no I/O.
 //! - `video` (private): recognizing the links of video sites (`video` →

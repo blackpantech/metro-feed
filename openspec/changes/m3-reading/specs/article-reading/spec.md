@@ -84,7 +84,7 @@ Fetching a page SHALL use the limits of autodiscovery: a 10 MiB body, 5 redirect
 - **THEN** the page is not used, and the reason names the type
 
 ### Requirement: Page encoding
-A page SHALL be decoded with the encoding given by, in order: its byte order mark, the `charset` of its `Content-Type`, the encoding declared in its first 1,024 bytes, UTF-8 if the whole page is valid UTF-8, and windows-1252 otherwise. An unknown encoding name SHALL be ignored. Decoding SHALL never fail.
+A page SHALL be decoded with the encoding given by, in order: its byte order mark, the `charset` of its `Content-Type`, the encoding declared in its first 1,024 bytes by a `<meta>` tag, else by the XML declaration, UTF-8 if the whole page is valid UTF-8, and windows-1252 otherwise. An unknown or unsupported encoding name SHALL be ignored, and so SHALL UTF-16 declared in the page itself, since the declaration could not be read if it were true. Decoding SHALL never fail.
 
 #### Scenario: Encoding from the header
 - **WHEN** a page is served with `Content-Type: text/html; charset=iso-8859-1` and holds the byte `0xE9`
@@ -93,6 +93,14 @@ A page SHALL be decoded with the encoding given by, in order: its byte order mar
 #### Scenario: Encoding declared in the page
 - **WHEN** the header names no charset and the page starts with `<meta charset="shift_jis">`
 - **THEN** its Japanese text is shown correctly
+
+#### Scenario: Encoding in the XML declaration
+- **WHEN** the header names no charset and an XHTML page without a `<meta>` encoding starts with `<?xml version="1.0" encoding="Shift_JIS"?>`
+- **THEN** its Japanese text is shown correctly
+
+#### Scenario: Page that wrongly declares UTF-16
+- **WHEN** the header names no charset and a page in UTF-8 starts with `<meta charset="utf-16">`
+- **THEN** it is decoded as UTF-8
 
 #### Scenario: Undeclared legacy encoding
 - **WHEN** a page declares nothing and is not valid UTF-8
