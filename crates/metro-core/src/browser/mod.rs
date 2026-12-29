@@ -22,4 +22,5 @@ mod link;
 mod system;
 
 pub use link::Browser;
+pub(crate) use link::open_link;
 pub use system::SystemBrowser;

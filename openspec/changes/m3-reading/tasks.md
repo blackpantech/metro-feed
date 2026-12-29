@@ -67,8 +67,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils reading::`; `cargo test -p metro-cli --features test-utils`.
 - **Done when**: every scenario of `metro open` passes in text and JSON, with exit codes 0, 1, 2 and 3.
 
-- [ ] 6.1 Implement `open_entry` and `open_feed_site`. Verify tests for the exact URL, a blank link, a refused scheme, a missing browser and an unknown ID
-- [ ] 6.2 Add `metro open` with an ID of two kinds. Verify command tests for `e12`, `f12`, `12`, `fo3` and a missing browser
+- [x] 6.1 Implement `open_entry` and `open_feed_site`. Verify tests for the exact URL, a blank link, a refused scheme, a missing browser and an unknown ID
+- [x] 6.2 Add `metro open` with an ID of two kinds. Verify command tests for `e12`, `f12`, `12`, `fo3` and a missing browser
 
 ## 7. `feat: adding the sites that open in the browser`
 

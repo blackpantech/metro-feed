@@ -22,6 +22,8 @@
 //!   exporting them as OPML.
 //! - [`browser`]: opening a link in the default browser, `http` and `https`
 //!   only.
+//! - [`reading`]: opening an entry or the site of a feed, and marking what was
+//!   shown as read (`reading` → `browser` / `store`).
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.
 //! - `test_server`, `test_utils`: the local HTTP server and the helpers that the
 //!   tests of every crate share, only compiled for tests (`test-utils` feature).
@@ -36,6 +38,7 @@ pub mod http;
 pub mod interchange;
 pub mod models;
 pub mod parse;
+pub mod reading;
 pub mod store;
 pub mod url;
 pub mod youtube;

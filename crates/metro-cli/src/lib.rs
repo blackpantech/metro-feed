@@ -9,9 +9,9 @@
 //! - [`Cli`] / [`Commands`]: the argument model. Global flags live on
 //!   [`Cli`]; each command family is one [`Commands`] variant whose argument
 //!   types and handler live in their own module (`feeds`, `folders`, `list`,
-//!   `refresh` for `refresh` and `view`, `reading` for `mark`, `data` for
-//!   `import` and `export`), each exposing a handler taking `(args, conn,
-//!   output)`.
+//!   `refresh` for `refresh` and `view`, `reading` for `mark` and `open`,
+//!   `data` for `import` and `export`), each exposing a handler taking `(args,
+//!   conn, output)`.
 //! - stderr carries errors and, for `refresh` and `import` only, a progress
 //!   line (`progress`) drawn when stderr is a terminal and `--json` is off;
 //!   stdout only carries results, or the document of an `export` without `-o`.
@@ -63,7 +63,7 @@ use crate::{
     folders::FoldersArgs,
     list::ListArgs,
     output::{IgnoreBrokenPipe, Output, OutputFormat},
-    reading::MarkArgs,
+    reading::{MarkArgs, OpenArgs},
     refresh::{RefreshArgs, ViewArgs},
 };
 
@@ -119,6 +119,8 @@ pub enum Commands {
     View(ViewArgs),
     /// Mark entries read or unread: by ID, feed or folder, or all at once
     Mark(MarkArgs),
+    /// Open an entry, or the site of a feed, in the default browser
+    Open(OpenArgs),
     /// List the unread entries of all feeds, or the feeds
     List(ListArgs),
     /// Subscribe to the feeds listed in a file.
@@ -243,6 +245,11 @@ fn dispatch(
             let mut conn = database::open(cli.db.as_deref())?;
             reading::run_mark(args, &mut conn, output)
         }
+        Commands::Open(args) => {
+            reading::check_open(args)?;
+            let mut conn = database::open(cli.db.as_deref())?;
+            reading::run_open(args, &mut conn, output)
+        }
         Commands::List(args) => {
             list::check(args)?;
             let conn = database::open(cli.db.as_deref())?;
@@ -352,6 +359,7 @@ mod tests {
                 "mark",
                 &["unread", "ENTRY_ID", "--feed", "--folder", "--all"][..],
             ),
+            ("open", &["ENTRY_ID|FEED_ID", "--no-mark"][..]),
             (
                 "list",
                 &["unread", "feeds", "--folder", "--limit", "--sort"][..],
@@ -378,6 +386,7 @@ mod tests {
         assert!(out.contains("refresh"), "{out}");
         assert!(out.contains("view"), "{out}");
         assert!(out.contains("mark"), "{out}");
+        assert!(out.contains("  open "), "{out}");
         assert!(out.contains("  list "), "{out}");
         assert!(out.contains("import"), "{out}");
         assert!(out.contains("export"), "{out}");
@@ -932,6 +941,10 @@ mod end_to_end_tests {
             &["view", "f1", "--limit", "0"],
             &["--json", "view", "f1", "--limit", "0"],
             &["mark", "read", "--folder", " "],
+            &["open", "12"],
+            &["open", "fo3"],
+            &["open", "s3", "--no-mark"],
+            &["open", "\u{1b}[2J"],
             &["list", "unread", "--limit", "0"],
             &["list", "unread", "--folder", " "],
             &["list", "feeds", "--folder", " "],
@@ -1063,6 +1076,33 @@ mod end_to_end_tests {
 
         let run = metro(&db, &["list", "unread", "--folder", "Missing"]);
         assert_eq!(run.code, 3, "{}", run.err);
+    }
+
+    /// Only outcomes that launch nothing: the command uses the real browser.
+    #[test]
+    fn test_open_errors_end_to_end() {
+        let db = TempPath::new();
+        add_feeds_offline(&db, &["https://a.example.com/feed".to_string()]);
+        let conn = db::open_migrated(db.path()).unwrap();
+        conn.execute_batch(
+            "INSERT INTO entries (feed_id, guid, url, title) \
+             VALUES (1, 'g1', '', 'One'), (1, 'g2', 'file:///etc/passwd', 'Two')",
+        )
+        .unwrap();
+
+        for (id, code, message) in [
+            ("e1", 1, "entry e1 has no link"),
+            ("e2", 1, "file:///etc/passwd"),
+            ("e999", 3, "e999"),
+            ("f999", 3, "f999"),
+        ] {
+            let run = metro(&db, &["open", id]);
+            assert_eq!(run.code, code, "{id}: {}", run.err);
+            assert_eq!(run.out, "", "{id}");
+            assert!(run.err.starts_with("metro: "), "{}", run.err);
+            assert!(run.err.contains(message), "{}", run.err);
+        }
+        assert_eq!(metro(&db, &["list", "unread"]).out.lines().count(), 2);
     }
 
     /// Paths and parse errors can hold control characters, which must not

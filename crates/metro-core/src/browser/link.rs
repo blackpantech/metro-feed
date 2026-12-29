@@ -38,10 +38,6 @@ pub trait Browser {
 /// - when the browser cannot be launched. The message ends with the URL, so
 ///   that it can be opened by hand. The URL parser has already encoded any
 ///   control character in it.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "called once entries and feeds can be opened")
-)]
 pub(crate) fn open_link<B: Browser>(browser: &B, link: &str) -> Result<(), MetroError> {
     let url = url::parse_http_url(link).map_err(|error| {
         MetroError::Generic(format!("cannot open the link: {}", error.into_message()))
