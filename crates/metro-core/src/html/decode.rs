@@ -42,7 +42,6 @@ const DECLARATION_BYTES: usize = 1024;
 ///
 /// This never fails: a malformed sequence becomes a replacement character
 /// (`U+FFFD`). The byte order mark is not part of the text.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once pages are fetched"))]
 pub(crate) fn decode_page<'a>(body: &'a [u8], content_type: Option<&str>) -> Cow<'a, str> {
     let encoding = content_type
         .and_then(content_type_encoding)

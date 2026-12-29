@@ -9,7 +9,7 @@
 //! - [`store`]: what we persist and the rules on it (folders, feeds, entries,
 //!   pruning).
 //! - [`http`]: how we talk to the network (the fetch client, autodiscovery,
-//!   `YouTube` channel resolution).
+//!   web pages, `YouTube` channel resolution).
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
 //! - [`url`]: feed URL normalization, with no I/O.
 //! - `html` (private): reading the elements of a page and their attributes, for

@@ -16,7 +16,11 @@ use crate::{
     MetroError,
     browser::Browser,
     feed_sync::FeedFetcher,
-    http::{client::FetchResult, youtube::ChannelResolver},
+    http::{
+        client::FetchResult,
+        page::{Page, PageFetcher},
+        youtube::ChannelResolver,
+    },
     youtube::{self, ChannelId, ChannelPage},
 };
 
@@ -163,6 +167,44 @@ where
     }
 }
 
+/// A page fetcher answering from a closure and recording the requested URLs.
+pub struct MockPages<R> {
+    respond: R,
+    urls: Mutex<Vec<String>>,
+}
+
+impl<R> MockPages<R>
+where
+    R: Fn(&str) -> Result<Page, MetroError>,
+{
+    /// Build a mock answering every request with `respond(url)`.
+    pub fn new(respond: R) -> Self {
+        Self {
+            respond,
+            urls: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The URLs requested, in call order, those of failed requests included.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn urls(&self) -> Vec<String> {
+        self.urls.lock().unwrap().clone()
+    }
+}
+
+impl<R> PageFetcher for MockPages<R>
+where
+    R: Fn(&str) -> Result<Page, MetroError>,
+{
+    fn fetch(&self, url: &str) -> Result<Page, MetroError> {
+        self.urls.lock().unwrap().push(url.to_string());
+        (self.respond)(url)
+    }
+}
+
 /// A browser that opens nothing and records the URLs it is given.
 #[derive(Debug, Default)]
 pub struct MockBrowser {
@@ -230,5 +272,27 @@ mod tests {
         assert_eq!(found.as_str(), "UCmetroFixtureChannel001");
         assert!(matches!(missing, Err(MetroError::NotFound(_))));
         assert_eq!(resolver.calls(), ["/@foo", "/user/bar"]);
+    }
+
+    #[test]
+    fn test_mock_pages_records_urls_and_answers() {
+        let page = Page {
+            final_url: "https://blog.example.com/post".to_string(),
+            html: "<p>Text</p>".to_string(),
+        };
+        let pages = MockPages::new(|url| match url {
+            "https://blog.example.com/p1" => Ok(page.clone()),
+            _ => Err(MetroError::Network("no network in this test".to_string())),
+        });
+
+        let found = pages.fetch("https://blog.example.com/p1");
+        let failed = pages.fetch("https://blog.example.com/p2");
+
+        assert_eq!(found.unwrap(), page);
+        assert!(matches!(failed, Err(MetroError::Network(_))));
+        assert_eq!(
+            pages.urls(),
+            ["https://blog.example.com/p1", "https://blog.example.com/p2"]
+        );
     }
 }

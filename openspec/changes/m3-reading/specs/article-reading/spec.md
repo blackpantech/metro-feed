@@ -47,7 +47,7 @@ When the page of an entry cannot be fetched, is not HTML, or holds no article, r
 - **THEN** the feed's text is shown, and the reason says that the page holds no readable article
 
 ### Requirement: Unreadable entry
-When neither the page nor the feed gives any text, reading SHALL fail with the error of the page (network error for a failed request, generic error for a page without an article) and SHALL suggest opening the entry in the browser. An entry with neither a link nor any text SHALL be a generic error.
+When neither the page nor the feed gives any text, reading SHALL fail with the error of the page (network error for a failed request, generic error for a page without an article or a link that is not an absolute `http` or `https` URL) and SHALL suggest opening the entry in the browser, except for such a link. An entry with neither a link nor any text SHALL be a generic error.
 
 #### Scenario: Offline without feed text
 - **WHEN** an entry without content or summary is read without network access
@@ -57,8 +57,12 @@ When neither the page nor the feed gives any text, reading SHALL fail with the e
 - **WHEN** the page is only a script-driven shell and the feed provided no text
 - **THEN** a generic error says that the page holds no readable article
 
+#### Scenario: Link that is not a web address
+- **WHEN** an entry whose link is `file:///etc/passwd` is read and the feed provided no text
+- **THEN** a generic error says that the link is not a web address, without suggesting `metro open`, and nothing is requested
+
 ### Requirement: Whole page
-Reading with the raw option SHALL render the whole page instead of the extracted article, for pages on which the extraction picks the wrong part. It SHALL NOT fall back to the feed's text: an entry without a link SHALL be a generic error, since it has no page.
+Reading with the raw option SHALL render the whole page instead of the extracted article, for pages on which the extraction picks the wrong part. It SHALL NOT fall back to the feed's text: an entry without a link SHALL be a generic error, since it has no page, and so SHALL a link that is not an absolute `http` or `https` URL.
 
 #### Scenario: Raw page keeps every part
 - **WHEN** an entry is read with the raw option
@@ -73,7 +77,7 @@ Reading with the raw option SHALL render the whole page instead of the extracted
 - **THEN** a generic error says that the entry has no link, nothing is requested, and the entry stays unread
 
 ### Requirement: Page request limits
-Fetching a page SHALL use the limits of autodiscovery: a 10 MiB body, 5 redirects, 15 seconds overall, and Metro's User-Agent. A response whose `Content-Type` names something other than HTML or XHTML SHALL be refused as not readable; a response without a `Content-Type` SHALL be read as HTML.
+Fetching a page SHALL use the limits of autodiscovery: a 10 MiB body, 5 redirects, 15 seconds overall, and Metro's User-Agent. A response whose `Content-Type` names something other than HTML or XHTML SHALL be refused as not readable, before its body is downloaded; a response without a `Content-Type` SHALL be read as HTML.
 
 #### Scenario: Server that does not answer
 - **WHEN** the server keeps the connection open without answering
@@ -82,6 +86,10 @@ Fetching a page SHALL use the limits of autodiscovery: a 10 MiB body, 5 redirect
 #### Scenario: PDF document
 - **WHEN** the link leads to `application/pdf`
 - **THEN** the page is not used, and the reason names the type
+
+#### Scenario: PDF document over the size limit
+- **WHEN** the link leads to an `application/pdf` document larger than 10 MiB
+- **THEN** the reason names the type, not the size
 
 ### Requirement: Page encoding
 A page SHALL be decoded with the encoding given by, in order: its byte order mark, the `charset` of its `Content-Type`, the encoding declared in its first 1,024 bytes by a `<meta>` tag, else by the XML declaration, UTF-8 if the whole page is valid UTF-8, and windows-1252 otherwise. An unknown or unsupported encoding name SHALL be ignored, and so SHALL UTF-16 declared in the page itself, since the declaration could not be read if it were true. Decoding SHALL never fail.

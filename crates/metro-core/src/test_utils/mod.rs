@@ -7,9 +7,9 @@
 //!   into it.
 //! - **Exports**: [`expected_document`] is what an export should give, and
 //!   [`undated`] removes the date that makes two exports differ.
-//! - **Mock network**: [`MockFetcher`] and [`MockResolver`] answer from a
-//!   closure and record their calls. [`modified`], [`entry`] and the functions
-//!   next to them build the answers.
+//! - **Mock network**: [`MockFetcher`], [`MockPages`] and [`MockResolver`] answer
+//!   from a closure and record their calls. [`modified`], [`entry`] and the
+//!   functions next to them build the answers of the first one.
 //! - **Mock browser**: [`MockBrowser`] records the URLs it is given and launches
 //!   nothing.
 //! - **Temporary files**: [`TempPath`] for a database on disk or any other file,
@@ -42,4 +42,4 @@ pub use export::{expected_document, undated};
 pub use feeds::{atom_result, entry, modified, not_modified, recent_published};
 pub use files::{TempDir, TempPath};
 pub use fixtures::{fixture_path, fixtures_dir, load_fixture};
-pub use mocks::{FetchCall, MockBrowser, MockFetcher, MockResolver, url_fetcher};
+pub use mocks::{FetchCall, MockBrowser, MockFetcher, MockPages, MockResolver, url_fetcher};

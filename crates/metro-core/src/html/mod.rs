@@ -7,6 +7,5 @@ mod decode;
 mod elements;
 
 pub(crate) use attributes::{has_token, matches_media_type};
-#[expect(unused_imports, reason = "used once pages are fetched")]
 pub(crate) use decode::decode_page;
 pub(crate) use elements::elements;

@@ -94,13 +94,13 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 ## 9. `feat: adding the page fetcher`
 
 - **Objective**: one request that returns a decoded HTML page (D4, spec "Page request limits").
-- **Files**: `http/page.rs` (new), `http/mod.rs`, `test_utils/mocks.rs`.
+- **Files**: `http/page.rs` (new), `http/client.rs`, `http/mod.rs`, `test_utils/mocks.rs`.
 - **Depends on**: section 8.
 - **Verification**: `cargo test -p metro-core --features test-utils http::page`.
 - **Done when**: each error class is covered with the local test server.
 
-- [ ] 9.1 Add `PageFetcher`, `HttpPages` and `Page`. Verify tests for a redirect (final URL), a PDF, a missing `Content-Type`, HTTP 404 and 500, a timeout and an oversized body
-- [ ] 9.2 Add `MockPages`, which records the requested URLs. Verify that it is used by a test of its own contract or by section 12
+- [x] 9.1 Add `PageFetcher`, `HttpPages` and `Page`. Verify tests for a redirect (final URL), a PDF, a PDF over the size limit, a missing `Content-Type`, HTTP 404 and 500, a timeout and an oversized body
+- [x] 9.2 Add `MockPages`, which records the requested URLs. Verify that it is used by a test of its own contract or by section 12
 
 ## 10. `feat: adding article extraction`
 
@@ -134,7 +134,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils reading::`.
 - **Done when**: every branch of the flow in D7 has a test that checks the outcome, the requests and `is_read`.
 
-- [ ] 12.1 Implement `read_entry`. Verify tests for the page, content and summary fallbacks, no text at all, a blank link, raw, raw with a blank link, a page without a readable article, a video and a Wikipedia page (raw or not), no marking, and an entry removed during the request
+- [ ] 12.1 Implement `read_entry`. Verify tests for the page, content and summary fallbacks, no text at all, a blank link, a link that is not a web address (with and without text, and raw), raw, raw with a blank link, a page without a readable article, a video and a Wikipedia page (raw or not), no marking, and an entry removed during the request
 
 ## 13. `feat: adding the read command`
 

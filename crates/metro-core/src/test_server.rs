@@ -28,6 +28,7 @@ pub struct Reply {
     headers: Vec<(&'static str, String)>,
     body: String,
     delay: Duration,
+    sends_body: bool,
 }
 
 impl Reply {
@@ -38,6 +39,7 @@ impl Reply {
             headers: Vec::new(),
             body: body.into(),
             delay: Duration::ZERO,
+            sends_body: true,
         }
     }
 
@@ -55,6 +57,14 @@ impl Reply {
         self
     }
 
+    /// Announce the body in `Content-Length`, but close the connection without
+    /// sending it.
+    #[must_use]
+    pub fn without_body(mut self) -> Self {
+        self.sends_body = false;
+        self
+    }
+
     /// Send the response. Errors are ignored: a client that gave up is a part
     /// of some tests.
     fn send(&self, mut stream: TcpStream) {
@@ -69,7 +79,9 @@ impl Reply {
             let _ = write!(response, "{name}: {value}\r\n");
         }
         response.push_str("\r\n");
-        response.push_str(&self.body);
+        if self.sends_body {
+            response.push_str(&self.body);
+        }
         let _ = stream.write_all(response.as_bytes());
     }
 }

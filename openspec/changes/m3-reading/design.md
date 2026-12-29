@@ -6,7 +6,7 @@ See `proposal.md` (Why) for the motivation. This section records the current sta
 
 | Area | Path / symbol | Current behaviour | Consequence |
 |---|---|---|---|
-| Page download | `http/client.rs::Fetcher::get` | Unconditional GET with a size cap, timeouts and a redirect limit; returns `FetchedDocument` (final URL, content type, body bytes) | Reused as it is. No new client code. |
+| Page download | `http/client.rs::Fetcher::get` | Unconditional GET with a size cap, timeouts and a redirect limit; returns `FetchedDocument` (final URL, content type, body bytes) | Reused, with one addition: the content type can be checked when the headers arrive, before the body is downloaded (D4). |
 | Limits of an interactive request | `http/discovery.rs::discovery_config` | 15 s overall on top of the feed limits; already shared by the channel resolver | Reused for pages |
 | Decoding | `http/discovery.rs`, `http/youtube.rs` | `String::from_utf8_lossy` | Pages need real decoding. The two callers only read ASCII markup, so they stay as they are. |
 | HTML | `html/` | Element walk and attribute comparison over `scraper` | Decoding goes here, next to the other pure HTML helpers |
@@ -136,7 +136,7 @@ Control characters are removed from the finished text and links in `reader/text.
 
 ### D4: `PageFetcher` in `http/page.rs`
 
-`HttpPages` (behind the `PageFetcher` trait) makes one request with `discovery_config`, checks the media type with `html::matches_media_type`, decodes, and returns `Page { final_url, html }`. It follows the pattern of `FeedDiscoverer` and `ChannelResolver`, so that tests inject a mock.
+`HttpPages` (behind the `PageFetcher` trait) makes one request with `discovery_config`, checks the media type with `html::matches_media_type`, decodes, and returns `Page { final_url, html }`. The type is checked before the body is downloaded, so a large PDF is refused for its type and not for its size; this needs a small addition to `http/client.rs`. It follows the pattern of `FeedDiscoverer` and `ChannelResolver`, so that tests inject a mock.
 
 ### D5: `sites/` answers "does this open in the browser?"
 
@@ -174,6 +174,8 @@ feed's content or summary --> render --> mark read --> Article { source: Feed, r
 error of the page, plus the "metro open" hint; nothing marked
 ```
 
+A link that is not an absolute `http(s)` URL fails at the fetch step without a request. The feed's text is then shown as for any failure; without text, or with raw, it is a generic error and not a usage error, since the user typed a valid ID, and without the `metro open` hint, since `open` refuses the link too.
+
 No database lock is held during the request. The entry may be pruned meanwhile: marking then changes nothing and the article is still shown.
 
 The feed's text is rendered as HTML when it holds at least one element, and otherwise as plain text wrapped line by line, so that descriptions keep their line breaks.
@@ -209,6 +211,7 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 | `Cargo.toml`, `crates/metro-core/Cargo.toml`, `crates/metro-cli/Cargo.toml` | Modify | Dependencies | `dom_smoothie`, `html2text`, `open`, `encoding_rs`, and `html5ever`, `dom_query` and `icu_normalizer`, already compiled; `terminal_size` in the CLI | D1-D3, D6, D8, D9 | Binary size, licenses |
 | `crates/metro-core/src/html/decode.rs` | Create (new path) | Decoding | `decode_page` | D3 | Wrong order of sources |
 | `crates/metro-core/src/http/page.rs` | Create (new path) | Page fetch | `PageFetcher`, `HttpPages`, `Page` | D4 | None |
+| `crates/metro-core/src/http/client.rs` | Modify | HTTP client | Content type checked before the body is downloaded | D4 | Behaviour of the existing requests, which must not change |
 | `crates/metro-core/src/reader/{mod,document,extract,render,text}.rs` | Create (new paths) | Article pipeline | Bounded parse, `extract_article`, `render`, control character removal | D1, D2 | Panics or stack overflow on hostile pages |
 | `crates/metro-core/src/video/mod.rs`, `video/site.rs` | Create (new paths) | Video sites | `is_video_site` | D5 | None |
 | `crates/metro-core/src/sites/{mod,browser_only,wikipedia}.rs` | Create (new paths) | Sites that open in the browser | `opens_in_browser` | D5 | Look-alike hosts |
