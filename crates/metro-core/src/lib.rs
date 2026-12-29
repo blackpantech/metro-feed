@@ -14,8 +14,13 @@
 //! - [`url`]: feed URL normalization, with no I/O.
 //! - `html` (private): reading the elements of a page and their attributes, for
 //!   autodiscovery and `YouTube` channel pages, with no I/O.
-//! - [`youtube`]: channel ids, input classification, channel URLs and reading
-//!   the id from a channel page, with no I/O.
+//! - [`youtube`]: channel ids, input classification, channel URLs, reading the
+//!   id from a channel page and recognizing the pages of the site, with no I/O.
+//! - `video` (private): recognizing the links of video sites (`video` →
+//!   `youtube` / `url`), with no I/O.
+//! - `sites` (private): recognizing the links that open in the browser instead
+//!   of being rendered, on video sites and others (`sites` → `video` / `url`),
+//!   with no I/O.
 //! - [`feed_sync`]: getting fetched data into the database (refresh,
 //!   subscribe, dedup, backoff).
 //! - [`interchange`]: importing subscriptions from other readers' files, and
@@ -39,8 +44,10 @@ pub mod interchange;
 pub mod models;
 pub mod parse;
 pub mod reading;
+mod sites;
 pub mod store;
 pub mod url;
+mod video;
 pub mod youtube;
 
 #[cfg(any(test, feature = "test-utils"))]

@@ -78,8 +78,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core`, whose output includes the tests of `sites::`, `video::` and `youtube::`.
 - **Done when**: the module docs say how to add a site.
 
-- [ ] 7.1 Implement `youtube::is_youtube_page` and `video::is_video_site`. Verify a table test with every host, both schemes, upper case, a playlist, a channel, a look-alike host, another scheme and text that is not a URL
-- [ ] 7.2 Implement `sites::opens_in_browser` with Wikipedia. Verify a table test: the bare domain, a language, a mobile page, `www.`, upper case, both schemes, YouTube, look-alike hosts, another scheme and an ordinary site
+- [x] 7.1 Implement `youtube::is_youtube_page` and `video::is_video_site`. Verify a table test with every host, both schemes, upper case, a playlist, a channel, a look-alike host, another scheme and text that is not a URL
+- [x] 7.2 Implement `sites::opens_in_browser` with Wikipedia. Verify a table test: the bare domain, a language, a mobile page, `www.`, upper case, both schemes, YouTube, look-alike hosts, another scheme and an ordinary site
 
 ## 8. `feat: adding the decoding of web pages`
 
