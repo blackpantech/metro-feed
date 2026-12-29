@@ -15,6 +15,8 @@
 //! - stderr carries errors and, for `refresh` and `import` only, a progress
 //!   line (`progress`) drawn when stderr is a terminal and `--json` is off;
 //!   stdout only carries results, or the document of an `export` without `-o`.
+//! - `command_line`: parses the arguments, and removes their control characters
+//!   from the errors of `clap`.
 //! - `database`: opens the migrated database (`--db` override or the
 //!   platform default), delegating to `metro_core::db`.
 //! - `folder_flag`: the optional `--folder` of `feeds`, `refresh`, `mark` and
@@ -31,9 +33,8 @@
 //! - argument errors are reported by `clap`, whose exit code is 2 for usage
 //!   errors (matching `MetroError::Usage`) and 0 for `--help` / `--version`;
 //! - arguments that parse but break a rule of the core (a blank name, `--jobs
-//!   0`) are refused by the family's `check`, before the database is opened.
-//!   `clap` does not run these checks, because its messages quote the value as
-//!   it is, control characters included;
+//!   0`) are refused by the family's `check`, before the database is opened, and
+//!   printed like command failures, as `metro: Usage error: …`;
 //! - command failures are `MetroError`s, printed to stderr as
 //!   `metro: <error>` and mapped with `MetroError::exit_code`. Messages can
 //!   quote imported files, servers and paths, so they are sanitized like
@@ -67,7 +68,6 @@ use crate::{
     refresh::{RefreshArgs, ViewArgs},
 };
 
-#[cfg(test)]
 mod command_line;
 mod data;
 mod database;
@@ -139,7 +139,7 @@ pub enum Commands {
 /// valid Unicode or not.
 #[must_use]
 pub fn run(args: &[OsString]) -> i32 {
-    let cli = match Cli::try_parse_from(args) {
+    let cli = match command_line::parse(args) {
         Ok(cli) => cli,
         Err(err) => {
             // `print` routes help/version to stdout and errors to stderr,
@@ -452,7 +452,7 @@ mod end_to_end_tests {
         ]
         .into_iter()
         .chain(args.iter().map(AsRef::as_ref));
-        let cli = Cli::try_parse_from(command_line).unwrap();
+        let cli = command_line::parse(command_line).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let code = execute(&cli, &mut out, &mut err, false, progress);
         Run {
@@ -510,7 +510,7 @@ mod end_to_end_tests {
         ]
         .into_iter()
         .chain([OsStr::new("folders"), OsStr::new("list")]);
-        let cli = Cli::try_parse_from(command_line).unwrap();
+        let cli = command_line::parse(command_line).unwrap();
         let mut err = Vec::new();
 
         let code = execute(&cli, &mut LostBuffer, &mut err, false, None);

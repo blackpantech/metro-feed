@@ -9,10 +9,9 @@
 //! Opening an entry marks it read, unless `--no-mark` is given. Opening a feed
 //! marks nothing, so `--no-mark` changes nothing there.
 //!
-//! The ID is taken as text and parsed by [`check_open`], not by `clap`, whose
-//! errors repeat the argument as typed: its control characters would reach the
-//! terminal. An error of [`check_open`] escapes them, and has the same
-//! `metro: Usage error: …` form as those of the other checked arguments.
+//! The ID is taken as text and parsed by [`check_open`], not by `clap`, so that
+//! a bad one is reported like every other argument that a `check` refuses: in
+//! the same `metro: Usage error: …` form, and covered by the same tests.
 //!
 //! The browser is injected ([`Browser`]), so that tests never launch one;
 //! [`run_open`] uses the one of the system.
