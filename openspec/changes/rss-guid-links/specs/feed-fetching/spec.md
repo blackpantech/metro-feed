@@ -1,5 +1,26 @@
 # Spec Delta
 
+## ADDED Requirements
+
+### Requirement: Comments are not an entry's link
+An address that an entry gives for its comments, in `<comments>` or `wfw:commentRss`, SHALL NOT be used as the entry's url.
+
+#### Scenario: Comments before the link
+- **WHEN** the `<comments>` of an RSS item comes before its `<link>`
+- **THEN** its url is the link
+
+#### Scenario: Comments and a guid
+- **WHEN** an RSS item has no link, a comments address, and a guid that is an absolute `http(s)` URL
+- **THEN** its url is the guid
+
+#### Scenario: Only comments
+- **WHEN** an RSS item has a comments address, no link, and a guid that is not a web address
+- **THEN** its url is absent
+
+#### Scenario: Atom entry with only a comments feed
+- **WHEN** the only address of an Atom entry is its `wfw:commentRss`
+- **THEN** its url is absent
+
 ## MODIFIED Requirements
 
 ### Requirement: Entry field normalization
