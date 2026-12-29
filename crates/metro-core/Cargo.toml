@@ -22,6 +22,7 @@ feed-rs = { workspace = true }
 quick-xml = { workspace = true }
 csv = { workspace = true }
 scraper = { workspace = true }
+open = { workspace = true }
 url = { workspace = true }
 icu_normalizer = { workspace = true }
 

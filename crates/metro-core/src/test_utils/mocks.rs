@@ -1,6 +1,7 @@
-//! Stand-ins for the network, answering from a closure.
+//! Stand-ins for the network, answering from a closure, and for the browser.
 
 use std::{
+    io::{self, ErrorKind},
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -9,8 +10,11 @@ use std::{
     time::Duration,
 };
 
+use ::url::Url;
+
 use crate::{
     MetroError,
+    browser::Browser,
     feed_sync::FeedFetcher,
     http::{client::FetchResult, youtube::ChannelResolver},
     youtube::{self, ChannelId, ChannelPage},
@@ -156,6 +160,52 @@ where
     fn resolve(&self, page: ChannelPage<'_>) -> Result<ChannelId, MetroError> {
         self.calls.lock().unwrap().push(youtube::page_url("", page));
         (self.respond)(page)
+    }
+}
+
+/// A browser that opens nothing and records the URLs it is given.
+#[derive(Debug, Default)]
+pub struct MockBrowser {
+    missing: bool,
+    urls: Mutex<Vec<String>>,
+}
+
+impl MockBrowser {
+    /// Reason given by a browser built with [`MockBrowser::missing`].
+    pub const MISSING: &str = "no browser in this test";
+
+    /// Build a browser that opens every URL.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Build a browser that can never be launched, as on a remote session.
+    #[must_use]
+    pub fn missing() -> Self {
+        Self {
+            missing: true,
+            ..Self::default()
+        }
+    }
+
+    /// The URLs received, in call order, those of failed launches included.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn urls(&self) -> Vec<String> {
+        self.urls.lock().unwrap().clone()
+    }
+}
+
+impl Browser for MockBrowser {
+    fn open(&self, url: &Url) -> io::Result<()> {
+        self.urls.lock().unwrap().push(url.to_string());
+        if self.missing {
+            return Err(io::Error::new(ErrorKind::NotFound, Self::MISSING));
+        }
+        Ok(())
     }
 }
 

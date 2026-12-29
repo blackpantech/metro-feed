@@ -36,6 +36,8 @@ feed-rs = "3.1"
 quick-xml = "0.42"
 csv = "1"
 scraper = "0.29"
+# 5.4.5 is the first version with `that_detached_with_timeout`.
+open = "5.4.5"
 url = "2.5"
 # Already compiled through `url`, with these same features.
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }

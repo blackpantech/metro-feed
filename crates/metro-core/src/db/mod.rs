@@ -1,6 +1,6 @@
 //! Database connectivity for Metro.
 //!
-//! - [`open`] opens a connection with the mandatory pragmas (WAL, busy
+//! - [`open()`] opens a connection with the mandatory pragmas (WAL, busy
 //!   timeout, foreign keys) but does not migrate it.
 //! - [`open_migrated`] is the frontend entry point: it creates the parent
 //!   directory if needed, opens the database and applies pending migrations,
@@ -95,7 +95,7 @@ pub fn open_in_memory() -> Result<Connection, MetroError> {
     configure(Connection::open(":memory:")?)
 }
 
-/// Apply the settings every connection needs, listed on [`open`].
+/// Apply the settings every connection needs, listed on [`open()`].
 ///
 /// # Errors
 ///

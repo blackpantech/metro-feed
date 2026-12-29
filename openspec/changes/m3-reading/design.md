@@ -24,7 +24,7 @@ See `proposal.md` (Why) for the motivation. This section records the current sta
 - `dom_smoothie` 0.20 takes a decoded string and the document URL, resolves links, and returns the title, byline and cleaned HTML. It fails with `GrabFailed` when there is no article, and has an element limit (`max_elements_to_parse`, off by default).
 - `html2text` 0.17 wraps at a width, numbers links and ends with a list of URLs. `TextDecorator` controls how each element looks. It returns `TooNarrow` unless `allow_width_overflow` is set, and does nothing about control characters. By default it ignores images without alternative text.
 - Both use `html5ever` 0.40, `selectors` 0.41 and `cssparser` 0.38, the versions `scraper` already brings.
-- `open` 5.4 has `that`, which waits for the launcher and checks its exit status, and `that_detached`, which does not. Its documentation warns against URLs from untrusted sources with some schemes.
+- `open` 5.4 has `that`, which waits for the launcher to end, and `that_detached_with_timeout`, which reports a missing launcher or one that fails within a given time, then leaves it running. Its documentation warns against URLs from untrusted sources with some schemes.
 - Extraction quality, robustness on nested pages and the size of the binary were measured on 2026-12-27: see "Measurements" below.
 
 ### Measurements (2026-12-27)
@@ -154,7 +154,7 @@ reading/ --> sites::opens_in_browser --> video::is_video_site --> youtube::is_yo
 
 ### D6: `browser/` is a trait over the `open` crate
 
-`Browser::open(&self, url: &Url)`. The `http(s)` check (`url::is_http`) is in the one function that calls the trait, so no caller can skip it. `SystemBrowser` uses `open::that`, because the CLI must report a missing browser. The TUI may need the detached form later.
+`Browser::open(&self, url: &Url)`. The `http(s)` check (`url::is_http`) is in the one function that calls the trait, so no caller can skip it. `SystemBrowser` uses `open::that_detached_with_timeout` with a window of 2 seconds: a missing browser is reported, and the command never waits for the browser to be closed, as `open::that` does on desktops where the launcher runs the browser itself. A launcher that fails later counts as a success.
 
 ### D7: `reading/` holds the flows
 

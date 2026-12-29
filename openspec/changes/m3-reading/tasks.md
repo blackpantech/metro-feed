@@ -57,7 +57,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils browser::`.
 - **Done when**: no test can launch a real browser.
 
-- [ ] 5.1 Add the `Browser` trait, `SystemBrowser`, the scheme check and `MockBrowser`. Verify tests that `file:`, `javascript:` and relative links never reach the browser, and that a launch failure gives an error with the URL
+- [x] 5.1 Add the `Browser` trait, `SystemBrowser`, the scheme check and `MockBrowser`. Verify tests that `file:`, `javascript:` and relative links never reach the browser, and that a launch failure gives an error with the URL
 
 ## 6. `feat: adding the open command`
 

@@ -10,6 +10,8 @@
 //! - **Mock network**: [`MockFetcher`] and [`MockResolver`] answer from a
 //!   closure and record their calls. [`modified`], [`entry`] and the functions
 //!   next to them build the answers.
+//! - **Mock browser**: [`MockBrowser`] records the URLs it is given and launches
+//!   nothing.
 //! - **Temporary files**: [`TempPath`] for a database on disk or any other file,
 //!   [`TempDir`] for a directory. Each has a name of its own, so tests can run
 //!   side by side, in several processes too, and is removed on drop.
@@ -40,4 +42,4 @@ pub use export::{expected_document, undated};
 pub use feeds::{atom_result, entry, modified, not_modified, recent_published};
 pub use files::{TempDir, TempPath};
 pub use fixtures::{fixture_path, fixtures_dir, load_fixture};
-pub use mocks::{FetchCall, MockFetcher, MockResolver, url_fetcher};
+pub use mocks::{FetchCall, MockBrowser, MockFetcher, MockResolver, url_fetcher};

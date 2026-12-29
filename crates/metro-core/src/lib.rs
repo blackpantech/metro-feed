@@ -20,10 +20,13 @@
 //!   subscribe, dedup, backoff).
 //! - [`interchange`]: importing subscriptions from other readers' files, and
 //!   exporting them as OPML.
+//! - [`browser`]: opening a link in the default browser, `http` and `https`
+//!   only.
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.
 //! - `test_server`, `test_utils`: the local HTTP server and the helpers that the
 //!   tests of every crate share, only compiled for tests (`test-utils` feature).
 
+pub mod browser;
 pub mod config;
 pub mod db;
 pub mod error;
