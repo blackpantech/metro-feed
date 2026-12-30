@@ -122,15 +122,19 @@ The title is the one `dom_smoothie` chooses. It takes the main heading, if it ha
 
 **Alternatives**: a thread with a larger stack would only prevent the overflow, not the slow parses or the memory use. A minimum text length instead of the readability check would refuse short posts and accept long menus.
 
-### D2: A custom decorator, and one place that removes control characters
+### D2: Our own outline of the page, laid out by `html2text`
 
-`render.rs` implements `TextDecorator` for `[image: alt]` and otherwise follows the crate's plain decorator. Links are collected as a list next to the text instead of being printed by the crate, so that `--json` and the TUI get them as data. `allow_width_overflow` is set, so a narrow table is never an error.
+`html2text` joins neighbouring blocks such as `<section>`, loses captions and table footers, and cuts long words and code lines, and a `TextDecorator` cannot correct that. `render` therefore builds a smaller, cleaned tree from the parsed document, with the `[image: alt]` marks and link numbers already in it. The crate only wraps it, adds prefixes and draws tables. A panic of the crate becomes a generic error. Links are collected as a list next to the text, so that `--json` and the TUI get them as data.
 
-`render` also takes the URL that relative links are resolved against, because `html2text` resolves nothing and `dom_smoothie` leaves links to a fragment relative: its signature is `render(html, base_url, width)`. The base is the final URL of the page, or the link of the entry for the feed's text; without a base, a relative link is shown as plain text without a number. A link with nothing to show (an image without alternative text) is dropped and gets no number.
+`render` also takes the URL that relative links are resolved against, because `html2text` resolves nothing and `dom_smoothie` leaves links to a fragment relative: its signature is `render(html, base_url, width)`. The base is the final URL of the page, or the link of the entry for the feed's text, and a `<base>` in the HTML is resolved against it and replaces it, as in a browser: the extraction already follows it, so `--raw` lists the same links; without a base, a relative link is shown as plain text without a number. A link with nothing to show (an image without alternative text) is dropped and gets no number.
 
-The crate cuts code lines longer than the width, and tags the lines that continue another one. `render.rs` joins them again. `<code>` inside `<pre>` gets no backticks.
+Code lines and words wider than the width are replaced by stand-ins during the layout, so they are never cut. The prefixes of quotes, lists and headings always leave a minimum number of columns for the text, whatever the width, so that they cannot multiply its size.
 
-Control characters are removed from the finished text and links in `reader/text.rs`, after rendering, so a character reference such as `&#27;` is covered too. Only `\n` is kept; a tab becomes spaces. The CLI still sanitizes titles and other single-line fields as it does today.
+A table keeps its columns only when it is simple. With one column, a `rowspan`, a nested table, code, a cell over 1,000 characters, a word wider than the line or more than 20,000 cells, its cells are shown one below the other, without losing text. So are the cells of every further table once the drawn tables of a page take more than 64 MiB of text: columns pad each line up to the width, so 10 MiB of tables could use 1.6 GB.
+
+Code and table lines are never joined, so a minimum number of columns does not bound what their prefixes add: a page is refused beyond 16 MiB of them. A plain feed text is refused beyond 200,000 lines, because each line has a cost of its own.
+
+Control characters are removed from the finished text in `reader/text.rs`, so a reference such as `&#27;` is covered. Only `\n` is kept, and a tab becomes spaces. The URL parser does the same for link addresses. The CLI still sanitizes single-line fields.
 
 ### D3: Decoding in `html/decode.rs`
 
@@ -180,7 +184,7 @@ A link that is not an absolute `http(s)` URL fails at the fetch step without a r
 
 No database lock is held during the request. The entry may be pruned meanwhile: marking then changes nothing and the article is still shown.
 
-The feed's text is rendered as HTML when it holds at least one element, and otherwise as plain text wrapped line by line, so that descriptions keep their line breaks.
+The feed's text is rendered as HTML when it holds at least one element, and otherwise as plain text wrapped line by line, so that descriptions keep their line breaks. Its character references are decoded: many feeds send excerpts without a tag that end with `[&#8230;]`. A text that literally writes `&amp;` then shows `&`; accepted. Only the tags of known HTML elements count as elements: any other `<` is escaped before the parse, so that `<jane@example.com>` or `x <y` lose nothing. A text such as `x <b` is still read as HTML; accepted.
 
 **Alternative**: preferring the feed's content when it is long would save a request, but nothing tells a full article from a long excerpt. The page wins.
 
@@ -214,7 +218,7 @@ The feed's text is rendered as HTML when it holds at least one element, and othe
 | `crates/metro-core/src/html/decode.rs` | Create (new path) | Decoding | `decode_page` | D3 | Wrong order of sources |
 | `crates/metro-core/src/http/page.rs` | Create (new path) | Page fetch | `PageFetcher`, `HttpPages`, `Page` | D4 | None |
 | `crates/metro-core/src/http/client.rs` | Modify | HTTP client | Content type checked before the body is downloaded | D4 | Behaviour of the existing requests, which must not change |
-| `crates/metro-core/src/reader/{mod,document,sink,address,extract,render,text}.rs` | Create (new paths) | Article pipeline | Bounded parse, `extract_article`, `render`, control character removal | D1, D2 | Panics or stack overflow on hostile pages |
+| `crates/metro-core/src/reader/{mod,document,sink,address,extract,render,outline,inline,links,layout,wrapping,tags,text}.rs` | Create (new paths) | Article pipeline | Bounded parse, `extract_article`, `render`, control character removal | D1, D2 | Panics or stack overflow on hostile pages |
 | `crates/metro-core/src/video/mod.rs`, `video/site.rs` | Create (new paths) | Video sites | `is_video_site` | D5 | None |
 | `crates/metro-core/src/sites/{mod,browser_only,wikipedia}.rs` | Create (new paths) | Sites that open in the browser | `opens_in_browser` | D5 | Look-alike hosts |
 | `crates/metro-core/src/youtube/site.rs` | Create (new path) | YouTube hosts | `is_youtube_page` | D5 | Look-alike hosts |

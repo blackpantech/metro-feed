@@ -50,6 +50,11 @@ dom_query = "0.30"
 # Already compiled through `scraper` and `dom_query`. It fills a `Document`, so
 # it must be the version that `dom_query` uses.
 html5ever = "0.40"
+# Lays out the text of an article. It is given a tree built with `html5ever`,
+# so both must use the same version of it.
+html2text = { version = "0.17.5", default-features = false }
+# Already compiled through `html2text`, which measures text with it.
+unicode-width = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

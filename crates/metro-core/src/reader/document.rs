@@ -53,7 +53,8 @@
 //! - Quotes and lists nested more than [`MAX_NESTING`] deep become plain blocks,
 //!   and so do headings nested that deep in other headings. Each of them puts
 //!   its prefix (`>`, `#` or an indentation) on every line it holds, so many of
-//!   them would turn a long text into gigabytes of prefixes.
+//!   them would turn a long text into gigabytes of prefixes. The rendering has
+//!   limits of its own on them, since the number of a list item can be long.
 //! - `<template>` elements are removed. Their content is not part of the tree of
 //!   the page: it is a tree of its own, outside the depth measured here, that
 //!   comes back when the document is written as HTML. A browser does show the
@@ -302,19 +303,35 @@ pub(super) fn has_any_name(node: &NodeRef<'_>, names: &[&str]) -> bool {
     names.iter().any(|name| node.has_name(name))
 }
 
-/// Refuse a parsed document whose relative addresses would gain `bytes` of text
-/// once they are absolute, when that is more than all the attributes can hold.
+/// Refuse a parsed plain text with more lines than a page can have nodes.
 ///
-/// [`parse`] cannot know the address of the page, nor which addresses its
-/// callers make absolute. `address::BaseAddress` tells what each of them gains.
+/// It is a single node for [`parse`], but each of its lines becomes an element
+/// when it is laid out, as if it ended with a `<br>`.
 ///
 /// # Errors
 ///
 /// [`MetroError::Generic`], like HTML beyond the [limits](self#limits).
-pub(super) fn check_added_text(bytes: usize) -> Result<(), MetroError> {
+pub(super) fn check_lines(plain_text: &Document) -> Result<(), MetroError> {
+    if plain_text.text().matches('\n').count() > LIMITS.nodes {
+        return Err(refused(&format!("it has more than {} lines", LIMITS.nodes)));
+    }
+    Ok(())
+}
+
+/// Refuse a parsed document when its `parts` would gain `bytes` of text, if that
+/// is more than all the attributes can hold.
+///
+/// [`parse`] cannot know what its callers add. It is the address of the page,
+/// for the relative addresses that become absolute (`address::BaseAddress` tells
+/// what each of them gains), or what is repeated before each line of code.
+///
+/// # Errors
+///
+/// [`MetroError::Generic`], like HTML beyond the [limits](self#limits).
+pub(super) fn check_added_text(parts: &str, bytes: usize) -> Result<(), MetroError> {
     if bytes > MAX_ATTRIBUTE_BYTES {
         return Err(refused(&format!(
-            "its relative addresses would grow by more than {MAX_ATTRIBUTE_BYTES} bytes"
+            "its {parts} would grow by more than {MAX_ATTRIBUTE_BYTES} bytes"
         )));
     }
     Ok(())

@@ -116,15 +116,15 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 
 ## 11. `feat: adding the text rendering of articles`
 
-- **Objective**: wrapped, safe text and a list of links (D2, spec "Rendered text", "Numbered links", "Safe text").
-- **Files**: both `Cargo.toml`, `reader/render.rs`, `reader/text.rs` (new), `reader/mod.rs`.
+- **Objective**: wrapped, safe text and a list of links (D2, spec "Rendered text", "Plain feed text", "Numbered links", "Safe text", "Growth of rendered text").
+- **Files**: both `Cargo.toml`, `reader/{render,outline,inline,links,layout,wrapping,tags,text}.rs` (new), `reader/mod.rs`.
 - **Depends on**: section 10.
 - **Verification**: `cargo test -p metro-core reader::`.
-- **Done when**: every scenario of the three requirements has a test.
+- **Done when**: every scenario of the five requirements has a test.
 
-- [ ] 11.1 Implement `render` with the custom decorator and the link list. Verify tests at several widths for paragraphs, headings, lists, quotes, code (a line longer than the width, no backticks), tables, images with and without alternative text, a table wider than the width, relative links with and without a base URL, a link without text, and hostile HTML given directly
-- [ ] 11.2 Remove control characters from the text and links. Verify tests with a raw ESC, `&#27;`, U+009B and a tab, in text and in a link
-- [ ] 11.3 Render plain text, for feed texts without an element. Verify that line breaks are kept and long lines are wrapped
+- [x] 11.1 Implement `render` with the cleaned outline and the link list. Verify tests at several widths for paragraphs, headings, lists, quotes, code (a line longer than the width, no backticks), tables, images with and without alternative text, a table wider than the width, relative links with and without a base URL, a `<base>` in the page, a link without text, and hostile HTML given directly, nested lists with a huge `start`, code behind them and too many large tables included
+- [x] 11.2 Remove control characters from the text and links. Verify tests with a raw ESC, `&#27;`, U+009B and a tab, in text and in a link
+- [x] 11.3 Render plain text, for feed texts without an element. Verify that line breaks are kept, long lines are wrapped, too many lines are refused and character references are decoded, that a `<` which starts no known HTML tag is shown as it is, with no control character left
 
 ## 12. `feat: adding the reading of entries`
 

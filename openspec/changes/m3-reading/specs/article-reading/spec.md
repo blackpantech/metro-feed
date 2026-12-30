@@ -137,12 +137,27 @@ The article SHALL be rendered at a given width with paragraphs, headings, lists,
 - **WHEN** the article holds an image with the alternative text "A map" and one without any
 - **THEN** the text holds `[image: A map]` once, and nothing for the other image
 
+### Requirement: Plain feed text
+In a feed's text without any HTML element, line breaks SHALL be kept and character references SHALL be decoded. Only the tags of known HTML elements count: any other `<` SHALL be shown as it is.
+
+#### Scenario: Character reference in a feed's plain text
+- **WHEN** a feed's text without any HTML element holds `[&#8230;]`
+- **THEN** the text shows `[…]`
+
+#### Scenario: Less-than sign that starts no HTML tag
+- **WHEN** a feed's text holds `Contact <jane@example.com> now`, a line break and `if x <y`
+- **THEN** both lines are shown as they are
+
 ### Requirement: Numbered links
-Each link of the article SHALL be marked with a number in the text, and the result SHALL list the absolute URL of each number in order. Relative links SHALL be resolved against the final URL of the page, or against the entry's link for the feed's text; one that cannot be resolved SHALL be shown without a number. A link without any text to show SHALL be left out and SHALL get no number.
+Each link of the article SHALL be marked with a number in the text, and the result SHALL list the absolute URL of each number in order. Relative links SHALL be resolved against the `<base>` of the page if it has one, else its final URL, or against the entry's link for the feed's text; one that cannot be resolved SHALL be shown without a number. A link without any text to show SHALL be left out and SHALL get no number.
 
 #### Scenario: Link list
 - **WHEN** an article holds two links, one of them relative
 - **THEN** the text marks them `[1]` and `[2]`, and the list gives both absolute URLs in that order
+
+#### Scenario: Page with its own base
+- **WHEN** a page at `https://example.com/a/post` declares `<base href="/docs/">` and holds a link to `intro`
+- **THEN** the list gives `https://example.com/docs/intro`, with the raw option or not
 
 #### Scenario: Link around an image without alternative text
 - **WHEN** a link holds nothing but an image without alternative text
@@ -188,6 +203,21 @@ A page whose relative addresses would add more than 16 MiB of text once absolute
 #### Scenario: Addresses that do not grow
 - **WHEN** a page holds many images whose addresses are already absolute or hold their own data
 - **THEN** these addresses do not count, and the page is read
+
+### Requirement: Growth of rendered text
+A plain feed text of more than 200,000 lines, or HTML whose code and table lines would repeat more than 16 MiB of indentation, SHALL be refused as not readable. Once the tables of a page take more than 64 MiB of text, the next ones SHALL show their cells one below the other, without losing text.
+
+#### Scenario: Plain feed text with too many lines
+- **WHEN** a feed's text without any HTML element has more than 200,000 lines
+- **THEN** it is refused before it uses up the memory
+
+#### Scenario: Code behind nested lists
+- **WHEN** a page holds millions of lines of code in nested lists with very large numbers
+- **THEN** it is refused before it uses up the memory
+
+#### Scenario: Tables that take too much text
+- **WHEN** the tables of a page already take more than 64 MiB of text
+- **THEN** the cells of the next tables are shown one below the other, and none of their text is lost
 
 ### Requirement: Simplified structures
 Reading MAY simplify structures that no ordinary article needs: quotes and lists nested more than 8 deep MAY lose their indentation, headings nested more than 8 deep in other headings MAY be shown as ordinary text, and the content of `<template>` elements MAY be left out. These simplifications SHALL NOT remove any other text.

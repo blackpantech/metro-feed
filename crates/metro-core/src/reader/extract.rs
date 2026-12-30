@@ -157,7 +157,7 @@ fn check_addresses(document: &Document, url: &str) -> Result<(), MetroError> {
             }
         })
         .fold(0, usize::saturating_add);
-    document::check_added_text(growth)
+    document::check_added_text("relative addresses", growth)
 }
 
 /// How many bytes the addresses of a picture, a sound or a video gain at most.
