@@ -43,6 +43,13 @@ url = "2.5"
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 # Already compiled through `quick-xml`.
 encoding_rs = "0.8"
+dom_smoothie = "0.20"
+# Already compiled through `dom_smoothie`, which is given a `Document` of this
+# crate: both must use the same version of it.
+dom_query = "0.30"
+# Already compiled through `scraper` and `dom_query`. It fills a `Document`, so
+# it must be the version that `dom_query` uses.
+html5ever = "0.40"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

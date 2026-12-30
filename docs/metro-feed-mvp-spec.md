@@ -259,6 +259,7 @@ _Exit: a full triage session without leaving the TUI._
 _Exit: feature parity with the CLI._
 
 **M7, Hardening and release (v1.0).** Performance pass against the budgets, large-DB tests (50k entries), parser fuzzing, packaging (cargo, binaries, Homebrew/AUR), README and demo.
+Note: a web page built to be slow can still take about 6 seconds to extract (M3). The limits of the reader bound its memory (about 130 MB for these pages) and prevent a crash, but only the parse has a time limit; the extraction has none. The slowest pages known, in a release build: 480 nested `<font>` elements with 700 attributes each, followed by about 159 images with 1,000 each (5.8 MB, 6.0 s), and 499 images with 1,000 attributes each, every one followed by a `<noscript>` image (about 9 MB, 5.4 to 6.4 s). Look for slower ones with the fuzzing, then decide whether to lower the limits on attributes or to limit the time of the extraction. Ordinary pages are not concerned.
 
 ## 11. Post-MVP backlog
 

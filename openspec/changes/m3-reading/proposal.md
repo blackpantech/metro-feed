@@ -62,6 +62,7 @@ Metro lists feed entries but cannot show them: reading an article means copying 
 - `list unread` and `view` print every row unless `--limit` is given, and `view --all` is removed.
 - Decided on 2026-12-28: a limit keeps the newest entries whatever the sort, and the title sort ignores accents as well as case.
 - Decided on 2026-12-27, after the measurements: Wikipedia opens in the browser like a video; every page goes through one bounded parse; a page that does not look readable gives way to the feed's text.
+- Decided on 2026-12-30: a page that declares no title takes the one of its main heading when that has more than four words, else the entry's; the bounded parse also limits attributes, in the page and on one element, flattens headings nested in headings and removes templates.
 - Text is as wide as the terminal up to 100 columns, and 80 columns wide when piped. The user may revise these figures after using them.
 
 **Deductions** (from the repository and the crate sources):

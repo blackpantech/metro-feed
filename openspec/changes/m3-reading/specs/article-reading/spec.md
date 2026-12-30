@@ -15,8 +15,12 @@ Reading an entry SHALL fetch its page, unless its site opens in the browser (see
 - **THEN** the text holds the article, without the menu and the footer, and its source is the page
 
 #### Scenario: Page has no title
-- **WHEN** the page declares no title
+- **WHEN** the page declares no title and has no main heading of more than four words
 - **THEN** the entry's own title is shown
+
+#### Scenario: Title from the main heading
+- **WHEN** the page declares no title and its main heading has more than four words
+- **THEN** that heading is shown as the title
 
 #### Scenario: Unknown entry
 - **WHEN** an entry that does not exist is read
@@ -156,7 +160,7 @@ Text and links produced by reading SHALL hold no control character other than th
 - **THEN** the link list does not hold it
 
 ### Requirement: Hostile pages
-HTML built to exhaust the reader, from a page or a feed, SHALL result in an error or in the feed's text, never in a crash. HTML of more than 200,000 nodes, nested more than 512 levels deep, or that takes more than 5 seconds to parse SHALL be refused as not readable, with the raw option too. Quotes and lists nested more than 8 deep MAY lose their indentation.
+HTML built to exhaust the reader, from a page or a feed, SHALL result in an error or in the feed's text, never in a crash. HTML of more than 200,000 nodes, 512 levels, 500,000 attributes, 1,000 attributes on one element or 16 MiB of attribute text, or that takes more than 5 seconds to parse, SHALL be refused as not readable, with the raw option too. The copies that the parser makes of unclosed elements count.
 
 #### Scenario: Deeply nested page
 - **WHEN** a page within the size limit nests tens of thousands of elements
@@ -165,3 +169,29 @@ HTML built to exhaust the reader, from a page or a feed, SHALL result in an erro
 #### Scenario: Unclosed elements
 - **WHEN** a page leaves thousands of formatting elements unclosed
 - **THEN** it is refused before it uses up the memory
+
+#### Scenario: Unclosed element with many or long attributes
+- **WHEN** a page leaves a formatting element with thousands of attributes, or with a very long one, unclosed before thousands of paragraphs
+- **THEN** it is refused before it uses up the memory, and reading ends without a crash
+
+#### Scenario: Element with too many attributes
+- **WHEN** one image of a page has 60,000 attributes
+- **THEN** the page is refused, without the seconds that its extraction would take
+
+### Requirement: Growth of addresses
+A page whose relative addresses would add more than 16 MiB of text once absolute SHALL be refused as not readable. Addresses that are already absolute or hold their own data (`data:`) SHALL NOT count.
+
+#### Scenario: Relative addresses that grow
+- **WHEN** a page holds so many relative addresses that making them absolute would add more than 16 MiB
+- **THEN** it is refused before it uses up the memory
+
+#### Scenario: Addresses that do not grow
+- **WHEN** a page holds many images whose addresses are already absolute or hold their own data
+- **THEN** these addresses do not count, and the page is read
+
+### Requirement: Simplified structures
+Reading MAY simplify structures that no ordinary article needs: quotes and lists nested more than 8 deep MAY lose their indentation, headings nested more than 8 deep in other headings MAY be shown as ordinary text, and the content of `<template>` elements MAY be left out. These simplifications SHALL NOT remove any other text.
+
+#### Scenario: Deeply nested quotes
+- **WHEN** an article nests quotes more than 8 deep
+- **THEN** the text of every quote is kept

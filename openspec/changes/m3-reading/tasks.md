@@ -105,14 +105,14 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 ## 10. `feat: adding article extraction`
 
 - **Objective**: the title, byline and cleaned HTML of an article (D1, spec "Read an entry's article", "Hostile pages").
-- **Files**: both `Cargo.toml`, `reader/mod.rs`, `reader/document.rs`, `reader/extract.rs` (new), `lib.rs`, `test-fixtures/reading/`.
+- **Files**: both `Cargo.toml`, `reader/mod.rs`, `reader/document.rs`, `reader/sink.rs`, `reader/address.rs`, `reader/extract.rs` (new), `lib.rs`, `test-fixtures/reading/`.
 - **Depends on**: section 1.
 - **Verification**: `cargo test -p metro-core reader::`.
 - **Done when**: a synthetic blog page gives the article alone, and hostile pages give an error.
 
-- [ ] 10.1 Add synthetic fixtures: a blog post with a menu and footer, a code and table article, a script-driven shell. Verify that they hold no copied text and load with `load_fixture`
-- [ ] 10.2 Implement the bounded parse (200,000 nodes, 512 levels, 5 seconds, flattened quotes and lists). Verify tests for each limit, unclosed formatting elements and deep nesting, on a 1 MiB thread stack
-- [ ] 10.3 Implement `extract_article` on top of it, with the readability check. Verify tests for the title, a missing title, a heading whose `id` contains "comment", no article (generic error), a loading message, a shell with a menu, and hostile pages
+- [x] 10.1 Add synthetic fixtures: a blog post with a menu and footer, a code and table article, a script-driven shell. Verify that they hold no copied text and load with `load_fixture`
+- [x] 10.2 Implement the bounded parse (200,000 nodes, 512 levels, 5 seconds, 500,000 attributes and 1,000 per element, 16 MiB of attribute text, flattened quotes, lists and headings, no templates). Verify tests for each limit, unclosed formatting elements, also with many or long attributes, and deep nesting, on a 1 MiB thread stack
+- [x] 10.3 Implement `extract_article` on top of it, with the readability check. Verify tests for the title, a missing title with a short and a long main heading, a heading whose `id` contains "comment", no article (generic error), a loading message, a shell with a menu, and hostile pages
 
 ## 11. `feat: adding the text rendering of articles`
 

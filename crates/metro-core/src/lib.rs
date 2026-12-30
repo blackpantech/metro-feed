@@ -22,6 +22,8 @@
 //! - `sites` (private): recognizing the links that open in the browser instead
 //!   of being rendered, on video sites and others (`sites` → `video` / `url`),
 //!   with no I/O.
+//! - `reader` (private): turning the HTML of a page into an article (`reader` →
+//!   `parse`), with no I/O.
 //! - [`feed_sync`]: getting fetched data into the database (refresh,
 //!   subscribe, dedup, backoff).
 //! - [`interchange`]: importing subscriptions from other readers' files, and
@@ -44,6 +46,7 @@ pub mod http;
 pub mod interchange;
 pub mod models;
 pub mod parse;
+mod reader;
 pub mod reading;
 mod sites;
 pub mod store;
