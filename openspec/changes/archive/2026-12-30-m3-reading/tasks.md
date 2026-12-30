@@ -161,13 +161,13 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 
 ## 15. Integrated verification (no commit)
 
-- [ ] 15.1 Build, format and lint: `cargo build --workspace`, `cargo fmt --check`, clippy with and without `test-utils` with `-D warnings`, `cargo clippy -- -W clippy::pedantic`, `cargo doc` with and without private items. Verify all pass; report a pre-existing failure separately
-- [ ] 15.2 Tests: `cargo test --workspace`, with `--features test-utils`, and in release. Verify all pass
-- [ ] 15.3 Supply chain: `cargo deny check`. Verify that the result is recorded
-- [ ] 15.4 Contracts: no schema change (`user_version = 1`), no new `MetroError` variant, exit codes 0 to 4 covered by tests. Verify by review and test names
-- [ ] 15.5 Security: control character, refused scheme and nesting tests pass. No logging is added (`--log` is still inert), so observability does not apply. Verify by test names
-- [ ] 15.6 Manual check with a throwaway `--db`: read a blog post, read it again offline, open a YouTube entry, mark everything read. Verify by recording the result, or "environment limitation"
-- [ ] 15.7 Performance: record how long extraction and rendering take on the largest fixture, in release. No threshold is specified. Verify that the figure is recorded
+- [x] 15.1 Build, format and lint: `cargo build --workspace`, `cargo fmt --check`, clippy with and without `test-utils` with `-D warnings`, `cargo clippy -- -W clippy::pedantic`, `cargo doc` with and without private items. Verify all pass; report a pre-existing failure separately
+- [x] 15.2 Tests: `cargo test --workspace`, with `--features test-utils`, and in release. Verify all pass
+- [x] 15.3 Supply chain: `cargo deny check`. Verify that the result is recorded
+- [x] 15.4 Contracts: no schema change (`user_version = 1`), no new `MetroError` variant, exit codes 0 to 4 covered by tests. Verify by review and test names
+- [x] 15.5 Security: control character, refused scheme and nesting tests pass. No logging is added (`--log` is still inert), so observability does not apply. Verify by test names
+- [x] 15.6 Manual check with a throwaway `--db`: read a blog post, read it again offline, open a YouTube entry, mark everything read. Verify by recording the result, or "environment limitation"
+- [x] 15.7 Performance: record how long extraction and rendering take on the largest fixture, in release. No threshold is specified. Verify that the figure is recorded
 
 ## Workflow follow-up
 

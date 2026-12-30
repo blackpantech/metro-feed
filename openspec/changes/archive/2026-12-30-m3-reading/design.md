@@ -92,6 +92,15 @@ The binary was **already over the 10 MB budget** before this change, and no prof
 
 **`cargo deny check`**: passes with the current `deny.toml`. No new license to allow. One new warning: `windows-sys` in three versions (0.52 and 0.61 through `terminal_size`, 0.101 already there). 18 packages are added to `Cargo.lock`.
 
+### Verification (2026-12-30)
+
+- **Supply chain**: `cargo deny check` passes, with an updated advisory database. Two warnings, both for duplicate Windows crates: `windows-sys` (3 versions) and `windows-link` (2).
+- **Manual check** (Linux, release build, synthetic blog on a local server, stub in place of the browser, throwaway database): every step gave the specified result.
+  - A post was read as wrapped text, as JSON and with `--raw`. With the server stopped, it showed the feed's text with a note (exit code 0), and a post without feed text failed with the `metro open` hint (exit code 4).
+  - A YouTube entry opened in the browser with `read` and `open`, and without a launcher the error gave its URL. A `file:` link was refused by both commands (exit code 1).
+  - After `metro mark read --all`, `metro list unread` printed nothing.
+- **Performance** (release build, Core Ultra X7 358H, 80 columns): the largest fixture (`blog-post.html`, 3.4 kB) takes 0.3 ms to extract and render (median of 201 runs). It is small: with its body repeated 200 times (225 kB), 17 ms (median of 21 runs).
+
 ## Goals / Non-Goals
 
 **Goals:**
