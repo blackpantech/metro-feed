@@ -23,7 +23,7 @@ Your subscriptions live in YouTube's addictive algorithm feed, your saved articl
 - **Import** — OPML, NewPipe subscriptions, YouTube Takeout, Pocket exports
 - **Save** — push any link (or any feed entry) to a read-it-later queue, from the TUI or from the shell with `metro save <url>`
 - **Organize** — folders/collections, unread/read states, archive, full-text search with filters
-- **Read** — articles render in an in-app reader mode (plain text, images stripped); videos open in your default browser
+- **Read** — articles render in an in-app reader mode (plain text, images replaced by their description); videos open in your default browser
 - **Own your data** — everything exportable (OPML/JSON), retention and feed time window configurable
 
 ## Two frontends, one core
@@ -54,12 +54,12 @@ metro folders add tech
 metro folders rename tech dev
 metro folders remove dev                                  # refuses non-empty folders and Unsorted
 
-# Refresh and read
+# Refresh and list
 metro refresh                                             # every feed, in parallel (cron-friendly)
 metro refresh f12 f13 --jobs 4                            # only some feeds, 4 workers
 metro refresh --folder tech                               # only one folder
-metro view f12                                            # 20 most recent entries
-metro view f12 --unread --limit 50                        # or --all for every entry
+metro view f12                                            # every entry, newest first
+metro view f12 --unread --limit 50                        # only the 50 newest unread entries
 
 # Scripting
 metro --json feeds list | jq -r .id                       # NDJSON output; IDs are reusable as arguments
@@ -89,14 +89,33 @@ Prefer `-o`: it replaces the file only once the export is complete. In Windows P
 
 An import recognizes the format by the content of the file (or takes `--format opml|newpipe|takeout`) and fetches every new feed, so recent entries are there at once. The titles of the file are kept. Feeds you already follow are skipped. Feeds that cannot be fetched are reported and not added: run the same import again to retry them.
 
+### Available now (M3, first part: reading)
+
+```sh
+# Read
+metro list unread                                         # unread entries of every feed, newest first
+metro list unread --folder tech --sort title --limit 20   # the 20 newest of a folder, by title
+metro read e4031                                          # the article as text, with its links
+metro read e4031 --raw                                    # the whole page, when the article is not the right part
+metro read e4031 --width 60 --no-mark                     # 60 columns wide, and the entry stays unread
+metro open e4031                                          # in your default browser
+metro open f12                                            # the site of a feed
+
+# Read or unread
+metro mark read e4031 e4032                               # by ID
+metro mark unread --feed f12                              # a whole feed
+metro mark read --folder tech                             # a whole folder
+metro mark read --all                                     # everything
+```
+
+`metro read` and `metro open` mark the entry read, unless you add `--no-mark`. When the page of an entry is unavailable or holds no article, `metro read` shows the text of the feed, if there is one, and says why. With `--raw`, it never does: the command fails instead. YouTube and Wikipedia entries open in your browser instead. Articles are not kept yet: each reading downloads the page again.
+
 IDs carry a type prefix (`fo3` folder, `f12` feed, `e4031` entry), so a folder ID is never mistaken for a feed ID. Exit codes are stable for scripts: `0` ok, `1` error, `2` usage, `3` not found, `4` network, `5` partial success (e.g. some feeds failed to refresh or to import).
 
 ### Coming next
 
 ```sh
 metro save https://example.com/article --folder tech # save a link to read later
-metro list unread
-metro read e4031                                     # read an article in the terminal
 metro search "rust async"
 metro                                                # the TUI (later milestone)
 ```
@@ -125,4 +144,6 @@ Sync with other services (Linkding, Linkwarden, Inoreader...) is planned after v
 
 ✅ **M2 complete.** YouTube channels by handle, URL or ID, `import` of OPML, NewPipe and Google Takeout subscription lists (idempotent, with `--dry-run` and a report of what was added, skipped and failed), and OPML `export`. A whole subscription list moves in one command.
 
-🚧 **Next:** saving links to read later, and reading them in the terminal.
+🚧 **M3 in progress.** Reading is done: `read` prints the article of an entry in the terminal, `open` shows it in the browser, `mark` changes what is read, and `list unread` brings the unread entries of every feed together.
+
+**Next:** saving links to read later, and keeping copies of articles for offline reading.

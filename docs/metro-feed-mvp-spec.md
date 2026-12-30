@@ -116,9 +116,14 @@ One local database, one config file, one snappy TUI. No server, no account, no m
 ### Reading
 
 - Reader mode: fetch, extract main content (readability), convert to wrapped plain text with a numbered link list, cache it. Code blocks and simple tables are rendered, images become `[image: alt]`.
-- Offline: serve from cache; with no cache and no network, show an explicit message.
-- Videos are never rendered: `read` or `Enter` opens the default browser.
-- Opening an unread entry marks it read (`--no-mark` or a config option disables this).
+- The author shown is the one the feed gives, else the one the page names.
+- **Fallback to the feed's text**: when the page of an entry cannot be fetched, is not HTML or holds no article, its content from the feed is shown, else its summary, with a note that says why.
+- `--raw` shows the whole page instead of the extracted article, and never the feed's text.
+- Offline: serve from cache; with no cache, show the feed's text; with neither, show an explicit message.
+- Videos are never rendered: `read` or `Enter` opens the default browser. A video site is recognized from the URL alone, without a flag. YouTube is the first one, and others can be added.
+- Wikipedia opens in the browser like a video, because the extraction loses sections of its articles.
+- Only `http` and `https` links are opened in the browser. When no browser can be launched, the error gives the URL.
+- Reading or opening an unread entry marks it read (`--no-mark` or a config option disables this). An entry that could not be shown keeps its state.
 
 ### Search
 
@@ -144,7 +149,7 @@ Imports are idempotent (duplicates skipped and reported), support `--dry-run`, a
 
 ### Folder name resolution
 
-Because feed and saved folders are separate namespaces, `--folder <name>` is resolved by command context: feed commands (`feeds`, `view`, `refresh`, `list feeds`) use feed folders; save commands (`save`, `move`, `list saved|archived`) use saved folders. For commands that can span both (`mark`, `search`, `folders`), the name is looked up in both kinds, and `--kind feeds|saved` disambiguates when it matches both.
+Because feed and saved folders are separate namespaces, `--folder <name>` is resolved by command context: feed commands (`feeds`, `view`, `refresh`, `list feeds|unread`) use feed folders; save commands (`save`, `move`, `list saved|archived`) use saved folders. For commands that can span both (`mark`, `search`, `folders`), the name is looked up in both kinds, and `--kind feeds|saved` disambiguates when it matches both.
 
 ## 7. CLI reference
 
@@ -152,7 +157,7 @@ Because feed and saved folders are separate namespaces, `--folder <name>` is res
 
 **Exit codes**: `0` ok, `1` generic error, `2` usage error, `3` not found, `4` network error, `5` partial success (some feeds failed).
 
-**Output**: plain text, one record per line, tab-separated when piped. `--json` gives structured output (NDJSON for lists).
+**Output**: plain text, one record per line, tab-separated when piped. `metro read` prints an article, on several lines. `--json` gives structured output (NDJSON for lists).
 
 ```
 metro                                     TUI (prints help until the TUI milestone)
@@ -172,9 +177,10 @@ metro folders add|rename|remove <name> [--kind feeds|saved]
                                           remove refuses non-empty folders unless --move-to <n>
 
 # Reading
-metro view <f-id> [--all|--unread] [--limit <n>]
+metro view <f-id> [--unread] [--limit <n>]
 metro read <e-id|s-id> [--refresh] [--raw] [--width <n>] [--no-mark]
-metro open <id>                           open in the default browser
+                                          --raw prints the whole page, not only its article
+metro open <e-id|f-id|s-id> [--no-mark]   open in the default browser (for a feed, its site)
 metro mark <read|unread> <id>... | --feed <f-id> | --folder <n> | --all
 
 # Saving
@@ -206,6 +212,7 @@ Notes:
 
 - `metro list feeds` is an alias of `metro feeds list`.
 - `metro list unread` lists unread feed entries.
+- Lists have no default limit: `view` and `list` print every matching row unless `--limit <n>` is given. The limit keeps the newest rows, whatever the sort. `metro list feeds` has neither `--limit` nor `--sort`.
 - Default folders: `metro save` without `--folder` uses `Inbox`; `metro feeds add` without `--folder` uses `Unsorted`.
 - `metro import` of Pocket data (M4) defaults to the `Pocket import` saved folder.
 
@@ -226,6 +233,9 @@ Notes:
 | Storage, search       | `rusqlite` (bundled SQLite, FTS5)                        |
 | Feed parsing          | `feed-rs` (RSS, Atom, JSON Feed)                         |
 | HTML / extraction     | `scraper`, `dom_smoothie` (readability), `html2text`     |
+| Bounded HTML parse    | `html5ever`, `dom_query`                                 |
+| Text                  | `encoding_rs`, `icu_normalizer`, `unicode-width`         |
+| Terminal width        | `terminal_size`                                          |
 | OPML / XML / CSV      | `quick-xml`, `csv`                                       |
 | Serialization, config | `serde`, `serde_json`, `toml`                            |
 | Time, paths, browser  | `jiff`, `directories` (or `etcetera`), `open`            |
@@ -242,6 +252,7 @@ _Exit: 50 feeds subscribed and refreshed in parallel; a second refresh is nearly
 _Exit: a real NewPipe or Takeout subscription list migrates in one command._
 
 **M3, Saving and reading.** `save` with title fetch, URL normalization and duplicate handling, saved folders, archive, move, rm, `list`, `mark`, content extraction and cache (TTL, archive exemption), `read` and `open`, offline behavior.
+Delivered by two changes: reading feed entries first (`read`, `open`, `mark`, `list unread|feeds`), then saving, which also brings the cache and offline copies.
 _Exit: save, read offline, archive, and survive a prune._
 
 **M3.5, CLI completeness.** Items from §6–§7 deferred from M1: `folders remove --move-to <n>` (move a non-empty folder's feeds, then delete it), `feeds remove --keep-entries` (keep entries after unsubscribing, which needs a v001 schema decision before the M4 freeze), a duplicate `feeds add --folder <n>` moves the existing feed instead of only reporting it, a tree view for `feeds list` without `--folder` (human output only; piped and `--json` output stay flat), a `301 Moved Permanently` answer during refresh updates the stored feed URL (§6 Refresh; skipped when the new URL is already subscribed), and the global flags `--config <path>`, `--no-color` (also honors `NO_COLOR`) and `-q/--quiet`.
@@ -275,5 +286,5 @@ Note: a web page built to be slow can still take about 6 seconds to extract (M3)
 
 - Validate the performance budgets in M0/M1 with a synthetic 10k-entry DB.
 - Confirm `ureq` + `rustls` handles all target feeds and sites. Fall back to another blocking client if needed.
-- Check `dom_smoothie` extraction quality on a sample of real blogs early in M3.
+- ~~Check `dom_smoothie` extraction quality on a sample of real blogs early in M3.~~ Done: good on blogs, but it loses sections of Wikipedia articles, which open in the browser instead (§6 Reading).
 - Decide the exact TUI theming and config keys during M5.

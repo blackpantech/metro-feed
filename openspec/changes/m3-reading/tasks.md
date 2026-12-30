@@ -155,9 +155,9 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `openspec validate m3-reading --strict`.
 - **Done when**: the documents agree with the code.
 
-- [ ] 14.1 Compare every scenario with the tests and amend the deltas where the code legitimately differs. Verify the strict validation
-- [ ] 14.2 Update the product spec: §6 Reading (feed's text as a fallback, video sites, Wikipedia), §7 (`--raw`, `open`, `mark`, `list`, `view` without `--all`, and lists without a default limit), §9 (new crates), §10 (M3 in two changes). Verify by reading them against the delta specs
-- [ ] 14.3 Update `README.md` (commands now available, and the two `view` examples that mention 20 entries and `--all`) and `CLAUDE.md` (new modules, layering, mocks, how to add a video site or another site that opens in the browser, and "20 by default" in the description of `entries.rs`). Verify that the commands and paths they name exist
+- [x] 14.1 Compare every scenario with the tests and amend the deltas where the code legitimately differs. Verify the strict validation
+- [x] 14.2 Update the product spec: §6 Reading (feed's text as a fallback, video sites, Wikipedia), §7 (`--raw`, `open`, `mark`, `list`, `view` without `--all`, and lists without a default limit), §9 (new crates), §10 (M3 in two changes). Verify by reading them against the delta specs
+- [x] 14.3 Update `README.md` (commands now available, and the two `view` examples that mention 20 entries and `--all`) and `CLAUDE.md` (new modules, layering, mocks, how to add a video site or another site that opens in the browser, and "20 by default" in the description of `entries.rs`). Verify that the commands and paths they name exist
 
 ## 15. Integrated verification (no commit)
 

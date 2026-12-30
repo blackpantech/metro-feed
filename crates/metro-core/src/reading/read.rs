@@ -679,6 +679,26 @@ mod tests {
         }
     }
 
+    /// Only the link of the entry counts, not what its page shows.
+    #[test]
+    fn test_article_with_an_embedded_video_is_rendered() {
+        let video = "<iframe src=\"https://www.youtube.com/embed/abc\"></iframe>";
+        let start = "<p>Last spring";
+        let html = blog_post().replace(start, &format!("{video}{start}"));
+        assert!(html.contains(video));
+
+        let reading = read_page(entry(Some(LINK), None, None), OPTIONS, &html);
+
+        assert_eq!(reading.requested, [LINK]);
+        let article = reading.article();
+        assert_eq!(article.source, TextSource::Page);
+        assert!(
+            article.text.contains("six tomato plants"),
+            "{}",
+            article.text
+        );
+    }
+
     #[test]
     fn test_video_without_a_browser_gives_the_url_and_marks_nothing() {
         let link = "https://www.youtube.com/watch?v=abc";
