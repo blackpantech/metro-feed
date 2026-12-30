@@ -144,8 +144,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-cli --features test-utils`.
 - **Done when**: every scenario passes in text and JSON, with exit codes 0, 1, 2, 3 and 4.
 
-- [ ] 13.1 Add `Output::text` and `terminal.rs`. Verify tests that line breaks are kept, other control characters are not, and that the width is capped at 100 and is 80 when piped
-- [ ] 13.2 Add `metro read` with its `check`. Verify command tests with mocks, and the new usage errors in `test_usage_errors_create_no_database_end_to_end`
+- [x] 13.1 Add `Output::text` and `terminal.rs`. Verify tests that line breaks are kept, other control characters are not, and that the width is capped at 100 and is 80 when piped
+- [x] 13.2 Add `metro read` with its `check`. Verify command tests with mocks, and the new usage errors in `test_usage_errors_create_no_database_end_to_end`
 
 ## 14. `docs: updating the documentation for reading`
 

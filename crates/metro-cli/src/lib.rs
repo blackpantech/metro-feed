@@ -9,9 +9,9 @@
 //! - [`Cli`] / [`Commands`]: the argument model. Global flags live on
 //!   [`Cli`]; each command family is one [`Commands`] variant whose argument
 //!   types and handler live in their own module (`feeds`, `folders`, `list`,
-//!   `refresh` for `refresh` and `view`, `reading` for `mark` and `open`,
-//!   `data` for `import` and `export`), each exposing a handler taking `(args,
-//!   conn, output)`.
+//!   `refresh` for `refresh` and `view`, `reading` for `read`, `mark` and
+//!   `open`, `data` for `import` and `export`), each exposing a handler taking
+//!   `(args, conn, output)`.
 //! - stderr carries errors and, for `refresh` and `import` only, a progress
 //!   line (`progress`) drawn when stderr is a terminal and `--json` is off;
 //!   stdout only carries results, or the document of an `export` without `-o`.
@@ -23,6 +23,8 @@
 //!   `list`.
 //! - `output`: the human / tab-separated / NDJSON renderings every command
 //!   shares, selected once from `--json` and whether stdout is a terminal.
+//! - `terminal`: the width of the text of `read`, from `--width` or the size of
+//!   the terminal.
 //!
 //! # Exit codes
 //!
@@ -64,7 +66,7 @@ use crate::{
     folders::FoldersArgs,
     list::ListArgs,
     output::{IgnoreBrokenPipe, Output, OutputFormat},
-    reading::{MarkArgs, OpenArgs},
+    reading::{MarkArgs, OpenArgs, ReadArgs},
     refresh::{RefreshArgs, ViewArgs},
 };
 
@@ -79,6 +81,7 @@ mod output;
 mod progress;
 mod reading;
 mod refresh;
+mod terminal;
 
 /// Metro feed manager
 #[derive(Debug, Parser)]
@@ -117,6 +120,8 @@ pub enum Commands {
     Refresh(RefreshArgs),
     /// List a feed's entries, newest first
     View(ViewArgs),
+    /// Print the article of an entry, or open a video or Wikipedia in the browser
+    Read(ReadArgs),
     /// Mark entries read or unread: by ID, feed or folder, or all at once
     Mark(MarkArgs),
     /// Open an entry, or the site of a feed, in the default browser
@@ -240,6 +245,11 @@ fn dispatch(
             let conn = database::open(cli.db.as_deref())?;
             refresh::run_view(args, &conn, output)
         }
+        Commands::Read(args) => {
+            reading::check_read(args)?;
+            let mut conn = database::open(cli.db.as_deref())?;
+            reading::run_read(args, &mut conn, output)
+        }
         Commands::Mark(args) => {
             reading::check_mark(args)?;
             let mut conn = database::open(cli.db.as_deref())?;
@@ -355,6 +365,7 @@ mod tests {
         for (command, flags) in [
             ("refresh", &["--folder", "--jobs", "FEED_ID"][..]),
             ("view", &["--unread", "--limit", "FEED_ID"][..]),
+            ("read", &["ENTRY_ID", "--raw", "--width", "--no-mark"][..]),
             (
                 "mark",
                 &["unread", "ENTRY_ID", "--feed", "--folder", "--all"][..],
@@ -385,6 +396,7 @@ mod tests {
         assert!(out.contains("feeds"), "{out}");
         assert!(out.contains("refresh"), "{out}");
         assert!(out.contains("view"), "{out}");
+        assert!(out.contains("  read "), "{out}");
         assert!(out.contains("mark"), "{out}");
         assert!(out.contains("  open "), "{out}");
         assert!(out.contains("  list "), "{out}");
@@ -940,6 +952,8 @@ mod end_to_end_tests {
             &["refresh", "--folder", " "],
             &["view", "f1", "--limit", "0"],
             &["--json", "view", "f1", "--limit", "0"],
+            &["read", "e12", "--width", "10"],
+            &["--json", "read", "e12", "--width", "19", "--raw"],
             &["mark", "read", "--folder", " "],
             &["open", "12"],
             &["open", "fo3"],
@@ -1016,13 +1030,17 @@ mod end_to_end_tests {
         assert!(!db.path().exists());
     }
 
-    /// `mark` needs exactly one way of choosing the entries, and `list` a known
-    /// list: anything else is refused before a database exists.
+    /// `read` needs the ID of an entry, `mark` exactly one way of choosing the
+    /// entries, and `list` a known list: anything else is refused before a
+    /// database exists.
     #[test]
-    fn test_mark_and_list_parse_errors_exit_2_end_to_end() {
+    fn test_parse_errors_of_reading_exit_2_end_to_end() {
         let db = TempPath::new();
         let db_path = db.path().to_string_lossy();
         for args in [
+            &["read"][..],
+            &["read", "f1"][..],
+            &["read", "e1", "--width", "wide"][..],
             &["mark", "read"][..],
             &["mark", "read", "e1", "--all"][..],
             &["mark", "read", "--feed", "f1", "--folder", "Tech"][..],
@@ -1076,6 +1094,64 @@ mod end_to_end_tests {
 
         let run = metro(&db, &["list", "unread", "--folder", "Missing"]);
         assert_eq!(run.code, 3, "{}", run.err);
+    }
+
+    /// With the real download of pages, from a local server. No entry is on a
+    /// site that opens in the browser, since the command uses the real one.
+    #[test]
+    fn test_read_end_to_end() {
+        let db = TempPath::new();
+        let page = test_utils::load_fixture("reading/blog-post.html").unwrap();
+        // One request for each of the two articles, and one for the missing
+        // page.
+        let base = serve(
+            vec![("/1", "text/html", String::from_utf8(page).unwrap())],
+            3,
+        );
+        add_feeds_offline(&db, &["https://a.example.com/feed".to_string()]);
+        let conn = db::open_migrated(db.path()).unwrap();
+        conn.execute_batch(&format!(
+            "INSERT INTO entries (feed_id, guid, url, title) \
+             VALUES (1, 'g1', '{base}/1', 'One'), (1, 'g2', '{base}/2', 'Two'), \
+             (1, 'g3', '', 'Three')"
+        ))
+        .unwrap();
+
+        let run = metro(&db, &["read", "e1", "--width", "60"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.err, "");
+        assert!(
+            run.out.starts_with("Title\tGrowing tomatoes"),
+            "{}",
+            run.out
+        );
+        assert!(run.out.contains("\n\nLast spring I put"), "{}", run.out);
+        assert!(
+            run.out.contains(&format!("\n[1] {base}/2026/lamps\n")),
+            "{}",
+            run.out
+        );
+
+        let run = metro(&db, &["--json", "read", "e1", "--width", "60"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(run.out.lines().count(), 1, "{}", run.out);
+        let value: Value = serde_json::from_str(&run.out).unwrap();
+        assert_eq!(value["source"], "page");
+        assert_eq!(value["links"][0], format!("{base}/2026/lamps"));
+
+        for (id, code, message) in [
+            ("e2", 4, "metro open e2"),
+            ("e3", 1, "entry e3 has no link"),
+            ("e999", 3, "e999"),
+        ] {
+            let run = metro(&db, &["read", id]);
+            assert_eq!(run.code, code, "{id}: {}", run.err);
+            assert_eq!(run.out, "", "{id}");
+            assert!(run.err.starts_with("metro: "), "{}", run.err);
+            assert!(run.err.contains(message), "{}", run.err);
+        }
+        // Only the entry that was shown is read.
+        assert_eq!(metro(&db, &["list", "unread"]).out.lines().count(), 2);
     }
 
     /// Only outcomes that launch nothing: the command uses the real browser.
@@ -1278,6 +1354,8 @@ mod end_to_end_tests {
             &["feeds", "rename", "f1"][..],
             &["refresh", "--folder"][..],
             &["view"][..],
+            &["read"][..],
+            &["read", "e1", "--width"][..],
             &["mark"][..],
             &["mark", "read"][..],
             &["mark", "read", "--folder"][..],

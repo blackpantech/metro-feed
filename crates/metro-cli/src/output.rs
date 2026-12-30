@@ -16,7 +16,8 @@
 //! labelled fields, for `info`-style commands), or [`Output::report`] (one
 //! serializable record shown to people as detail rows plus a summary line,
 //! for `refresh` and `import`), so every command family gets the same contract
-//! for free. [`Output::note`] adds a remark for people after any of them.
+//! for free. [`Output::note`] adds a remark for people after any of them, and
+//! [`Output::text`] a text of several lines (`read`).
 //! [`Output::document`] is the exception: a file printed on stdout (`export`)
 //! has a format of its own, so it is written as it is.
 //!
@@ -29,11 +30,12 @@
 //! Text rendered in the human/tabular formats goes through [`sanitize`],
 //! which replaces control characters (including tabs, newlines and the ESC
 //! that starts terminal escape sequences) with spaces. This keeps one record
-//! on one line, keeps tab-separated output parseable, and implements the
-//! spec's "remote text is stripped of terminal control sequences" rule for
-//! feed titles shown by later commands. JSON output keeps them, escaped:
-//! `serde_json` escapes those below U+0020, and [`escape_json_controls`] the
-//! others (U+007F to U+009F), which some terminals obey too.
+//! on one line (and each line of an [`Output::text`] on its own), keeps
+//! tab-separated output parseable, and implements the spec's "remote text is
+//! stripped of terminal control sequences" rule. JSON output keeps them,
+//! escaped: `serde_json` escapes those below U+0020, and
+//! [`escape_json_controls`] the others (U+007F to U+009F), which some terminals
+//! obey too.
 //!
 //! # Errors
 //!
@@ -317,6 +319,29 @@ impl<'w> Output<'w> {
         }
     }
 
+    /// Render a text of several lines for people (`read`: an article), after the
+    /// record that holds it.
+    ///
+    /// - JSON: nothing, so the output stays a single record. The record must
+    ///   hold the text.
+    /// - Human/tabular: `text`, whose line breaks are kept, then a line break.
+    ///   An empty text is thus an empty line.
+    ///
+    /// Each line is sanitized, so the line break is the only control character
+    /// that is written.
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Generic`] if writing fails.
+    pub fn text(&mut self, text: &str) -> Result<(), MetroError> {
+        match self.format {
+            OutputFormat::Json => Ok(()),
+            OutputFormat::Human | OutputFormat::Tabular => text
+                .split('\n')
+                .try_for_each(|line| self.message_line(line)),
+        }
+    }
+
     /// Write a complete document (`export`), byte for byte in every format.
     ///
     /// It is not sanitized: it may be redirected to a file, so any change could
@@ -476,7 +501,7 @@ mod tests {
     #[test]
     fn test_failed_writes_are_generic_errors() {
         type Render = fn(&mut Output<'_>) -> Result<(), MetroError>;
-        let renders: [(&str, Render); 6] = [
+        let renders: [(&str, Render); 7] = [
             ("list", |output| output.list(&ROWS, columns)),
             ("details", |output| {
                 output.details(&ROWS[0], &[("Name", Cow::Borrowed("a"))])
@@ -486,6 +511,7 @@ mod tests {
             }),
             ("outcome", |output| output.outcome(&ROWS[0], "done")),
             ("note", |output| output.note("remark")),
+            ("text", |output| output.text("one\ntwo")),
             ("document", |output| output.document(b"<opml/>\n")),
         ];
         for format in [
@@ -629,6 +655,20 @@ mod tests {
             assert_eq!(text, "a b\n", "{format:?}");
         }
         let json = render(OutputFormat::Json, |o| o.note("a").unwrap());
+        assert_eq!(json, "");
+    }
+
+    #[test]
+    fn test_text_keeps_its_line_breaks_only() {
+        for format in [OutputFormat::Human, OutputFormat::Tabular] {
+            let text = render(format, |o| {
+                o.text("One\n\n    two\u{1b}[2J\tthree\r\nfour\u{9b}m\u{7f}")
+                    .unwrap();
+            });
+            assert_eq!(text, "One\n\n    two [2J three \nfour m \n", "{format:?}");
+            assert_eq!(render(format, |o| o.text("").unwrap()), "\n");
+        }
+        let json = render(OutputFormat::Json, |o| o.text("a\nb").unwrap());
         assert_eq!(json, "");
     }
 

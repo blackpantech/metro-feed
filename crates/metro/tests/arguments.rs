@@ -2,8 +2,9 @@
 //!
 //! What the commands do is tested in `metro-cli`. These tests cover what only
 //! the process shows: the routing between TUI and CLI, what is really printed
-//! for a refused argument that holds control characters, and arguments that are
-//! not Unicode, which `env::args` would panic on (exit code 101).
+//! for a refused argument that holds control characters, arguments that are not
+//! Unicode, which `env::args` would panic on (exit code 101), and the width of a
+//! text whose stdout is a pipe.
 //!
 //! Any command that opens a database must get `--db`, or it could open the
 //! user's own. Every run also gets a temporary directory as its home and data
@@ -19,7 +20,7 @@ use std::{
     process::{Command, Output},
 };
 
-use metro_core::test_utils::TempDir;
+use metro_core::{db, store::feeds, test_utils::TempDir};
 
 /// Run the binary with `home` in place of the user's directories, on Linux and
 /// macOS only. Windows ignores these variables, so pass `--db` to any command
@@ -91,6 +92,36 @@ fn test_control_characters_of_a_refused_argument_are_not_printed() {
     assert!(!stderr.contains("\u{1b}[2J"), "{stderr:?}");
     assert!(!stderr.contains('\u{9b}'), "{stderr:?}");
     assert!(is_empty(&home));
+}
+
+/// The entry has no link, so that nothing is requested.
+#[test]
+fn test_piped_article_is_80_columns_wide() {
+    let home = TempDir::new();
+    let path = home.join("metro.db");
+    let mut conn = db::open_migrated(&path).unwrap();
+    feeds::add_feed(&mut conn, "https://example.com/feed", None, None).unwrap();
+    conn.execute(
+        "INSERT INTO entries (feed_id, guid, url, title, content) \
+         VALUES (1, 'g', '', 'Long', ?1)",
+        ["0123456 ".repeat(50)],
+    )
+    .unwrap();
+
+    let args = [OsStr::new("--db"), path.as_os_str()];
+    let args = [&args[..], &["read", "e1"].map(OsStr::new)].concat();
+    let output = metro(&home, &args);
+
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<usize> = stdout
+        .lines()
+        .filter(|line| line.starts_with("0123456"))
+        .map(str::len)
+        .collect();
+    // 10 words of 7 letters and their spaces fill 79 columns.
+    assert_eq!(lines, [79; 5], "{stdout}");
 }
 
 #[cfg(unix)]

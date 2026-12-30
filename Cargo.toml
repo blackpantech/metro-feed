@@ -55,6 +55,7 @@ html5ever = "0.40"
 html2text = { version = "0.17.5", default-features = false }
 # Already compiled through `html2text`, which measures text with it.
 unicode-width = "0.2"
+terminal_size = "0.4"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

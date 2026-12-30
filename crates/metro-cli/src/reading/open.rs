@@ -132,18 +132,22 @@ fn open<B: Browser>(
 ) -> Result<(), MetroError> {
     match args.id.parse()? {
         OpenTarget::Entry(id) => {
-            let marking = if args.no_mark {
-                Marking::LeaveUnchanged
-            } else {
-                Marking::MarkRead
-            };
-            let opened = reading::open_entry(conn, browser, id, marking)?;
+            let opened = reading::open_entry(conn, browser, id, marking(args.no_mark))?;
             render(output, &id, &opened)
         }
         OpenTarget::Feed(id) => {
             let opened = reading::open_feed_site(conn, browser, id)?;
             render(output, &id, &opened)
         }
+    }
+}
+
+/// What `--no-mark` asks for, in every command that has it.
+pub(super) fn marking(no_mark: bool) -> Marking {
+    if no_mark {
+        Marking::LeaveUnchanged
+    } else {
+        Marking::MarkRead
     }
 }
 
