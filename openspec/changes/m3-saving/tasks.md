@@ -2,17 +2,17 @@
 
 Each numbered section is one planned commit (title in backticks). The plan does not authorize creating the commits automatically. After every section, run the validations-suite skill, fixing each issue before the next command. Code not used yet by a later section is annotated with `#[cfg_attr(not(test), expect(dead_code, reason = "..."))]`, and the annotation is removed by the section that starts using it.
 
-Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli/src/`. Start once `m3-reading` is implemented and archived.
+Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli/src/`.
 
 ## 1. Checks before building (no commit)
 
 - **Objective**: settle the source of video titles (D5).
 - **Files**: `design.md`, `proposal.md`, `specs/**` if an answer differs.
-- **Depends on**: `m3-reading`. Needs the user's agreement for a few live YouTube requests.
+- **Depends on**: nothing. Needs the user's agreement for a few live YouTube requests.
 - **Done when**: D5 names the source that is used.
 
 - [ ] 1.1 Request the oEmbed document of a public video, a Short, a video that forbids embedding, and an ID that does not exist, and write the statuses and the title field in `design.md`. If it fails, check the title of the watch page with the consent cookie. Verify that D5 is updated
-- [ ] 1.2 Compare this design with the code that `m3-reading` delivered, and correct the names that differ. Verify that every path marked (m3-reading) exists
+- [ ] 1.2 Compare the names and paths of this design with the code, and correct those that changed since 2026-12-30. Verify that every path not marked as new exists
 
 ## 2. `feat: adding the v002 migration for saved items`
 
@@ -77,7 +77,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Done when**: every row of the table in D2 has a test that fails without its rule.
 
 - [ ] 7.1 Add `update_expiry`, storing, loading and `expire_before`, and apply the rule in every operation of section 6. Verify tests for a first reading, a second one that changes nothing, `mark unread` then a new reading, archive then unarchive of a read and of an unread item, a copy added to a read item, a copy replaced, exactly 90 days, and one second more
-- [ ] 7.2 Add storing and loading the copy of an entry, and copying it to a saved item. Verify tests for an entry that no longer exists, a replaced copy, the date kept by the item, and the item's copy surviving the entry
+- [ ] 7.2 Add storing and loading the copy of an entry, and copying it to a saved item. Verify tests for an entry that no longer exists, a replaced copy, the title, author and date kept by the item, and the item's copy surviving the entry
 
 ## 8. `feat: adding the expiry of copies after a refresh`
 
@@ -103,13 +103,14 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 ## 10. `feat: adding the saving of links`
 
 - **Objective**: the complete save flow (D4, specs `saved-items`, `content-cache`).
-- **Files**: `saving/` (new), `lib.rs`.
+- **Files**: `saving/` (new), `reader/extract.rs`, `reader/mod.rs`, `lib.rs`.
 - **Depends on**: sections 6, 7 and 9.
 - **Verification**: `cargo test -p metro-core --features test-utils saving::`.
 - **Done when**: each test also checks the requests that were made.
 
-- [ ] 10.1 Save a new link or entry. Verify tests for the order of titles, no request when none is needed, an unknown folder before any request, a failure, a page that is not HTML, and an entry that is unknown or has no link
-- [ ] 10.2 Handle copies and duplicates. Verify tests for a copy, its failure, a video, a duplicate moved and given a copy, an existing copy kept, an entry's copy reused without a request, and a duplicate created during the request
+- [ ] 10.1 Give the title of a page without its article. Verify tests for a page without an article, one without a title, and the same title as the extraction on the article fixtures
+- [ ] 10.2 Save a new link or entry. Verify tests for the order of titles, an entry with a blank title, no request when none is needed, an unknown folder before any request, a failure, a page that is not HTML, a Wikipedia link, and an entry that is unknown, has no link or has one that is not a web address
+- [ ] 10.3 Handle copies and duplicates. Verify tests for a copy, its failure, a video and a Wikipedia link (title requested, no copy, success), an article that cannot be rendered, a duplicate moved and given a copy, an existing copy kept, an entry's copy reused without a request, and a duplicate created during the request
 
 ## 11. `feat: adding the reading of saved items`
 
@@ -119,7 +120,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils reading::`.
 - **Done when**: the tests of entries are unchanged (section 12 changes them).
 
-- [ ] 11.1 Add `read_saved_item` and opening. Verify tests for a copy without any request, two widths, no copy, a refresh that succeeds, fails and has nothing to replace, raw, a video, and no marking
+- [ ] 11.1 Add `read_saved_item` and opening. Verify tests for a copy without any request, two widths, no copy, a refresh that succeeds, fails and has nothing to replace, raw, a video, a Wikipedia link, a page without an article, the item's own title, and no marking
 
 ## 12. `feat: adding the copies of read entries`
 
@@ -129,7 +130,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils reading:: feed_sync::`.
 - **Done when**: every branch of the flow in D10 has a test that checks the outcome, the requests and the stored copy.
 
-- [ ] 12.1 Store and use the copy in `read_entry`. Verify tests for a first and a second reading, no marking, a refresh that succeeds and one that fails, the feed's text (nothing stored, page requested next time), raw, a video, opening, and an entry removed during the request
+- [ ] 12.1 Store and use the copy in `read_entry`. Verify tests for a first and a second reading with the same title and author, no marking, a refresh that succeeds and one that fails, the feed's text (nothing stored, page requested next time), raw, a video, a Wikipedia link, opening, and an entry removed during the request
 - [ ] 12.2 Verify with tests that a refresh of feeds requests no article, and that pruning an entry or removing its feed removes the copy
 
 ## 13. `feat: adding the save and triage commands`
@@ -143,7 +144,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - [ ] 13.1 Add `metro save` with its `check`. Verify command tests with mocks for exit codes 0, 2, 3 and 5, a duplicate, and the usage errors in `test_usage_errors_create_no_database_end_to_end`
 - [ ] 13.2 Add `move`, `archive`, `unarchive` and `rm`. Verify tests for several IDs, an unknown one, and an entry ID
 - [ ] 13.3 Extend `list`, with `saved` as the default. Verify tests for each scope, folder, sort and limit, and that `list unread` and `list feeds` are unchanged
-- [ ] 13.4 Extend `read` (`--refresh`, the date of a copy, `source` and `copied_at`), `open` and `mark` (`--kind`). Verify tests for an entry read twice and refreshed, mixed IDs, an ambiguous folder name, `--kind` without `--folder`, and `mark --all` leaving items alone
+- [ ] 13.4 Extend `read` (`--refresh`, the date of a copy, `source` and `copied_at`), `open` and `mark` (`--kind`). Verify tests for an entry read twice and refreshed, a refresh that fails, `--raw` with `--refresh`, the `null` fields of a saved item, mixed IDs, an ambiguous folder name, `--kind` without `--folder`, and `mark --all` leaving items alone
 
 ## 14. `test: adding the M3 exit criterion test`
 

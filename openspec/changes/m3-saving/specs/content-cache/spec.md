@@ -22,7 +22,7 @@ A saved item SHALL have a copy only when the user asks for one while saving the 
 - **THEN** the copy belongs to the saved item, and is still there after the entry is pruned
 
 ### Requirement: Entries are copied when read
-Reading a feed entry SHALL store a copy of the article of its page, without being asked, whether or not the entry is marked read. Refreshing feeds, opening an entry, reading the whole page (the raw option), video sites, and showing the text of the feed SHALL store no copy. An entry removed during the request SHALL get no copy, and its article SHALL still be shown.
+Reading a feed entry SHALL store a copy of the article of its page, without being asked, whether or not the entry is marked read. Refreshing feeds, opening an entry, reading the whole page (the raw option), sites that open in the browser, and showing the text of the feed SHALL store no copy. An entry removed during the request SHALL get no copy, and its article SHALL still be shown.
 
 #### Scenario: First reading
 - **WHEN** an entry is read and its page holds an article
@@ -80,11 +80,15 @@ Asking for a copy SHALL fetch the page, unless the entry being saved has a copy,
 - **THEN** the item is created without a copy, and the result is a partial success
 
 ### Requirement: Pages without a copy
-A link on a video site SHALL never have a copy. Asking for one SHALL save the link, SHALL say that there is no text to keep, and SHALL be a success.
+A link on a site that opens in the browser, a video site or Wikipedia (see link-opening), SHALL never have a copy, because its text is never shown. Asking for one SHALL save the link, SHALL say that Metro keeps no text of this site, and SHALL be a success.
 
 #### Scenario: Copy of a video
 - **WHEN** a YouTube link is saved asking for a copy
-- **THEN** the item is created without a copy, and the result says that videos have no text
+- **THEN** the item is created without a copy, and the result says that no text is kept
+
+#### Scenario: Copy of a Wikipedia article
+- **WHEN** `https://en.wikipedia.org/wiki/Currency` is saved asking for a copy
+- **THEN** the item is created with the title of the page and without a copy, and the result is a success
 
 ### Requirement: Read from the copy
 Reading an item or an entry that has a copy SHALL show the copy without any request, at the requested width, with the date on which it was made. Reading an item without a copy when its page is unavailable SHALL fail with the page's error and SHALL suggest asking for a copy when saving.
@@ -105,6 +109,14 @@ Reading an item or an entry that has a copy SHALL show the copy without any requ
 #### Scenario: Offline without a copy
 - **WHEN** an item without a copy is read without network access
 - **THEN** a network error is returned, and the item stays unread
+
+### Requirement: Title and author of a copy
+A copy SHALL keep the title and the author that its page gave, so that an entry read from its copy shows the same title and author as when its page was read.
+
+#### Scenario: Same header offline
+- **GIVEN** an entry whose page gave another title than the feed, and an author that the feed does not name
+- **WHEN** it is read again from its copy
+- **THEN** the title and the author of the page are shown
 
 ### Requirement: Refresh a copy
 Refreshing while reading SHALL fetch the page and replace the copy and its date. If no article can be obtained, the old copy SHALL be kept and shown with the reason. Refreshing SHALL NOT restart the delay of an item that is already read. For an item without a copy, it SHALL store nothing; an entry without a copy SHALL be read as usual. Reading the whole page (the raw option) SHALL neither use nor change the copy.

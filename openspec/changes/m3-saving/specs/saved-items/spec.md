@@ -17,12 +17,16 @@ Saving an absolute `http` or `https` URL SHALL create an unread, unarchived item
 - **WHEN** `https://youtu.be/abcdefghijk` is saved
 - **THEN** an unread item of kind `video` is created
 
+#### Scenario: Save a Wikipedia article
+- **WHEN** `https://en.wikipedia.org/wiki/Currency` is saved
+- **THEN** an unread item of kind `article` is created with the title of the page
+
 #### Scenario: Unsupported URL
 - **WHEN** `ftp://example.com/file` or `not a url` is saved
 - **THEN** a usage error is returned, and nothing is requested or saved
 
 ### Requirement: Title of a saved link
-The title SHALL be, in order: the one given by the user, the entry's title when an entry is saved, the title of the page or video, and the URL. Nothing SHALL be requested when the title is known and no copy is asked for, or when the user asks for no request. A blank title given by the user SHALL be a usage error.
+The title SHALL be, in order: the one given by the user, the entry's title when an entry that has one is saved, the title of the page or video, and the URL. The title of a page SHALL be used even when the page holds no article. Nothing SHALL be requested when the title is known and no copy is asked for, or when the user asks for no request. A blank title given by the user SHALL be a usage error.
 
 #### Scenario: Title given by the user
 - **WHEN** a link is saved with the title "To read"
@@ -31,6 +35,10 @@ The title SHALL be, in order: the one given by the user, the entry's title when 
 #### Scenario: No request wanted
 - **WHEN** a link is saved with the option that makes no request
 - **THEN** its title is its URL
+
+#### Scenario: Page without an article
+- **WHEN** the home page of a site, which holds no article, is saved
+- **THEN** the item has the title of that page
 
 #### Scenario: Title of a video
 - **WHEN** a YouTube link is saved and YouTube gives its title
@@ -44,7 +52,7 @@ A failed request SHALL NOT prevent a new link from being saved. The item SHALL b
 - **THEN** the item is created with its URL as title, and the result gives the reason
 
 ### Requirement: Save a feed entry
-Saving an entry SHALL create an item from the entry's link and title, linked to the entry. It SHALL NOT change the entry's read state, and later changes of either SHALL NOT affect the other. An unknown entry SHALL be a not-found error, and an entry without a link SHALL be a generic error.
+Saving an entry SHALL create an item from the entry's link and title, linked to the entry. It SHALL NOT change the entry's read state, and later changes of either SHALL NOT affect the other. An unknown entry SHALL be a not-found error, and an entry without a link, or whose link is not an absolute `http` or `https` URL, SHALL be a generic error.
 
 #### Scenario: Save an unread entry
 - **WHEN** an unread entry is saved
@@ -146,6 +154,21 @@ The system SHALL list the unarchived items or the archived ones, of every saved 
 #### Scenario: Limit with the title sort
 - **WHEN** 30 items are saved, the limit is 10 and the sort is by title
 - **THEN** the 10 most recently saved are returned, in title order
+
+### Requirement: Read or open a saved item
+Reading a saved item SHALL follow the rules for entries of article-reading and link-opening, with its copy first if it has one (see content-cache). There SHALL be no fallback to the feed's text, even for an item saved from an entry. The item's own title SHALL be shown, with the author that its page names. Opening an item SHALL open its URL as it was saved.
+
+#### Scenario: Site that opens in the browser
+- **WHEN** a saved YouTube or Wikipedia link is read
+- **THEN** the browser opens it, no page is requested, and the item becomes read
+
+#### Scenario: Title given by the user
+- **WHEN** an item saved with the title "To read" is read
+- **THEN** "To read" is shown as its title
+
+#### Scenario: Page without an article
+- **WHEN** an item without a copy is read and its page holds no article
+- **THEN** a generic error suggests `metro open` with the item's ID, and the item stays unread
 
 ### Requirement: Read state of a saved item
 An item SHALL have its own read state, set by reading, opening or marking it, with the rules of feed entries. Marking all feed entries SHALL NOT change saved items.

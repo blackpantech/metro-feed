@@ -48,6 +48,36 @@ The system SHALL expose `metro folders remove <name> [--kind feeds|saved]` to de
 - **WHEN** `metro folders remove Later --kind saved` is run on a folder with a saved or archived item
 - **THEN** the command fails with exit code 1 and an error indicating the folder is not empty
 
+### Requirement: `read` output
+The text of `metro read` SHALL keep its line breaks, in a terminal and when piped, and SHALL hold no other control character, except the tab after each label of the header when piped. With `--json`, one object SHALL be printed with `id`, `title`, `url`, `feed_title`, `author`, `published`, `source` (`page`, `copy` or `feed`), `copied_at`, `fallback_reason`, `text` and `links`. When the browser was opened instead, the object SHALL be that of `metro open`.
+
+#### Scenario: Piped text
+- **WHEN** `metro read e12 | cat` is run
+- **THEN** the article is printed on several lines
+
+#### Scenario: Article as JSON
+- **WHEN** `metro read e12 --json` is run
+- **THEN** one line holds one JSON object whose `links` is an array of URLs
+
+### Requirement: `open` command
+The system SHALL expose `metro open <e-id|f-id|s-id> [--no-mark]` to open an entry's link, a feed's site or a saved item's URL in the default browser, with a status line, or with `--json` an object with `id` and `url`. An ID of another kind SHALL be a usage error naming the accepted forms.
+
+#### Scenario: Open an entry
+- **WHEN** `metro open e12` is run
+- **THEN** the browser opens the entry's link, the entry becomes read, and the command exits with code 0
+
+#### Scenario: Open a feed
+- **WHEN** `metro open f12` is run
+- **THEN** the browser opens the feed's site, and no entry changes
+
+#### Scenario: No browser
+- **WHEN** `metro open e12` is run where no browser can be launched
+- **THEN** the URL is printed in the error, and the command exits with code 1
+
+#### Scenario: Bare number
+- **WHEN** `metro open 12` is run
+- **THEN** the command exits with code 2 and hints at the `e<number>`, `f<number>` and `s<number>` forms
+
 ## ADDED Requirements
 
 ### Requirement: `save` command
@@ -115,7 +145,7 @@ The system SHALL expose `metro list [saved|archived] [--folder <name>] [--limit 
 - **THEN** each line is an archived item with its `folder_name` and `cached`
 
 ### Requirement: Saved items in `read`, `open` and `mark`
-`metro read`, `metro open` and `metro mark` SHALL also accept saved item IDs, with the options they have for entries. `metro mark` SHALL accept entry and saved item IDs together, all or nothing.
+`metro read`, `metro open` and `metro mark` SHALL also accept saved item IDs, with the options they have for entries. For a saved item, `metro read` SHALL leave the feed and the date of publication out of the header, and `feed_title` and `published` SHALL be `null` in JSON. `metro mark` SHALL accept entry and saved item IDs together, all or nothing.
 
 #### Scenario: Read a copy
 - **WHEN** `metro read s88` is run without network access on an item with a copy
@@ -124,6 +154,10 @@ The system SHALL expose `metro list [saved|archived] [--folder <name>] [--limit 
 #### Scenario: Read an uncached item offline
 - **WHEN** `metro read s88` is run without network access on an item without a copy
 - **THEN** the command exits with code 4 and mentions `metro save --cache`
+
+#### Scenario: Saved item as JSON
+- **WHEN** `metro read s88 --json` is run
+- **THEN** the object holds `"id":"s88"`, and its `feed_title` and `published` are `null`
 
 #### Scenario: Open a saved video
 - **WHEN** `metro open s90` is run
@@ -134,7 +168,7 @@ The system SHALL expose `metro list [saved|archived] [--folder <name>] [--limit 
 - **THEN** the entry and the item are read
 
 ### Requirement: Copies in `read`
-`metro read` SHALL use the copy of an entry or of a saved item when there is one, and SHALL print its date. `--refresh` SHALL fetch the page again and replace the copy (see content-cache). With `--json`, `source` SHALL be `copy` when the text comes from a copy, and `copied_at` SHALL hold its date, or `null` otherwise.
+`metro read` SHALL use the copy of an entry or of a saved item when there is one, and SHALL print its date. `--refresh` SHALL fetch the page again and replace the copy (see content-cache); with `--raw`, it SHALL be a usage error. When the refresh fails, a note SHALL say why the old copy is shown. With `--json`, `source` SHALL be `copy` when the text comes from a copy, `copied_at` SHALL hold its date, or `null` otherwise, and `fallback_reason` SHALL say why a refresh failed.
 
 #### Scenario: Read an entry twice
 - **WHEN** `metro read e12` is run twice, the second time without network access
@@ -143,6 +177,14 @@ The system SHALL expose `metro list [saved|archived] [--folder <name>] [--limit 
 #### Scenario: Refresh an entry
 - **WHEN** `metro read e12 --refresh` is run on an entry with a copy
 - **THEN** the current page is fetched and printed, and replaces the copy
+
+#### Scenario: Refresh that fails
+- **WHEN** `metro read e12 --refresh` is run without network access on an entry with a copy
+- **THEN** a note gives the reason, the old copy is printed with its date, and the command exits with code 0
+
+#### Scenario: Refresh of the whole page
+- **WHEN** `metro read e12 --refresh --raw` is run
+- **THEN** the command exits with code 2 and creates no database
 
 #### Scenario: Copy as JSON
 - **WHEN** `metro read e12 --json` is run on an entry with a copy

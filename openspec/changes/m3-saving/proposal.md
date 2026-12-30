@@ -7,7 +7,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 ## What Changes
 
 - **`metro save <url|e-id>`**: saves a link to the `Inbox` folder or to `--folder`. By default only the link and its title are kept. `--title` sets the title, and `--no-fetch` makes no request.
-- **Opt-in caching with `--cache`**: also stores the text of the article for offline reading. The copy is kept while the item is unread, for 90 days from the first reading, and for good when the item is archived. Videos have no copy.
+- **Opt-in caching with `--cache`**: also stores the text of the article for offline reading. The copy is kept while the item is unread, for 90 days from the first reading, and for good when the item is archived. Videos and Wikipedia articles, which open in the browser, have no copy.
 - **Read entries are cached**: `metro read <e-id>` keeps a copy of the article, with no flag. Reading the entry again uses the copy, even offline, and `--refresh` replaces it. The copy is deleted with its entry. Refreshing feeds never downloads an article.
 - **Duplicates**: saving a known link creates nothing. It reports where the item is, moves it when `--folder` is given, and adds a copy when `--cache` is given.
 - **Triage**: `metro list saved|archived`, `metro move`, `metro archive`, `metro unarchive` and `metro rm`.
@@ -29,6 +29,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - `database-migrations`: the freeze rule, the v002 tables, and safe concurrent upgrades.
 - `folder-management`: the protected default folder `Inbox`, and refusing to delete a folder that holds saved items.
 - `data-models`: the saved item.
+- `article-reading`: a copy comes before the page, and before the feed's text.
 - `feeds-cli`: new `save`, `move`, `archive`, `unarchive` and `rm` commands, saved items in `list`, `read`, `open` and `mark`, `read --refresh`, and `Inbox` in `folders`.
 
 ## Ticket Analysis
@@ -41,7 +42,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - In scope: the commands above, the v002 migration, the copies and their expiry, YouTube duplicate detection and titles, and the matching documentation.
 - Out of scope: downloading articles when feeds are refreshed (rejected by the user); search, Pocket and JSON import and export, the `metro prune` command, and config keys such as the cache duration or caching by default (M4); exposing tags; playing videos; video sites other than YouTube; `feeds remove --keep-entries` (M3.5).
 
-**Constraints**: depends on `m3-reading` being implemented and archived; v001 is not edited; network access only in `http/`; no lock held during a request; no Google API key; tests never reach the network or launch a browser; CI covers Linux, macOS and Windows.
+**Constraints**: builds on `m3-reading`, implemented and archived on 2026-12-30; v001 is not edited; network access only in `http/`; no lock held during a request; no Google API key; tests never reach the network or launch a browser; CI covers Linux, macOS and Windows.
 
 **Acceptance criteria summary**:
 - The M3 exit criterion, adapted to opt-in caching: save with `--cache`, read offline, archive, and survive a prune.
@@ -67,6 +68,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - A copy added to an item that is already read gets a full 90 days.
 - `read --refresh` replaces the text without restarting the 90 days, since it is a reading.
 - `metro save <e-id> --cache` is how the article of a feed entry is kept after the entry is pruned.
+- Decided on 2026-12-30: a Wikipedia link is saved as an `article` with its title, never has a copy, and opens in the browser when read, like a video. A copy keeps the title and the author of its page. A page without an article still gives its title. A saved item is shown under its own title, without a feed or a date of publication. `read --raw --refresh` is a usage error.
 - YouTube is the only video site in M3, recognized by URL and never by a flag, and others can be added in minor releases.
 
 **Confirmed by the product spec**: duplicate rules and URL normalization (§6), `Inbox` (§3 decision 6), one folder per item, independent read state of an item and its entry (§3 decision 4), permanent copies of archived items.
@@ -95,11 +97,11 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 
 **Optional**: none.
 
-**Readiness**: provisional, until `m3-reading` is implemented and the source of video titles is checked (tasks, section 1). The behaviour is settled.
+**Readiness**: provisional, until the source of video titles is checked (tasks, section 1). The behaviour is settled.
 
 ## Impact
 
-- **Core (`crates/metro-core`)**: `v002__saved_items.sql` and the migration runner; new `store/saved.rs`, `store/content.rs` and `saving/` (the save flow); `models/saved_item.rs`; `video/` and `youtube/` (video IDs and canonical URLs); `http/video_title.rs`; `reading/` extended to saved items; `store/folders.rs`; the refresh pipeline (expiry of copies).
+- **Core (`crates/metro-core`)**: `v002__saved_items.sql` and the migration runner; new `store/saved.rs`, `store/content.rs` and `saving/` (the save flow); `models/saved_item.rs`; `video/` and `youtube/` (video IDs and canonical URLs); `reader/` (the title of a page without an article); `http/video_title.rs`; `reading/` extended to saved items; `store/folders.rs`; the refresh pipeline (expiry of copies).
 - **CLI (`crates/metro-cli`)**: new `saving/` folder; `list.rs`, `reading/`, `folders.rs`, `folder_flag.rs`, `lib.rs`.
 - **Dependencies**: none beyond those of `m3-reading`.
 - **Data**: databases upgrade to `user_version = 2` on first use. Version 0.2.0 can still open them.

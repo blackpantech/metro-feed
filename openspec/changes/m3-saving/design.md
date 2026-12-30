@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` (Why) for the motivation. This change starts from the code as `m3-reading` leaves it; paths marked (m3-reading) do not exist before that.
+See `proposal.md` (Why) for the motivation. This change starts from the code that `m3-reading` delivered. The names below were compared with it on 2026-12-30.
 
 | Area | Path / symbol | Current behaviour | Consequence |
 |---|---|---|---|
@@ -13,9 +13,10 @@ See `proposal.md` (Why) for the motivation. This change starts from the code as 
 | URL normalization | `url.rs::normalize_url` | Generic and shared; messages say "feed URL" | Reused; the messages become neutral |
 | Feed key | `store/feeds.rs::normalize_feed_url` | Generic step, then the YouTube channel step | Model for the key of a saved link |
 | Expiry | `store/prune.rs::prune_before`, called by `feed_sync/refresh.rs` | Deletes old entries after each refresh | Expired copies are removed at the same point |
-| Page and article | `http/page.rs`, `reader/` (m3-reading) | Page → cleaned HTML → text at a width | The cleaned HTML is what a copy stores |
-| Read flow | `reading/` (m3-reading) | Entries only, never stores | Gains saved items, and keeps copies of entries |
-| Video sites | `video/` (m3-reading) | Says whether a URL is on a video site | Gains the video's identity |
+| Page and article | `http/page.rs`, `reader/` | Page → `ExtractedArticle` (title, byline, cleaned HTML) → text at a width; a page without an article is an error and gives no title | The three fields are what a copy stores; the title alone needs its own function |
+| Read flow | `reading/read.rs`, `reading/open.rs` | Entries only, never stores | Gains saved items, and keeps copies of entries |
+| Sites that open in the browser | `sites::opens_in_browser` | Video sites (`video/`) and Wikipedia; asked first by `read_entry` | The same question decides that a link has no copy |
+| Video sites | `video::is_video_site` | Says whether a URL is on a video site | `video/` gains the video's identity |
 | Consent wall | `http/youtube.rs` | `Fetcher::get_with` sends a consent cookie | Video titles avoid the page if oEmbed works |
 
 ## Goals / Non-Goals
@@ -52,12 +53,16 @@ CREATE TABLE IF NOT EXISTS saved_items (
 );
 CREATE TABLE IF NOT EXISTS saved_content (
     saved_item_id INTEGER PRIMARY KEY REFERENCES saved_items(id) ON DELETE CASCADE,
+    title TEXT,                                -- given by the page
+    author TEXT,                               -- given by the page
     html TEXT NOT NULL,
     fetched_at INTEGER NOT NULL,
     expires_from INTEGER                       -- NULL: never expires
 );
 CREATE TABLE IF NOT EXISTS entry_content (
     entry_id INTEGER PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE,
+    title TEXT,
+    author TEXT,
     html TEXT NOT NULL,
     fetched_at INTEGER NOT NULL
 );
@@ -68,6 +73,8 @@ CREATE INDEX IF NOT EXISTS idx_saved_items_source_entry_id ON saved_items(source
 - `folder_id` has no `ON DELETE CASCADE`, unlike `feeds`: the guard of `delete_folder` is then backed by the schema. This also protects items from version 0.2.0, whose `delete_folder` knows nothing about them.
 - The index on `source_entry_id` keeps pruning fast, since SQLite looks for references to each deleted entry.
 - Copies have their own tables, so that lists never read article text.
+- A copy keeps the page's title and author: they are found with the article and are not in its cleaned HTML, so reading a copy would otherwise show another title than the first reading. For a saved item the title is not shown, since the item has its own; it is stored so that both kinds of copies have one form and one can be copied to the other.
+- The cleaned HTML has absolute links, except those to a part of the same page. From a copy, these resolve against the published link and not the address after redirects; accepted.
 - `entry_content` has no expiry column: the cascade removes a copy with its entry, also when version 0.2.0 prunes.
 - `tags` is unused until M4. It is included because v002 is frozen once released.
 - The runner opens an `IMMEDIATE` transaction and reads `user_version` inside it, so the second process finds the work done.
@@ -94,10 +101,12 @@ Expiry is `DELETE FROM saved_content WHERE expires_from < cutoff`. The start is 
 
 ```
 video::recognize(url) -> Option<Video { canonical_url }>   duplicates, kind
-video::is_video_site(url) -> bool                          read, no copy
+sites::opens_in_browser(link) -> bool                      read in the browser, no copy
 ```
 
-A playlist page is on a video site but is no video: it is saved as an `article`, and `read` still opens it in the browser. `read` relies on the URL and not on the stored kind, so links saved today benefit from a site added later. The key of such older items stays the generic one; a release that adds a site must decide whether to recompute it.
+Two questions, because the answers differ: a playlist page and a Wikipedia article are no videos, so they are saved as an `article`, but both open in the browser and have no copy. `read` relies on the URL and not on the stored kind, so links saved today benefit from a site added later. The key of such older items stays the generic one. A release that adds a site must decide whether to recompute it, and what becomes of the copies that its links already have, since `read` no longer shows them.
+
+**Alternative**: keeping a copy of Wikipedia articles would allow reading them offline, but the extraction loses sections of them, and `read` would show a text with `--cache` and the browser without it.
 
 ### D4: The save flow, in `saving/`
 
@@ -115,7 +124,11 @@ check URL, title, options --> folder exists? --> known key? --yes--> move and/or
 
 `save(conn, pages, video_titles, target, options) -> SaveOutcome { item, duplicate, moved, copy, fetch_error }`. A failed request is data in the outcome, not an error, because the link was saved. The CLI turns it into a note or, with `--cache`, into `PartialSuccess` (exit 5), as `refresh` and `import` do with their reports.
 
-With `--cache`, an entry that has a copy needs no request: its HTML and date are copied to `saved_content` in the final transaction.
+With `--cache`, an entry that has a copy needs no request: its copy, date included, goes to `saved_content` in the final transaction. For a site that opens in the browser, `--cache` changes nothing but the message: only the title is requested, if it is unknown.
+
+The title of a page does not depend on its article, or a home page or a tool would be saved with its URL as the title. `reader/extract.rs` gains a function that gives the title alone, with the same rules and the same bounded parse.
+
+An article is rendered once before it is stored, so that a copy which cannot be shown is never kept.
 
 A duplicate found only in the final transaction (another process won) is handled like one found at the start.
 
@@ -125,7 +138,7 @@ A duplicate found only in the final transaction (another process won) is handled
 
 ### D6: `reading/` handles saved items
 
-`read_saved_item` follows this order: video site → browser; `--raw` → page, copy untouched; copy and no `--refresh` → render the copy; otherwise fetch, and store only if a copy already existed. If a refresh fails, the old copy is shown with the reason. `ReadOutcome::Article` gains the source `Copy { fetched_at }`.
+`read_saved_item` follows this order: `sites::opens_in_browser` → browser; `--raw` → page, copy untouched; copy and no `--refresh` → render the copy; otherwise fetch, and store only if a copy already existed. If a refresh fails, the old copy is shown with the reason. `TextSource` gains `Copy { fetched_at, reason }`, where the reason is that of a failed refresh. `Article::feed_title` becomes optional: a saved item has none, and no date of publication either. Its title is the item's, and its author the one the page names. `--raw` with `--refresh` is refused by the CLI, since a raw reading never touches the copy.
 
 There is no fallback from a saved item to the text of its source entry: it would only work until the entry is pruned.
 
@@ -146,16 +159,16 @@ There is no fallback from a saved item to the text of its source entry: it would
 
 ### D10: Entries keep a copy when they are read
 
-`read_entry` (m3-reading) follows the order of D6, with one difference: a page that was fetched and holds an article is always stored, not only when a copy existed.
+`read_entry` follows the order of D6, with one difference: a page that was fetched and holds an article is always stored, not only when a copy existed.
 
 ```
-video site? --yes--> browser
+video site or Wikipedia? --yes--> browser
    |no
 --raw? --yes--> whole page, copy untouched
    |no
 copy, and no --refresh? --yes--> render the copy
    |no
-fetch and extract --ok--> store the copy --> render
+fetch, extract, render --ok--> store the copy --> show
    |fails
 old copy, with the reason --> else the feed's text --> else the error
 ```
@@ -179,6 +192,7 @@ The copy and the read state are written in one transaction after the request. Th
 | `crates/metro-core/src/store/saved.rs` | Create (new path) | Items | Insert, find, move, archive, remove, list, mark | D3, D4 | None |
 | `crates/metro-core/src/store/content.rs` | Create (new path) | Copies | Store and load for items and entries, copy from an entry to an item, expiry rule, `expire_before` | D2, D4, D9, D10 | A write that forgets the rule |
 | `crates/metro-core/src/http/video_title.rs` | Create (new path) | Titles | `VideoTitles` and its implementation | D5 | YouTube changes |
+| `crates/metro-core/src/reader/extract.rs` | Modify | Extraction | Title of a page without an article | D4 | None |
 | `crates/metro-core/src/saving/` | Create (new path) | Save flow | `save` | D4 | Races |
 | `crates/metro-core/src/reading/` | Modify | Read and open flows | Saved items, copies, refresh | D6, D10 | Regressions for entries |
 | `crates/metro-core/src/feed_sync/refresh.rs` | Modify | Refresh | Expiry after the prune | D9 | Refresh pipeline |
@@ -197,9 +211,9 @@ The copy and the read state are written in one transaction after the request. Th
 | Default folders, non-empty folder | `store::folders` | Persistence | Both kinds, archived item | Refused | `store/folders.rs` |
 | Duplicate links and videos | `store::saved`, `youtube::video` | Unit | Table of URL forms, invalid IDs | Same key or not | `youtube/video.rs`, `store/saved.rs` |
 | Expiry of copies | `store::content` | Persistence, boundaries | Every row of D2, reached by each command; 90 days, and one second more | Kept or removed | `store/content.rs` |
-| Save flow | `saving` | Persistence with mocks | New, duplicate, failure, video, entry, race | Outcome, requests, rows | `saving/` |
+| Save flow | `saving` | Persistence with mocks | New, duplicate, failure, video, Wikipedia, page without an article, entry, race | Outcome, requests, rows | `saving/` |
 | Titles of videos | `HttpVideoTitles` | Contract (local server) | Canned replies, 404, invalid JSON | Title or reason | `http/video_title.rs` |
-| Read, refresh, offline | `reading` | Persistence with mocks | With and without a copy | Source, copy, marking | `reading/` |
+| Read, refresh, offline | `reading` | Persistence with mocks | With and without a copy, video, Wikipedia | Source, title, author, copy, marking | `reading/` |
 | Copies of entries | `reading::read_entry`, `store::content` | Persistence with mocks | First and second reading, refresh, feed's text, raw, video, open, prune, removed feed | Copy or not, requests | `reading/`, `store/content.rs` |
 | No article requested by a refresh | `feed_sync` | Persistence with mocks | New entries | `entry_content` empty | `feed_sync/tests.rs` |
 | Expiry after a refresh | `feed_sync` | Persistence | No feed, expired copy | Removed, `pruned` = 0 | `feed_sync/tests.rs` |
@@ -217,6 +231,7 @@ The copy and the read state are written in one transaction after the request. Th
 - [A new write forgets the expiry rule] → One statement sets it from the state of the item, and a test goes through every command that changes it.
 - [oEmbed is unavailable or refuses some videos] → The watch page, then the URL as the title.
 - [Copies make the database grow] → Those of saved items are on request and expire, and those of entries exist only for what was read and go with the 30-day window. The size per article is recorded in section 14.
+- [A saved Wikipedia article cannot be read offline] → Decided with the user; its link and title are kept.
 - [An entry read late in its window loses its copy soon after] → Accepted by the user; `save --cache` keeps the article.
 
 ## Migration Plan
@@ -229,6 +244,6 @@ The copy and the read state are written in one transaction after the request. Th
 
 - **Approach**: three tables in v002, a save flow that treats a failed request as data, and one nullable date for the expiry of saved copies, and a cascade for those of entries.
 - **Mandatory constraints**: v001 untouched; no lock during a request; copies only on request for saved items, and only on reading for entries; the link is never lost to a network error; tests without network or browser.
-- **References**: specs `saved-items`, `content-cache`, `database-migrations`, `folder-management`, `data-models`, `feeds-cli`; tasks sections 1 to 14.
+- **References**: specs `saved-items`, `content-cache`, `article-reading`, `database-migrations`, `folder-management`, `data-models`, `feeds-cli`; tasks sections 1 to 14.
 - **Remaining assumptions**: oEmbed (section 1).
 - **Residual risks**: copies replaced by a paywall page on `--refresh`.
