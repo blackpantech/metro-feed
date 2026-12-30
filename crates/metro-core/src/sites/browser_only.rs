@@ -9,7 +9,6 @@ use crate::{url, video};
 /// `link` is the text as a feed published it. The answer is `false` for text
 /// that is not an `http(s)` URL: it is on none of these sites, and whether such
 /// a link may be used at all is not decided here.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once entries can be read"))]
 pub(crate) fn opens_in_browser(link: &str) -> bool {
     video::is_video_site(link)
         || url::parse_http_url(link).is_ok_and(|url| wikipedia::is_wikipedia_page(&url))

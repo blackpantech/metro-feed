@@ -184,6 +184,8 @@ A link that is not an absolute `http(s)` URL fails at the fetch step without a r
 
 No database lock is held during the request. The entry may be pruned meanwhile: marking then changes nothing and the article is still shown.
 
+The author is the one of the feed, and the page's byline only fills a missing one: the byline was wrong on one measured page ("by"). With raw, nothing is extracted, so the title and the author are those of the entry (both decided by the user on 2026-12-30).
+
 The feed's text is rendered as HTML when it holds at least one element, and otherwise as plain text wrapped line by line, so that descriptions keep their line breaks. Its character references are decoded: many feeds send excerpts without a tag that end with `[&#8230;]`. A text that literally writes `&amp;` then shows `&`; accepted. Only the tags of known HTML elements count as elements: any other `<` is escaped before the parse, so that `<jane@example.com>` or `x <y` lose nothing. A text such as `x <b` is still read as HTML; accepted.
 
 **Alternative**: preferring the feed's content when it is long would save a request, but nothing tells a full article from a long excerpt. The page wins.

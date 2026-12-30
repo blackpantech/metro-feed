@@ -61,7 +61,6 @@ pub(crate) struct RenderedText {
 /// `document::parse`, when its relative links would take too much room once they
 /// are absolute, when its code would because of what is repeated before each
 /// line, or when it cannot be laid out.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once entries can be read"))]
 pub(crate) fn render(
     html: &str,
     base_url: Option<&str>,
@@ -84,7 +83,6 @@ pub(crate) fn render(
 ///
 /// The same as [`render`], and [`MetroError::Generic`] when a plain text has too
 /// many lines.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once entries can be read"))]
 pub(crate) fn render_feed_text(
     text: &str,
     base_url: Option<&str>,

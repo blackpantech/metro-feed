@@ -134,7 +134,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils reading::`.
 - **Done when**: every branch of the flow in D7 has a test that checks the outcome, the requests and `is_read`.
 
-- [ ] 12.1 Implement `read_entry`. Verify tests for the page, content and summary fallbacks, no text at all, a blank link, a link that is not a web address (with and without text, and raw), raw, raw with a blank link, a page without a readable article, a video and a Wikipedia page (raw or not), no marking, and an entry removed during the request
+- [x] 12.1 Implement `read_entry`. Verify tests for the page, content and summary fallbacks, no text at all, a blank link, a link that is not a web address (with and without text, and raw), raw, raw with a blank link, a page without a readable article, a video and a Wikipedia page (raw or not), the title and the author (of the feed, of the page, raw), no marking, and an entry removed during the request
 
 ## 13. `feat: adding the read command`
 

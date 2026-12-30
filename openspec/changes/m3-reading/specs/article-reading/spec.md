@@ -7,7 +7,7 @@ Turns the web page of an entry into text that reads well in a terminal: fetching
 ## ADDED Requirements
 
 ### Requirement: Read an entry's article
-Reading an entry SHALL fetch its page, unless its site opens in the browser (see link-opening), extract the main article and render it as plain text. The result SHALL carry the article's title, its text, its links, and whether the text comes from the page or from the feed.
+Reading an entry SHALL fetch its page, unless its site opens in the browser (see link-opening), extract the main article and render it as plain text. The result SHALL carry the article's title, its author, its text, its links, and whether the text comes from the page or from the feed. The author SHALL be the one the feed gives for the entry, else the one the page names.
 
 #### Scenario: Article is extracted from the page
 - **GIVEN** an entry whose page holds an article between a menu and a footer
@@ -21,6 +21,14 @@ Reading an entry SHALL fetch its page, unless its site opens in the browser (see
 #### Scenario: Title from the main heading
 - **WHEN** the page declares no title and its main heading has more than four words
 - **THEN** that heading is shown as the title
+
+#### Scenario: Author named by the feed and the page
+- **WHEN** the feed and the page name different authors
+- **THEN** the author given by the feed is shown
+
+#### Scenario: Author named by the page only
+- **WHEN** the feed gives no author and the article is read from its page, which names one
+- **THEN** the author named by the page is shown
 
 #### Scenario: Unknown entry
 - **WHEN** an entry that does not exist is read
@@ -66,11 +74,11 @@ When neither the page nor the feed gives any text, reading SHALL fail with the e
 - **THEN** a generic error says that the link is not a web address, without suggesting `metro open`, and nothing is requested
 
 ### Requirement: Whole page
-Reading with the raw option SHALL render the whole page instead of the extracted article, for pages on which the extraction picks the wrong part. It SHALL NOT fall back to the feed's text: an entry without a link SHALL be a generic error, since it has no page, and so SHALL a link that is not an absolute `http` or `https` URL.
+Reading with the raw option SHALL render the whole page instead of the extracted article, for pages on which the extraction picks the wrong part, under the entry's own title and author. It SHALL NOT fall back to the feed's text: an entry without a link SHALL be a generic error, since it has no page, and so SHALL a link that is not an absolute `http` or `https` URL.
 
 #### Scenario: Raw page keeps every part
 - **WHEN** an entry is read with the raw option
-- **THEN** the text also holds the menu and the footer of the page
+- **THEN** the text also holds the menu and the footer of the page, and the title is the one of the entry
 
 #### Scenario: Raw page cannot be fetched
 - **WHEN** an entry with feed content is read with the raw option without network access

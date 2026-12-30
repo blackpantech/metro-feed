@@ -38,7 +38,5 @@ mod tags;
 mod text;
 mod wrapping;
 
-#[expect(unused_imports, reason = "used once entries can be read")]
-pub(crate) use extract::{ExtractedArticle, extract_article};
-#[expect(unused_imports, reason = "used once entries can be read")]
+pub(crate) use extract::{extract_article, no_article};
 pub(crate) use render::{RenderedText, render, render_feed_text};

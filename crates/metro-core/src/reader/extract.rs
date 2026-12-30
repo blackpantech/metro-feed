@@ -93,7 +93,6 @@ pub(crate) struct ExtractedArticle {
 /// [`MetroError::Generic`] when the page holds no readable article, when its
 /// HTML goes beyond the limits of `document::parse`, before or after its links
 /// are made absolute, or when `url` is not absolute.
-#[cfg_attr(not(test), expect(dead_code, reason = "used once entries can be read"))]
 pub(crate) fn extract_article(html: &str, url: &str) -> Result<ExtractedArticle, MetroError> {
     let document = document::parse(html)?;
     remove_harmful_attributes(&document);
@@ -225,8 +224,8 @@ fn pictures_named(value: &str) -> Named {
     named
 }
 
-/// The error of a page without an article.
-fn no_article() -> MetroError {
+/// The error of a page without an article, or whose article shows nothing.
+pub(crate) fn no_article() -> MetroError {
     MetroError::Generic("the page holds no readable article".to_string())
 }
 

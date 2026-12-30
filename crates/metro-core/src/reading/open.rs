@@ -58,13 +58,9 @@ pub fn open_entry<B: Browser>(
     marking: Marking,
 ) -> Result<OpenedLink, MetroError> {
     let entry = entries::get_entry(conn, id)?;
-    let link = entry
-        .link()
-        .ok_or_else(|| MetroError::Generic(format!("entry {id} has no link")))?;
+    let link = entry.link().ok_or_else(|| no_link(id))?;
     browser::open_link(browser, link)?;
-    if marking == Marking::MarkRead {
-        mark_read(conn, id)?;
-    }
+    mark(conn, id, marking)?;
     Ok(OpenedLink {
         title: entry.title,
         url: entry.url,
@@ -94,12 +90,20 @@ pub fn open_feed_site<B: Browser>(
     })
 }
 
-/// Mark an entry that has just been shown as read.
+/// The error of an entry that has no link, and so no page.
+pub(super) fn no_link(id: EntryId) -> MetroError {
+    MetroError::Generic(format!("entry {id} has no link"))
+}
+
+/// Mark an entry that has just been shown as `marking` says.
 ///
 /// Another process can prune the entry or remove its feed in the meantime. The
 /// user has seen it all the same, so there is nothing left to mark and no
 /// error to report.
-fn mark_read(conn: &mut Connection, id: EntryId) -> Result<(), MetroError> {
+pub(super) fn mark(conn: &mut Connection, id: EntryId, marking: Marking) -> Result<(), MetroError> {
+    if marking == Marking::LeaveUnchanged {
+        return Ok(());
+    }
     match entries::mark(conn, EntrySelection::Ids(&[id]), ReadState::Read) {
         Ok(_) | Err(MetroError::NotFound(_)) => Ok(()),
         Err(error) => Err(error),
@@ -115,49 +119,28 @@ mod tests {
     use super::*;
     use crate::{
         db,
-        feed_sync::{self, SubscribeOptions},
-        models::FeedKind,
+        parse::FetchedEntry,
+        reading::test_support,
         test_utils::{self, MockBrowser, TempPath},
     };
 
     const LINK: &str = "https://example.com/post?id=1&utm_source=rss#part";
     const SITE: &str = "https://example.com/blog/?lang=en";
 
-    /// Subscribe to feed f1, whose entries e1, e2… have these links. They are
-    /// stored by the code that stores every fetched entry.
+    /// Subscribe to feed f1, whose entries e1, e2… have these links.
     fn subscribe(conn: &mut Connection, site_url: &str, links: &[Option<&str>]) {
-        let fetcher = test_utils::url_fetcher(|_| {
-            let entries = links
-                .iter()
-                .enumerate()
-                .map(|(index, link)| test_utils::entry(&format!("g{}", index + 1), *link))
-                .collect();
-            Ok(test_utils::modified(
-                FeedKind::Rss,
-                Some("Blog"),
-                Some(site_url),
-                entries,
-            ))
-        });
-        feed_sync::subscribe_feed(
-            conn,
-            &fetcher,
-            "https://example.com/feed.xml",
-            &SubscribeOptions::default(),
-        )
-        .unwrap();
+        let entries: Vec<FetchedEntry> = links
+            .iter()
+            .enumerate()
+            .map(|(index, link)| test_utils::entry(&format!("g{}", index + 1), *link))
+            .collect();
+        test_support::subscribe(conn, site_url, &entries);
     }
 
     fn conn_with_links(links: &[Option<&str>]) -> Connection {
         let mut conn = test_utils::test_conn();
         subscribe(&mut conn, SITE, links);
         conn
-    }
-
-    fn is_read(conn: &Connection, id: u64) -> bool {
-        entries::get_entry(conn, EntryId::new(id))
-            .unwrap()
-            .is_read()
     }
 
     #[test]
@@ -170,8 +153,8 @@ mod tests {
         assert_eq!(browser.urls(), [LINK]);
         assert_eq!(opened.title, "Entry g2");
         assert_eq!(opened.url, LINK);
-        assert!(is_read(&conn, 2));
-        assert!(!is_read(&conn, 1));
+        assert!(test_support::is_read(&conn, 2));
+        assert!(!test_support::is_read(&conn, 1));
     }
 
     #[test]
@@ -182,12 +165,12 @@ mod tests {
 
         open_entry(&mut conn, &browser, id, Marking::LeaveUnchanged).unwrap();
         assert_eq!(browser.urls(), [LINK]);
-        assert!(!is_read(&conn, 1));
+        assert!(!test_support::is_read(&conn, 1));
 
         // It does not make a read entry unread either.
         open_entry(&mut conn, &browser, id, Marking::MarkRead).unwrap();
         open_entry(&mut conn, &browser, id, Marking::LeaveUnchanged).unwrap();
-        assert!(is_read(&conn, 1));
+        assert!(test_support::is_read(&conn, 1));
     }
 
     #[test]
@@ -200,7 +183,7 @@ mod tests {
             assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
             assert_eq!(error.into_message(), format!("entry e{id} has no link"));
             assert!(browser.urls().is_empty(), "a browser was launched");
-            assert!(!is_read(&conn, id));
+            assert!(!test_support::is_read(&conn, id));
         }
     }
 
@@ -213,7 +196,7 @@ mod tests {
                 open_entry(&mut conn, &browser, EntryId::new(id), Marking::MarkRead).unwrap_err();
             assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
             assert!(browser.urls().is_empty(), "e{id}");
-            assert!(!is_read(&conn, id), "e{id}");
+            assert!(!test_support::is_read(&conn, id), "e{id}");
         }
     }
 
@@ -226,7 +209,7 @@ mod tests {
             open_entry(&mut conn, &browser, EntryId::new(1), Marking::MarkRead).unwrap_err();
         assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
         assert!(error.to_string().contains(LINK), "{error}");
-        assert!(!is_read(&conn, 1));
+        assert!(!test_support::is_read(&conn, 1));
 
         let error = open_feed_site(&conn, &browser, FeedId::new(1)).unwrap_err();
         assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
@@ -259,7 +242,7 @@ mod tests {
         assert_eq!(browser.urls(), [SITE]);
         assert_eq!(opened.title, "Blog");
         assert_eq!(opened.url, SITE);
-        assert!(!is_read(&conn, 1));
+        assert!(!test_support::is_read(&conn, 1));
     }
 
     #[test]

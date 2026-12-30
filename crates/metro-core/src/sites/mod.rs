@@ -21,5 +21,4 @@
 mod browser_only;
 mod wikipedia;
 
-#[expect(unused_imports, reason = "used once entries can be read")]
 pub(crate) use browser_only::opens_in_browser;
