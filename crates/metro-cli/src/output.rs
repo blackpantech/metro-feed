@@ -16,23 +16,26 @@
 //! labelled fields, for `info`-style commands), or [`Output::report`] (one
 //! serializable record shown to people as detail rows plus a summary line,
 //! for `refresh` and `import`), so every command family gets the same contract
-//! for free. [`Output::note`] adds a remark for people after any of them.
+//! for free. [`Output::note`] adds a remark for people after any of them, and
+//! [`Output::text`] a text of several lines (`read`).
 //! [`Output::document`] is the exception: a file printed on stdout (`export`)
 //! has a format of its own, so it is written as it is.
 //!
-//! The text helpers [`format_timestamp`] and [`plural`] are shared by the
-//! command modules so dates and counts read the same everywhere.
+//! The text helpers [`format_timestamp`], [`format_published`], [`read_state`]
+//! and [`plural`] are shared by the command modules so dates, states and counts
+//! read the same everywhere.
 //!
 //! # Safety of displayed text
 //!
 //! Text rendered in the human/tabular formats goes through [`sanitize`],
 //! which replaces control characters (including tabs, newlines and the ESC
 //! that starts terminal escape sequences) with spaces. This keeps one record
-//! on one line, keeps tab-separated output parseable, and implements the
-//! spec's "remote text is stripped of terminal control sequences" rule for
-//! feed titles shown by later commands. JSON output keeps them, escaped:
-//! `serde_json` escapes those below U+0020, and [`escape_json_controls`] the
-//! others (U+007F to U+009F), which some terminals obey too.
+//! on one line (and each line of an [`Output::text`] on its own), keeps
+//! tab-separated output parseable, and implements the spec's "remote text is
+//! stripped of terminal control sequences" rule. JSON output keeps them,
+//! escaped: `serde_json` escapes those below U+0020, and
+//! [`escape_json_controls`] the others (U+007F to U+009F), which some terminals
+//! obey too.
 //!
 //! # Errors
 //!
@@ -128,6 +131,20 @@ pub fn format_timestamp(seconds: u64) -> String {
         .ok()
         .and_then(|seconds| Timestamp::from_second(seconds).ok())
         .map_or_else(|| seconds.to_string(), |timestamp| timestamp.to_string())
+}
+
+/// Format the publication date of an entry for a list, or `-` when the feed
+/// gave none.
+#[must_use]
+pub fn format_published(published: Option<u64>) -> String {
+    published.map_or_else(|| "-".to_string(), format_timestamp)
+}
+
+/// Name the read state of an entry or of a saved item, as every command shows
+/// it and as `metro mark` takes it.
+#[must_use]
+pub fn read_state(is_read: bool) -> &'static str {
+    if is_read { "read" } else { "unread" }
 }
 
 /// Pick the singular or plural form of a noun for `count`.
@@ -309,6 +326,29 @@ impl<'w> Output<'w> {
         }
     }
 
+    /// Render a text of several lines for people (`read`: an article), after the
+    /// record that holds it.
+    ///
+    /// - JSON: nothing, so the output stays a single record. The record must
+    ///   hold the text.
+    /// - Human/tabular: `text`, whose line breaks are kept, then a line break.
+    ///   An empty text is thus an empty line.
+    ///
+    /// Each line is sanitized, so the line break is the only control character
+    /// that is written.
+    ///
+    /// # Errors
+    ///
+    /// [`MetroError::Generic`] if writing fails.
+    pub fn text(&mut self, text: &str) -> Result<(), MetroError> {
+        match self.format {
+            OutputFormat::Json => Ok(()),
+            OutputFormat::Human | OutputFormat::Tabular => text
+                .split('\n')
+                .try_for_each(|line| self.message_line(line)),
+        }
+    }
+
     /// Write a complete document (`export`), byte for byte in every format.
     ///
     /// It is not sanitized: it may be redirected to a file, so any change could
@@ -468,7 +508,7 @@ mod tests {
     #[test]
     fn test_failed_writes_are_generic_errors() {
         type Render = fn(&mut Output<'_>) -> Result<(), MetroError>;
-        let renders: [(&str, Render); 6] = [
+        let renders: [(&str, Render); 7] = [
             ("list", |output| output.list(&ROWS, columns)),
             ("details", |output| {
                 output.details(&ROWS[0], &[("Name", Cow::Borrowed("a"))])
@@ -478,6 +518,7 @@ mod tests {
             }),
             ("outcome", |output| output.outcome(&ROWS[0], "done")),
             ("note", |output| output.note("remark")),
+            ("text", |output| output.text("one\ntwo")),
             ("document", |output| output.document(b"<opml/>\n")),
         ];
         for format in [
@@ -625,6 +666,20 @@ mod tests {
     }
 
     #[test]
+    fn test_text_keeps_its_line_breaks_only() {
+        for format in [OutputFormat::Human, OutputFormat::Tabular] {
+            let text = render(format, |o| {
+                o.text("One\n\n    two\u{1b}[2J\tthree\r\nfour\u{9b}m\u{7f}")
+                    .unwrap();
+            });
+            assert_eq!(text, "One\n\n    two [2J three \nfour m \n", "{format:?}");
+            assert_eq!(render(format, |o| o.text("").unwrap()), "\n");
+        }
+        let json = render(OutputFormat::Json, |o| o.text("a\nb").unwrap());
+        assert_eq!(json, "");
+    }
+
+    #[test]
     fn test_outcome_message_vs_json() {
         let row = Row { id: 7, name: "x" };
         let human = render(OutputFormat::Human, |o| o.outcome(&row, "done\n").unwrap());
@@ -638,6 +693,15 @@ mod tests {
         assert_eq!(format_timestamp(0), "1970-01-01T00:00:00Z");
         assert_eq!(format_timestamp(1_767_312_000), "2026-01-02T00:00:00Z");
         assert_eq!(format_timestamp(u64::MAX), u64::MAX.to_string());
+    }
+
+    #[test]
+    fn test_format_published() {
+        assert_eq!(
+            format_published(Some(1_767_312_000)),
+            "2026-01-02T00:00:00Z"
+        );
+        assert_eq!(format_published(None), "-");
     }
 
     #[test]

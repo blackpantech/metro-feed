@@ -7,11 +7,18 @@ use rusqlite::{Connection, params};
 
 use super::*;
 use crate::{
-    MetroError, db,
+    MetroError,
+    db::{self, clock},
     http::client::{FetchResult, FetchedDocument},
-    models::{FeedId, FeedKind, FolderKind},
+    models::{EntryId, FeedId, FeedKind, FolderKind, SavedItemId},
     parse::FetchedEntry,
-    store::{feeds, folders, prune::DEFAULT_WINDOW_DAYS},
+    store::{
+        content::{self, NewCopy},
+        entries::{self, EntrySelection, ReadState},
+        feeds, folders,
+        prune::DEFAULT_WINDOW_DAYS,
+        saved::{self, ItemSelection},
+    },
     test_utils::{self, MockFetcher, TempPath},
 };
 
@@ -429,7 +436,7 @@ fn test_guidless_entries_fall_back_to_url_then_content_hash() {
 fn test_new_entries_are_unread_with_first_seen() {
     let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     let fetcher = per_feed_entry_fetcher();
 
     refresh_all(&mut conn, &fetcher);
@@ -453,7 +460,7 @@ fn test_new_entries_are_unread_with_first_seen() {
 fn test_success_sets_last_fetch_and_validators() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     let fetcher = MockFetcher::new(|_, _, _| {
         let mut result = test_utils::modified(FeedKind::Rss, None, None, Vec::new());
         result.etag = Some("\"v2\"".to_string());
@@ -549,9 +556,9 @@ fn test_failure_records_error_and_keeps_last_fetch() {
     let fetcher =
         MockFetcher::new(|_, _, _| Err(MetroError::Network("connection refused".to_string())));
 
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     let report = refresh_all(&mut conn, &fetcher);
-    let after = writer::now_unix();
+    let after = clock::now_unix();
 
     let state = feed_state(&conn, id);
     assert_eq!(
@@ -582,11 +589,11 @@ fn test_repeated_failures_increment_and_success_resets() {
 
     refresh_all(&mut conn, &failing);
     // Leave backoff so the second refresh fetches (and fails) again.
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 1));
     refresh_all(&mut conn, &failing);
     assert_eq!(feed_state(&conn, id).consecutive_failures, Some(2));
 
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 1));
     refresh_all(&mut conn, &per_feed_entry_fetcher());
 
     let state = feed_state(&conn, id);
@@ -607,7 +614,7 @@ fn test_not_modified_clears_error_state_and_last_error_at() {
     assert!(failed.error_state.is_some());
     assert!(failed.last_error_at.is_some());
 
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 1));
     refresh_all(
         &mut conn,
         &MockFetcher::new(|_, _, _| Ok(test_utils::not_modified())),
@@ -1099,7 +1106,7 @@ fn test_not_modified_updates_last_fetch_only() {
 fn test_feed_in_backoff_is_skipped() {
     let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
-    let deadline = writer::now_unix() + 3_600;
+    let deadline = clock::now_unix() + 3_600;
     set_column(&conn, ids[0], "next_retry", Some(deadline));
     let fetcher = per_feed_entry_fetcher();
     let (sender, receiver) = mpsc::channel();
@@ -1143,7 +1150,7 @@ fn test_feed_in_backoff_is_skipped() {
 fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() + 3_600));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() + 3_600));
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_feeds(
@@ -1164,7 +1171,7 @@ fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
 fn test_skipped_feeds_are_sorted_by_id() {
     let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 3);
-    let deadline = writer::now_unix() + 3_600;
+    let deadline = clock::now_unix() + 3_600;
     for id in &ids {
         set_column(&conn, *id, "next_retry", Some(deadline));
     }
@@ -1185,7 +1192,7 @@ fn test_skipped_feeds_are_sorted_by_id() {
 fn test_feed_past_backoff_is_fetched() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 60));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 60));
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_all(&mut conn, &fetcher);
@@ -1201,9 +1208,9 @@ fn test_first_failure_sets_one_minute_backoff() {
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     refresh_all(&mut conn, &failing);
-    let after = writer::now_unix();
+    let after = clock::now_unix();
 
     let state = feed_state(&conn, id);
     assert_eq!(state.consecutive_failures, Some(1));
@@ -1224,9 +1231,9 @@ fn test_failure_backoff_follows_schedule_and_caps() {
     for (index, delay) in expected_delays.into_iter().enumerate() {
         // Leave the previous backoff so the feed is fetched (and fails) again.
         set_column(&conn, id, "next_retry", None);
-        let before = writer::now_unix();
+        let before = clock::now_unix();
         let report = refresh_all(&mut conn, &failing);
-        let after = writer::now_unix();
+        let after = clock::now_unix();
 
         assert_eq!(report.skipped, []);
         let state = feed_state(&conn, id);
@@ -1282,7 +1289,7 @@ fn test_failing_feed_is_never_deleted() {
 
 /// Unix seconds `days` days before now.
 fn days_ago(days: i64) -> i64 {
-    writer::now_unix() - days * 86_400
+    clock::now_unix() - days * 86_400
 }
 
 /// Insert a stored entry with an explicit publication date.
@@ -1290,7 +1297,7 @@ fn insert_dated_entry(conn: &Connection, feed_id: FeedId, guid: &str, published:
     conn.execute(
         "INSERT INTO entries (feed_id, guid, url, title, published, first_seen) \
          VALUES (?1, ?2, '', ?2, ?3, ?4)",
-        params![feed_id.inner(), guid, published, writer::now_unix()],
+        params![feed_id.inner(), guid, published, clock::now_unix()],
     )
     .unwrap();
 }
@@ -1520,6 +1527,7 @@ fn test_zero_prune_window_is_usage_error_before_fetching() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "old", Some(days_ago(90)));
+    let expired = read_item_with_copy(&mut conn, days_ago(91));
     let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
 
     let error = refresh_feeds(
@@ -1536,6 +1544,7 @@ fn test_zero_prune_window_is_usage_error_before_fetching() {
     assert!(matches!(error, MetroError::Usage(_)));
     assert_eq!(fetcher.calls(), []);
     assert_eq!(test_utils::row_count(&conn, "entries"), 1);
+    assert!(has_copy(&conn, expired));
 }
 
 #[test]
@@ -1547,4 +1556,181 @@ fn test_nothing_to_prune_reports_zero() {
 
     assert_eq!(report.pruned, 0);
     assert_eq!(test_utils::row_count(&conn, "entries"), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Post-refresh expiry of the copies of saved items (content cache spec)
+// ---------------------------------------------------------------------------
+
+/// Save an unread article without a copy.
+fn new_item(conn: &mut Connection) -> SavedItemId {
+    let folder_id = folders::create_folder(conn, "Later", FolderKind::Saved).unwrap();
+    test_utils::insert_saved_item(conn, folder_id, false)
+}
+
+const COPY: NewCopy<'static> = NewCopy {
+    title: None,
+    author: None,
+    html: "<p>Text.</p>",
+};
+
+/// Give an item a copy made at `date`. If the item is read, its delay starts
+/// then.
+fn store_copy(conn: &mut Connection, id: SavedItemId, date: i64) {
+    let tx = conn.transaction().unwrap();
+    content::store_item_copy(&tx, id, &COPY, date).unwrap();
+    tx.commit().unwrap();
+}
+
+/// Save a read article whose copy started its delay at `date`.
+fn read_item_with_copy(conn: &mut Connection, date: i64) -> SavedItemId {
+    let id = new_item(conn);
+    saved::mark(conn, ItemSelection::Ids(&[id]), ReadState::Read).unwrap();
+    store_copy(conn, id, date);
+    id
+}
+
+/// Whether an item, which must still exist, has a copy.
+fn has_copy(conn: &Connection, id: SavedItemId) -> bool {
+    saved::get_item(conn, id).unwrap().cached
+}
+
+#[test]
+fn test_refresh_without_feeds_removes_expired_copies() {
+    let mut conn = test_utils::test_conn();
+    let expired = read_item_with_copy(&mut conn, days_ago(91));
+    assert!(has_copy(&conn, expired));
+
+    let report = refresh_all(&mut conn, &per_feed_entry_fetcher());
+
+    assert!(report.results.is_empty());
+    assert_eq!(report.pruned, 0);
+    assert!(!has_copy(&conn, expired));
+}
+
+/// The delay of the copies is not the window of the entries: a copy much older
+/// than the window stays.
+#[test]
+fn test_refresh_keeps_the_copies_that_have_not_expired() {
+    let mut conn = test_utils::test_conn();
+    let year_ago = days_ago(365);
+    let unread = new_item(&mut conn);
+    store_copy(&mut conn, unread, year_ago);
+    let archived = read_item_with_copy(&mut conn, year_ago);
+    let unarchived = read_item_with_copy(&mut conn, year_ago);
+    saved::archive_items(&mut conn, &[archived, unarchived]).unwrap();
+    saved::unarchive_items(&mut conn, &[unarchived]).unwrap();
+    // One minute before the end of its delay, so that a slow test cannot reach
+    // it.
+    let almost_expired = read_item_with_copy(&mut conn, days_ago(90) + 60);
+
+    let report = refresh_all(&mut conn, &per_feed_entry_fetcher());
+
+    assert_eq!(report.pruned, 0);
+    for id in [unread, archived, unarchived, almost_expired] {
+        assert!(has_copy(&conn, id), "{id}");
+    }
+}
+
+/// Copies expire whenever entries are pruned, even if no feed can be fetched,
+/// and only the entries are counted.
+#[test]
+fn test_refresh_does_not_count_expired_copies_as_pruned() {
+    let mut conn = test_utils::test_conn();
+    let feed_id = add_feeds(&mut conn, 1)[0];
+    insert_dated_entry(&conn, feed_id, "old", Some(days_ago(31)));
+    let expired = [91, 200].map(|days| read_item_with_copy(&mut conn, days_ago(days)));
+    let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
+
+    let report = refresh_all(&mut conn, &failing);
+
+    assert_eq!(report.pruned, 1);
+    for id in expired {
+        assert!(!has_copy(&conn, id), "{id}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Copies of entries (content cache spec)
+// ---------------------------------------------------------------------------
+
+/// Store an entry published `days` days ago, whose copy was made a year ago. It
+/// was read, then marked as `state` says.
+fn entry_with_copy(conn: &mut Connection, feed_id: FeedId, days: i64, state: ReadState) -> EntryId {
+    let guid = format!("{days} days, {state:?}");
+    insert_dated_entry(conn, feed_id, &guid, Some(days_ago(days)));
+    let id = EntryId::new(conn.last_insert_rowid().unsigned_abs());
+    let tx = conn.transaction().unwrap();
+    content::store_entry_copy(&tx, id, &COPY, days_ago(365)).unwrap();
+    tx.commit().unwrap();
+    for state in [ReadState::Read, state] {
+        entries::mark(conn, EntrySelection::Ids(&[id]), state).unwrap();
+    }
+    id
+}
+
+/// Whether an entry, which may be gone, has a copy.
+fn entry_has_copy(conn: &Connection, id: EntryId) -> bool {
+    content::load_entry_copy(conn, id).unwrap().is_some()
+}
+
+/// Only the documents of the feeds are requested, whatever the new entries link
+/// to.
+#[test]
+fn test_refresh_requests_no_article_and_stores_no_copy() {
+    let mut conn = test_utils::test_conn();
+    add_feeds(&mut conn, 1);
+    let fetcher = test_utils::url_fetcher(|_| {
+        let entries = ["g1", "g2"]
+            .map(|guid| test_utils::entry(guid, Some(&format!("https://example.com/{guid}"))));
+        Ok(test_utils::modified(
+            FeedKind::Rss,
+            None,
+            None,
+            entries.to_vec(),
+        ))
+    });
+
+    let report = refresh_all(&mut conn, &fetcher);
+
+    assert_eq!(report.new_entries(), 2);
+    assert_eq!(fetcher.urls(), ["https://feed0.example.com/rss"]);
+    assert_eq!(test_utils::row_count(&conn, "entry_content"), 0);
+}
+
+/// The copy neither keeps its entry nor leaves before it, whatever its own age
+/// and the read state.
+#[test]
+fn test_copy_of_an_entry_is_pruned_with_it_and_not_before() {
+    let mut conn = test_utils::test_conn();
+    let feed_id = add_feeds(&mut conn, 1)[0];
+    let states = [ReadState::Read, ReadState::Unread];
+    let old = states.map(|state| entry_with_copy(&mut conn, feed_id, 31, state));
+    let recent = states.map(|state| entry_with_copy(&mut conn, feed_id, 29, state));
+    let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
+
+    let report = refresh_all(&mut conn, &fetcher);
+
+    assert_eq!(report.pruned, 2);
+    for id in old {
+        assert!(!entry_has_copy(&conn, id), "{id}");
+    }
+    for id in recent {
+        assert!(entry_has_copy(&conn, id), "{id}");
+    }
+    assert_eq!(test_utils::row_count(&conn, "entry_content"), 2);
+}
+
+#[test]
+fn test_removing_a_feed_removes_the_copies_of_its_entries() {
+    let mut conn = test_utils::test_conn();
+    let ids = add_feeds(&mut conn, 2);
+    let [removed, kept] =
+        [ids[0], ids[1]].map(|id| entry_with_copy(&mut conn, id, 1, ReadState::Read));
+
+    feeds::remove_feed(&mut conn, ids[0]).unwrap();
+
+    assert!(!entry_has_copy(&conn, removed));
+    assert!(entry_has_copy(&conn, kept));
+    assert_eq!(test_utils::row_count(&conn, "entry_content"), 1);
 }

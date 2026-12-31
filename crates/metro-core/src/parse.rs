@@ -12,12 +12,31 @@
 //!
 //! - `guid`: the entry id from the feed. `feed-rs` synthesizes a stable id
 //!   when the feed omits one, so this is never empty in practice.
-//! - `url`: the `alternate` link (or the link without a `rel`), falling back
-//!   to the first link. Relative links are resolved against the final URL.
-//!   The link is otherwise kept as published. In particular, a `YouTube` Short
-//!   keeps its `/shorts/<id>` link and is not rewritten to `watch?v=<id>`: the
-//!   link is the only sign in the feed that a video is a Short. Deduplication
-//!   does not need the rewrite, since it looks at the guid first.
+//! - `url`: the first of these that the entry has:
+//!   1. its `alternate` link;
+//!   2. its first link without a `rel`, which is how `feed-rs` reports the
+//!      `<link>` of an RSS item and the URL of a JSON Feed item;
+//!   3. its first link of any other kind;
+//!   4. for an RSS item only, its guid, when it is an absolute `http(s)` URL.
+//!
+//!   The addresses of the comments (`<comments>` for a page, `wfw:commentRss`
+//!   for a feed) are left out before this choice. `feed-rs` lists them among
+//!   the links, without a `rel`, so they would pass for the link of the item.
+//!   An entry that has nothing else has no `url`: opening or reading its
+//!   comments as if they were the article would be worse.
+//!
+//!   The guid is a source because RSS says that it is a permalink unless
+//!   `isPermaLink="false"`. `feed-rs` drops that attribute, so this module
+//!   cannot know it, and a guid that is a web address is used whatever the
+//!   attribute says: a link that may fail is more useful than none. Atom and
+//!   JSON Feed IDs are never used: they identify an entry and promise no page,
+//!   even when they look like a URL. The `guid` field itself does not change.
+//!
+//!   Relative links are resolved against the final URL. The link is otherwise
+//!   kept as published. In particular, a `YouTube` Short keeps its
+//!   `/shorts/<id>` link and is not rewritten to `watch?v=<id>`: the link is
+//!   the only sign in the feed that a video is a Short. Deduplication does not
+//!   need the rewrite, since it looks at the guid first.
 //! - `title`, `author`, `summary`, `content`: trimmed text, with blank values
 //!   mapped to `None`. The author is the first named author; the RSS
 //!   `email (Name)` convention yields `Name` without the parentheses.
@@ -42,11 +61,11 @@
 //! parsable feed.
 
 use feed_rs::{
-    model::{Entry as ParsedEntry, Feed as ParsedFeed, FeedType, Link, Text},
+    model::{Entry as ParsedEntry, Feed as ParsedFeed, FeedType, Link, LinkTarget, Text},
     parser::Builder as ParserBuilder,
 };
 
-use crate::{MetroError, models::FeedKind};
+use crate::{MetroError, models::FeedKind, url};
 
 /// Feed-level metadata extracted from a parsed response.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +87,9 @@ pub struct FeedMetadata {
 pub struct FetchedEntry {
     /// Entry identifier from the feed (synthesized by `feed-rs` if absent).
     pub guid: String,
-    /// Link to the entry, resolved to an absolute URL when possible.
+    /// Link to the entry, resolved to an absolute URL when possible. The
+    /// [module docs](self) give the order of its sources. Never blank, and
+    /// never taken from the addresses of the entry's comments.
     pub url: Option<String>,
     /// Entry title.
     pub title: Option<String>,
@@ -100,7 +121,11 @@ pub fn parse_feed(
         .map_err(|error| MetroError::Generic(format!("failed to parse feed: {error}")))?;
 
     let metadata = feed_metadata(&parsed);
-    let entries = parsed.entries.into_iter().map(fetched_entry).collect();
+    let entries = parsed
+        .entries
+        .into_iter()
+        .map(|entry| fetched_entry(entry, metadata.kind))
+        .collect();
     Ok((metadata, entries))
 }
 
@@ -123,8 +148,15 @@ fn feed_kind(feed_type: &FeedType) -> FeedKind {
 }
 
 /// Normalize one parsed entry, consuming it to avoid copying its strings.
-fn fetched_entry(entry: ParsedEntry) -> FetchedEntry {
-    let url = link_url(alternate_link(&entry.links).or_else(|| entry.links.first()));
+///
+/// `kind` is the format of its feed: only an RSS guid can stand for a link.
+fn fetched_entry(mut entry: ParsedEntry, kind: FeedKind) -> FetchedEntry {
+    entry.links.retain(|link| !is_comments_link(link));
+    let link = alternate_link(&entry.links).or_else(|| entry.links.first());
+    let url = link_url(link).or_else(|| match kind {
+        FeedKind::Rss => guid_url(&entry.id),
+        FeedKind::Atom | FeedKind::Json | FeedKind::Youtube => None,
+    });
 
     let author = entry
         .authors
@@ -160,10 +192,24 @@ fn fetched_entry(entry: ParsedEntry) -> FetchedEntry {
     }
 }
 
-/// Pick the link pointing at the human-readable page.
+/// Return `true` when `link` leads to the comments of an entry, as a page or as
+/// a feed.
+///
+/// `feed-rs` only sets these targets on the links of entries, never on those of
+/// the feed itself.
+fn is_comments_link(link: &Link) -> bool {
+    matches!(
+        link.target,
+        Some(LinkTarget::Comments | LinkTarget::CommentsFeed)
+    )
+}
+
+/// Pick the link pointing at the human-readable page of a feed or an entry.
 ///
 /// Prefers `rel="alternate"`, then a link without `rel` (RSS `<link>` and JSON
-/// Feed URLs carry none). `self`, `hub`, and other relations are skipped.
+/// Feed URLs carry none). `self`, `hub`, and other relations are skipped. The
+/// links to the comments of an entry carry no `rel` either: the caller removes
+/// them first.
 fn alternate_link(links: &[Link]) -> Option<&Link> {
     links
         .iter()
@@ -178,6 +224,15 @@ fn alternate_link(links: &[Link]) -> Option<&Link> {
 /// Return the trimmed URL of a link, or `None` when absent or blank.
 fn link_url(link: Option<&Link>) -> Option<String> {
     non_blank(link.map(|link| link.href.as_str())).map(str::to_owned)
+}
+
+/// Return the URL an RSS guid holds, or `None` when it is no web address.
+///
+/// A guid such as `post-1` is not an error: it only identifies the item. A URL
+/// is written as `feed-rs` writes the links it parses (`https://host` becomes
+/// `https://host/`), so that both compare equal.
+fn guid_url(guid: &str) -> Option<String> {
+    url::parse_http_url(guid).ok().map(String::from)
 }
 
 /// Return trimmed text content, or `None` when absent or blank.
@@ -470,6 +525,143 @@ mod tests {
             entry.url.as_deref(),
             Some("https://www.youtube.com/shorts/mfShort0001")
         );
+    }
+
+    /// Parse an RSS feed, served from `https://example.com/feed.xml`, whose
+    /// single item holds `item_xml`.
+    fn parse_rss_item(item_xml: &str) -> FetchedEntry {
+        let rss = format!(
+            r#"<rss version="2.0" xmlns:wfw="http://wellformedweb.org/CommentAPI/">
+                <channel><title>Blog</title>
+                <item><title>Post</title>{item_xml}</item>
+            </channel></rss>"#
+        );
+        let (feed, mut entries) =
+            parse_feed(rss.as_bytes(), Some("https://example.com/feed.xml")).unwrap();
+        assert_eq!(feed.kind, FeedKind::Rss);
+        assert_eq!(entries.len(), 1);
+        entries.remove(0)
+    }
+
+    #[test]
+    fn test_rss_guid_is_the_link_of_an_item_without_one() {
+        for (item, guid, url) in [
+            (
+                "<guid>https://example.com/post</guid>",
+                "https://example.com/post",
+                Some("https://example.com/post"),
+            ),
+            (
+                r#"<guid isPermaLink="true">http://example.com/post</guid>"#,
+                "http://example.com/post",
+                Some("http://example.com/post"),
+            ),
+            (
+                r#"<guid isPermaLink="false">https://example.com/?p=12</guid>"#,
+                "https://example.com/?p=12",
+                Some("https://example.com/?p=12"),
+            ),
+            // An empty link is the same as no link.
+            (
+                "<link></link><guid>https://example.com/post</guid>",
+                "https://example.com/post",
+                Some("https://example.com/post"),
+            ),
+            // The link is written like a parsed one, the guid stays as it is.
+            (
+                "<guid>https://EXAMPLE.com</guid>",
+                "https://EXAMPLE.com",
+                Some("https://example.com/"),
+            ),
+            ("<guid>post-1</guid>", "post-1", None),
+            (
+                "<guid>tag:example.com,2026:1</guid>",
+                "tag:example.com,2026:1",
+                None,
+            ),
+            (
+                "<guid>file:///etc/passwd</guid>",
+                "file:///etc/passwd",
+                None,
+            ),
+            ("<guid>/posts/1</guid>", "/posts/1", None),
+        ] {
+            let entry = parse_rss_item(item);
+            assert_eq!(entry.guid, guid, "{item}");
+            assert_eq!(entry.url.as_deref(), url, "{item}");
+        }
+    }
+
+    /// The id that `feed-rs` makes up for an item without a guid is no link.
+    #[test]
+    fn test_rss_item_without_guid_or_link_has_no_url() {
+        let entry = parse_rss_item("");
+        assert_ne!(entry.guid, "");
+        assert_eq!(entry.url, None);
+    }
+
+    #[test]
+    fn test_rss_link_wins_over_the_guid() {
+        for item in [
+            "<link>https://example.com/link</link><guid>https://example.com/guid</guid>",
+            "<guid>https://example.com/guid</guid><link>https://example.com/link</link>",
+        ] {
+            let entry = parse_rss_item(item);
+            assert_eq!(entry.guid, "https://example.com/guid", "{item}");
+            assert_eq!(entry.url.as_deref(), Some("https://example.com/link"));
+        }
+    }
+
+    #[test]
+    fn test_comments_are_never_the_link_of_an_rss_item() {
+        let page = "<comments>https://example.com/post/comments</comments>";
+        let feed = "<wfw:commentRss>https://example.com/post/feed</wfw:commentRss>";
+        for comments in [page, feed, &format!("{page}{feed}")] {
+            for (rest, url) in [
+                (
+                    "<link>https://example.com/post</link><guid>post-1</guid>",
+                    Some("https://example.com/post"),
+                ),
+                (
+                    "<guid>https://example.com/guid</guid>",
+                    Some("https://example.com/guid"),
+                ),
+                ("<guid>post-1</guid>", None),
+            ] {
+                let item = format!("{comments}{rest}");
+                assert_eq!(parse_rss_item(&item).url.as_deref(), url, "{item}");
+            }
+        }
+    }
+
+    /// `feed-rs` also reads `wfw:commentRss` in Atom entries.
+    #[test]
+    fn test_comments_are_never_the_link_of_an_atom_entry() {
+        let entry = parse_atom_entry(
+            r#"<wfw:commentRss xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+                >https://example.com/post/feed</wfw:commentRss>"#,
+        );
+        assert_eq!(entry.url, None);
+    }
+
+    #[test]
+    fn test_atom_and_json_ids_are_never_links() {
+        let atom = r#"<feed xmlns="http://www.w3.org/2005/Atom">
+            <title>Blog</title><id>feed</id>
+            <entry><id>https://example.com/post</id><title>Post</title></entry>
+        </feed>"#;
+        let json = r#"{
+            "version": "https://jsonfeed.org/version/1.1",
+            "title": "Blog",
+            "items": [{ "id": "https://example.com/post", "content_text": "Post" }]
+        }"#;
+        for (document, kind) in [(atom, FeedKind::Atom), (json, FeedKind::Json)] {
+            let (feed, entries) = parse_feed(document.as_bytes(), None).unwrap();
+            assert_eq!(feed.kind, kind);
+            assert_eq!(entries.len(), 1, "{kind:?}");
+            assert_eq!(entries[0].guid, "https://example.com/post", "{kind:?}");
+            assert_eq!(entries[0].url, None, "{kind:?}");
+        }
     }
 
     #[test]

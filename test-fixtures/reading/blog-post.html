@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<!--
+  Synthetic blog post for the reader tests: every text, name and address is
+  made up.
+
+  Traits of real pages kept on purpose:
+  - The article is between a site header, a menu, a sidebar and a footer.
+  - The title of the page ends with the name of the site.
+  - The id of a heading is made from its text, and holds the word "comments".
+    Extractors take it for the comments of the readers.
+  - One link is relative, one is absolute, one leads to a part of the page.
+  - One image has an alternative text, the other has none.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Growing tomatoes on a night train | The Rolling Garden</title>
+  <meta name="author" content="Odile Fixture">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="site-header">
+    <a href="/">The Rolling Garden</a>
+    <p>Plants that travel.</p>
+  </header>
+  <nav class="menu">
+    <ul>
+      <li><a href="/">Home</a></li>
+      <li><a href="/archive">All the posts</a></li>
+      <li><a href="/about">About this garden</a></li>
+      <li><a href="/feed.xml">Subscribe</a></li>
+    </ul>
+  </nav>
+  <div class="layout">
+    <article class="post">
+      <h1>Growing tomatoes on a night train</h1>
+      <p>Last spring I put six tomato plants in the luggage rack of a sleeping
+        car, and asked the conductor to water them. The plants crossed the
+        country twice a week, always at night, and nobody expected them to
+        survive, the conductor least of all.</p>
+      <p>They did more than survive. The gentle shaking of the car moves the
+        pollen as well as any bee, and the lamps of the stations give the leaves
+        a little light every hour, as my <a href="/2026/lamps">notes about
+        lamps</a> explain.</p>
+      <img src="/img/rack.jpg" alt="Six pots in a luggage rack">
+      <h2 id="watering">Watering between two stations</h2>
+      <p>Water moves a lot in a pot that moves. A layer of gravel keeps it in
+        place, and the <a href="https://gravel.example/sizes">size of the
+        gravel</a> matters more than its colour, whatever the sellers say.</p>
+      <blockquote>
+        <p>I have carried dogs, cellos and a wedding cake, but I had never been
+          asked to look after a vegetable.</p>
+      </blockquote>
+      <img src="/img/separator.png">
+      <h2 id="comments-from-the-conductor">Comments from the conductor</h2>
+      <p>The conductor kept a small log, and three of its lines are worth more
+        than all my measurements:</p>
+      <ul>
+        <li>Never open the window in a tunnel.</li>
+        <li>Turn the pots at each end of the line.</li>
+        <li>Tell the passengers what the smell is, before they ask.</li>
+      </ul>
+      <p>The first tomato was ripe in July, somewhere between two mountains. We
+        cut it in seven, one part for each passenger of the car, and it tasted
+        of iron and of sun (<a href="#watering">see above</a>).</p>
+    </article>
+    <aside class="sidebar">
+      <h3>Popular posts</h3>
+      <ul>
+        <li><a href="/2025/ferry">Lettuce on a ferry</a></li>
+        <li><a href="/2024/lift">Moss in a lift</a></li>
+      </ul>
+    </aside>
+  </div>
+  <footer class="site-footer">
+    <p>Written on rails. No tomato was left on the platform.</p>
+    <a href="/legal">Legal notice</a>
+  </footer>
+</body>
+</html>

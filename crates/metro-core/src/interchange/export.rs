@@ -94,7 +94,7 @@ fn read_tree(conn: &Connection, created: Timestamp) -> Result<ExportTree, MetroE
 
     let mut folders = Vec::new();
     for folder in folders::list_folders(conn, FolderKind::Feeds)? {
-        if folders::is_default_folder(&folder) {
+        if folders::is_default_folder(&folder, FolderKind::Feeds) {
             continue;
         }
         if let Some(mut feeds) = feeds_by_folder.remove(&folder.id()) {

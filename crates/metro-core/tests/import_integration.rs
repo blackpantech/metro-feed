@@ -72,7 +72,7 @@ use metro_core::{
     store::{
         entries::{self, EntryFilter, EntryLimit, ReadFilter},
         feeds,
-        folders::{self, DEFAULT_FOLDER_NAME},
+        folders::{self, DefaultFolder},
     },
     test_utils::{self, TempPath},
     youtube::{self, ChannelId},
@@ -524,7 +524,7 @@ fn assert_list_migrates(file: &[u8], channels: &[Channel]) {
     assert_eq!(report.new_entries(), channels.len() * VIDEO_PREFIXES.len());
     assert_eq!(server.take_requests(), feed_urls(channels));
 
-    let expected = expected_subscriptions(channels, DEFAULT_FOLDER_NAME);
+    let expected = expected_subscriptions(channels, DefaultFolder::FEEDS.name());
     assert_eq!(reported_subscriptions(report.added), expected);
     assert_eq!(library.subscriptions(), expected);
     let imported = library.feeds();
@@ -585,7 +585,7 @@ fn assert_mixed_file_imports_the_rest(
     assert_eq!(error.exit_code(), 5, "{error}");
 
     // Nothing is stored for the items that failed.
-    let expected = expected_subscriptions(reachable.iter().copied(), DEFAULT_FOLDER_NAME);
+    let expected = expected_subscriptions(reachable.iter().copied(), DefaultFolder::FEEDS.name());
     assert_eq!(reported_subscriptions(report.added), expected);
     assert_eq!(library.subscriptions(), expected);
     for (feed, entries) in library.feeds() {
@@ -736,7 +736,7 @@ fn refresh_after_import_keeps_kinds_and_adds_no_duplicate() {
     let imported = library.feeds();
     // Built from the list rather than read after the import, so that a kind
     // that is wrong from the start is noticed too.
-    let subscriptions = expected_subscriptions(&channels, DEFAULT_FOLDER_NAME);
+    let subscriptions = expected_subscriptions(&channels, DefaultFolder::FEEDS.name());
 
     // The channels still have the same videos.
     let report = library.refresh(&server);
@@ -827,7 +827,7 @@ fn opml_round_trip_recreates_the_subscriptions() {
     expected.extend(expected_subscriptions(&browser[..MOVED], MOVED_FOLDER));
     expected.extend(expected_subscriptions(
         &browser[MOVED..],
-        DEFAULT_FOLDER_NAME,
+        DefaultFolder::FEEDS.name(),
     ));
     expected.push(Subscription {
         url: BLOG_URL.to_owned(),

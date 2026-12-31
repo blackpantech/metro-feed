@@ -111,7 +111,7 @@ use metro_core::{
     models::{Feed, FeedId, Folder, FolderId, FolderKind},
     store::{
         feeds::{self, FeedInfo},
-        folders::{self, DEFAULT_FOLDER_NAME},
+        folders::{self, DefaultFolder},
     },
 };
 use rusqlite::Connection;
@@ -299,7 +299,7 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
 ) -> Result<(), MetroError> {
     // Resolve the folder name first: an unknown folder fails before any
     // network access.
-    let folder = folder_flag::find(conn, args.folder.as_deref())?;
+    let folder = folder_flag::find(conn, args.folder.as_deref(), FolderKind::Feeds)?;
 
     let outcome = feed_sync::subscribe_url(
         conn,
@@ -344,7 +344,9 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
             output.outcome(&AddRecord::Duplicate { feed: &feed }, &message)
         }
         SubscribeOutcome::DryRun { feed } => {
-            let folder_name = folder.as_ref().map_or(DEFAULT_FOLDER_NAME, Folder::name);
+            let folder_name = folder
+                .as_ref()
+                .map_or(DefaultFolder::FEEDS.name(), Folder::name);
             let message = format!(
                 "Dry run: would subscribe to \"{}\" ({}, {} {}) at {} in folder \"{folder_name}\"; \
                  nothing was saved",
@@ -366,12 +368,19 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
 }
 
 /// `feeds list`: grouped by folder, or flat for one `--folder`.
-fn list(
+///
+/// `metro list feeds` calls it too, so that both print the same.
+///
+/// # Errors
+///
+/// [`MetroError::NotFound`] for an unknown folder, [`MetroError::Usage`] for a
+/// blank name, [`MetroError::Generic`] for database or output failures.
+pub fn list(
     conn: &Connection,
     output: &mut Output<'_>,
     folder: Option<&str>,
 ) -> Result<(), MetroError> {
-    if let Some(folder) = folder_flag::find(conn, folder)? {
+    if let Some(folder) = folder_flag::find(conn, folder, FolderKind::Feeds)? {
         let feeds = feeds::list_feeds(conn, Some(folder.id()))?;
         let records: Vec<ListedFeed<'_>> = feeds
             .iter()

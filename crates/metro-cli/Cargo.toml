@@ -16,6 +16,7 @@ jiff = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+terminal_size = { workspace = true }
 
 [features]
 test-utils = ["metro-core/test-utils"]

@@ -1,7 +1,8 @@
 //! Everything that writes fetched data into the database.
 //!
 //! - `refresh`: [`refresh_feeds`] fetches the subscribed feeds in parallel,
-//!   stores what is new, then prunes.
+//!   stores what is new, then prunes old entries and removes the expired copies
+//!   of saved items.
 //! - `subscribe`: [`subscribe_feed`] and [`subscribe_url`] fetch a feed and
 //!   subscribe to it.
 //! - `fetcher`: [`FeedFetcher`], the seam between this folder and the network.
@@ -41,5 +42,5 @@ pub use subscribe::{
 };
 pub use writer::FeedPreview;
 pub(crate) use writer::{
-    InsertedFeed, discard_entries_outside_window, insert_fetched_feed, new_feed_metadata, now_unix,
+    InsertedFeed, discard_entries_outside_window, insert_fetched_feed, new_feed_metadata,
 };

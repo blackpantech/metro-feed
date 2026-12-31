@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<!--
+  Synthetic article with code and a table for the reader tests: the program,
+  the machine and the figures are made up.
+
+  Traits of real pages kept on purpose:
+  - The code is highlighted: each word may be in an element of its own.
+  - The indentation of the code is made of spaces, and a blank line is part of
+    it. One line of code has more than 100 characters.
+  - The table has a header row, and is wide enough to be taken for data and not
+    for a layout.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Teaching a kettle to count to ten</title>
+</head>
+<body>
+  <nav class="menu"><a href="/">Home</a> <a href="/kettles">Kettles</a></nav>
+  <main>
+    <h1>Teaching a kettle to count to ten</h1>
+    <p>A kettle knows two things: whether it is on, and whether its water boils.
+      That is enough to count, as long as somebody presses the button, and as
+      long as nobody is in a hurry to drink the tea.</p>
+    <p>The whole program fits on a postcard. It waits for the water to boil,
+      adds one, and starts again until the number is ten:</p>
+    <pre><code class="language-rust"><span class="k">fn</span> <span class="nf">count</span>(kettle: &amp;<span class="k">mut</span> Kettle) -&gt; u32 {
+    <span class="k">let</span> <span class="k">mut</span> total = 0;
+
+    <span class="k">while</span> total &lt; 10 {
+        kettle.boil();
+        total += 1;
+    }
+    kettle.whistle("this sentence is long on purpose, so that the line does not fit in the width of a terminal");
+    total
+}
+</code></pre>
+    <p>The function <code>boil</code> takes about three minutes, so the kettle
+      reaches ten in half an hour. Colder water makes it slower, and more water
+      too, as the measurements of the first week show:</p>
+    <table>
+      <thead>
+        <tr><th>Day</th><th>Water</th><th>Start</th><th>Boils</th><th>Minutes</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Monday</td><td>1 litre</td><td>12 degrees</td><td>10</td><td>31</td></tr>
+        <tr><td>Tuesday</td><td>1 litre</td><td>18 degrees</td><td>10</td><td>28</td></tr>
+        <tr><td>Wednesday</td><td>2 litres</td><td>12 degrees</td><td>10</td><td>57</td></tr>
+        <tr><td>Thursday</td><td>none</td><td>-</td><td>0</td><td>0</td></tr>
+      </tbody>
+    </table>
+    <p>On Thursday the kettle was empty, and it refused to count at all, which
+      is the best thing that a kettle can do in that case.</p>
+  </main>
+  <footer>Printed with cold tea.</footer>
+</body>
+</html>

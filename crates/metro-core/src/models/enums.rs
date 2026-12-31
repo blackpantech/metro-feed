@@ -1,4 +1,4 @@
-//! Enumerations for folder and feed types.
+//! Enumerations for folder, feed and saved item types.
 
 use std::{
     fmt::{self, Display, Formatter},
@@ -96,6 +96,48 @@ impl FromStr for FeedKind {
     }
 }
 
+/// Saved item kind - what a saved link leads to
+///
+/// The text form is also the one stored in the database, whose schema refuses
+/// any other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SavedKind {
+    /// A web page, and any link that is not known to be a video
+    Article,
+    /// A video on a recognized site
+    Video,
+}
+
+impl SavedKind {
+    /// Returns a string representation suitable for display
+    #[must_use]
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SavedKind::Article => "article",
+            SavedKind::Video => "video",
+        }
+    }
+}
+
+impl Display for SavedKind {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SavedKind {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_lowercase().as_str() {
+            "article" => Ok(SavedKind::Article),
+            "video" => Ok(SavedKind::Video),
+            other => Err(format!("unknown saved item kind: {other}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +214,26 @@ mod tests {
         assert_eq!(json, r#""youtube""#);
         let parsed: FeedKind = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed, kind);
+    }
+
+    #[test]
+    fn test_saved_kind_text_and_json_forms() {
+        for (kind, text) in [(SavedKind::Article, "article"), (SavedKind::Video, "video")] {
+            assert_eq!(kind.to_string(), text);
+            assert_eq!(text.parse::<SavedKind>().unwrap(), kind);
+            assert_eq!(text.to_uppercase().parse::<SavedKind>().unwrap(), kind);
+
+            let json = serde_json::to_string(&kind).unwrap();
+            assert_eq!(json, format!("{text:?}"));
+            assert_eq!(serde_json::from_str::<SavedKind>(&json).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn test_saved_kind_from_str_invalid() {
+        for text in ["", "articles", "saved"] {
+            let error = text.parse::<SavedKind>().unwrap_err();
+            assert_eq!(error, format!("unknown saved item kind: {text}"));
+        }
     }
 }

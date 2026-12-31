@@ -21,9 +21,12 @@ pub struct Entry {
     pub feed_id: FeedId,
     /// Unique identifier from the feed (GUID) - used for deduplication
     pub guid: String,
-    /// URL of the entry (may be same as feed's site URL for some feeds)
+    /// URL of the entry (may be same as feed's site URL for some feeds), or an
+    /// empty string when the feed gave none: it is never blank otherwise.
+    /// [`Entry::link`] tells the two apart.
     pub url: String,
-    /// Title of the entry
+    /// Title of the entry, or an empty string when the feed gave none: it is
+    /// never blank otherwise, and has no space around it.
     pub title: String,
     /// Author of the entry (if available)
     pub author: Option<String>,
@@ -83,6 +86,14 @@ impl Entry {
     #[must_use]
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// The link to the entry as published, or `None` when the feed gave none.
+    ///
+    /// It can be relative or of any scheme: a feed can publish anything.
+    #[must_use]
+    pub fn link(&self) -> Option<&str> {
+        (!self.url.is_empty()).then_some(self.url.as_str())
     }
 
     /// Get the entry's title
@@ -176,6 +187,13 @@ mod tests {
         assert_eq!(entry.summary(), None);
         assert_eq!(entry.content(), None);
         assert!(!entry.is_read());
+    }
+
+    #[test]
+    fn test_an_empty_url_is_no_link() {
+        let entry = |url: &str| Entry::new(EntryId(1), FeedId(1), "guid", url, "Title");
+        assert_eq!(entry("").link(), None);
+        assert_eq!(entry("/post/1").link(), Some("/post/1"));
     }
 
     #[test]

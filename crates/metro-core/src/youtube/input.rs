@@ -50,7 +50,7 @@ use crate::{MetroError, url};
 const CHANNEL_HOSTS: &[&str] = &["youtube.com", "www.youtube.com", "m.youtube.com"];
 
 /// Host of the short video links.
-const SHORT_LINK_HOST: &str = "youtu.be";
+pub(super) const SHORT_LINK_HOST: &str = "youtu.be";
 
 /// Pages of a channel, which can follow its name in a URL.
 const CHANNEL_TABS: &[&str] = &[
@@ -283,7 +283,7 @@ fn has_channel_host(url: &Url) -> bool {
 }
 
 /// The non-empty path segments, so extra and trailing slashes don't matter.
-fn path_segments(url: &Url) -> impl Iterator<Item = &str> {
+pub(super) fn path_segments(url: &Url) -> impl Iterator<Item = &str> {
     url.path().split('/').filter(|segment| !segment.is_empty())
 }
 

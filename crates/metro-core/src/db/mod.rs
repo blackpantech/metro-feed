@@ -1,6 +1,6 @@
 //! Database connectivity for Metro.
 //!
-//! - [`open`] opens a connection with the mandatory pragmas (WAL, busy
+//! - [`open()`] opens a connection with the mandatory pragmas (WAL, busy
 //!   timeout, foreign keys) but does not migrate it.
 //! - [`open_migrated`] is the frontend entry point: it creates the parent
 //!   directory if needed, opens the database and applies pending migrations,
@@ -14,12 +14,15 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    thread,
+    time::{Duration, Instant},
 };
 
-use rusqlite::Connection;
+use rusqlite::{Connection, ErrorCode};
 
 use crate::{MetroError, config::Config};
 
+pub(crate) mod clock;
 pub mod migrations;
 pub(crate) mod rows;
 
@@ -29,6 +32,12 @@ pub const DB_FILE_NAME: &str = "metro.db";
 /// What `SQLite` adds to the name of a database for the files it keeps next to
 /// it: the write-ahead log, its index, and the rollback journal.
 pub(crate) const SIDE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// How long a connection waits for a lock that another one holds.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Pause between two attempts to enable the write-ahead log.
+const WAL_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 /// Default database path: `<data dir>/metro.db`.
 ///
@@ -95,18 +104,48 @@ pub fn open_in_memory() -> Result<Connection, MetroError> {
     configure(Connection::open(":memory:")?)
 }
 
-/// Apply the settings every connection needs, listed on [`open`].
+/// Apply the settings every connection needs, listed on [`open()`].
 ///
 /// # Errors
 ///
 /// Returns an error if a setting is refused.
 fn configure(conn: Connection) -> Result<Connection, MetroError> {
-    // Ignored in memory, where there is no file to write ahead of.
-    conn.execute_batch("PRAGMA journal_mode = WAL")?;
     // In milliseconds.
-    conn.execute_batch("PRAGMA busy_timeout = 5000")?;
+    conn.execute_batch(&format!(
+        "PRAGMA busy_timeout = {}",
+        BUSY_TIMEOUT.as_millis()
+    ))?;
+    enable_wal(&conn)?;
     conn.execute_batch("PRAGMA foreign_keys = ON")?;
     Ok(conn)
+}
+
+/// Enable the write-ahead log. It is ignored in memory, where there is no file
+/// to write ahead of.
+///
+/// A new file is converted to this mode once, under an exclusive lock. When two
+/// processes create the same database together, `SQLite` refuses one of them at
+/// once, whatever the busy timeout: both read the file already, so waiting for
+/// each other could last forever. Trying again works, because a refused attempt
+/// releases the file.
+///
+/// # Errors
+///
+/// Returns an error if the mode is refused, or if the file is still locked
+/// after the busy timeout.
+fn enable_wal(conn: &Connection) -> Result<(), rusqlite::Error> {
+    let deadline = Instant::now() + BUSY_TIMEOUT;
+    loop {
+        match conn.execute_batch("PRAGMA journal_mode = WAL") {
+            Err(error)
+                if error.sqlite_error_code() == Some(ErrorCode::DatabaseBusy)
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(WAL_RETRY_DELAY);
+            }
+            result => return result,
+        }
+    }
 }
 
 #[cfg(all(test, feature = "test-utils"))]
@@ -153,12 +192,12 @@ mod tests {
         let path = dir.join("nested").join(DB_FILE_NAME);
 
         let conn = open_migrated(&path).unwrap();
-        assert_eq!(migrations::get_version(&conn).unwrap(), 1);
+        assert_eq!(migrations::get_version(&conn).unwrap(), 2);
         drop(conn);
 
         // Re-opening an already-migrated database is a no-op migration.
         let conn = open_migrated(&path).unwrap();
-        assert_eq!(migrations::get_version(&conn).unwrap(), 1);
+        assert_eq!(migrations::get_version(&conn).unwrap(), 2);
     }
 
     #[test]

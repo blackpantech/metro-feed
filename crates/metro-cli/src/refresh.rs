@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! metro refresh [<f-id>...] [--folder <name>] [--jobs <n>]
-//! metro view    <f-id> [--all|--unread] [--limit <n>]
+//! metro view    <f-id> [--unread] [--limit <n>]
 //! ```
 //!
 //! Both are thin adapters over `metro-core` ("two frontends, one core"):
@@ -55,13 +55,12 @@
 //!
 //! | Flags          | Read state | How many |
 //! |----------------|------------|----------|
-//! | (none)         | all        | the `DEFAULT_RECENT_LIMIT` (20) most recent |
-//! | `--all`        | all        | every entry |
-//! | `--unread`     | unread     | the 20 most recent unread |
-//! | `--limit <n>`  | (as above) | at most `n` (overrides the default and `--all`) |
+//! | (none)         | all        | every entry |
+//! | `--unread`     | unread     | every unread entry |
+//! | `--limit <n>`  | (as above) | at most the `n` most recent |
 //!
-//! `--all` and `--unread` are mutually exclusive (exit 2); `--limit 0` is a
-//! usage error (exit 2) and an unknown feed is not found (exit 3).
+//! `--limit 0` is a usage error (exit 2) and an unknown feed is not found
+//! (exit 3).
 //!
 //! Output: one entry per line, `id  published  read-state  title  url`
 //! (published as RFC 3339 UTC, `-` when the feed gave no date). With
@@ -79,9 +78,9 @@ use metro_core::{
         self, FeedFetcher, FeedOutcome, RefreshEvent, RefreshOptions, RefreshReport, RefreshTarget,
     },
     http::client::Fetcher,
-    models::{Entry, FeedId},
+    models::{Entry, FeedId, FolderKind},
     store::{
-        entries::{self, EntryFilter, EntryLimit, ReadFilter},
+        entries::{self, EntryFilter, ReadFilter},
         feeds,
     },
 };
@@ -117,13 +116,10 @@ pub struct ViewArgs {
     /// Feed whose entries to list (e.g. f12)
     #[arg(value_name = "FEED_ID")]
     pub id: FeedId,
-    /// List every entry instead of only the 20 most recent
-    #[arg(long, conflicts_with = "unread")]
-    pub all: bool,
     /// Only list unread entries
     #[arg(long)]
     pub unread: bool,
-    /// List at most N entries
+    /// List only the N most recent entries [default: no limit]
     #[arg(long, value_name = "N")]
     pub limit: Option<usize>,
 }
@@ -136,12 +132,10 @@ impl ViewArgs {
         } else {
             ReadFilter::Any
         };
-        let limit = match (self.limit, self.all) {
-            (Some(count), _) => EntryLimit::AtMost(count),
-            (None, true) => EntryLimit::Unlimited,
-            (None, false) => EntryLimit::Recent,
-        };
-        EntryFilter { read, limit }
+        EntryFilter {
+            read,
+            limit: self.limit.into(),
+        }
     }
 }
 
@@ -203,10 +197,8 @@ pub fn run_view(
 fn entry_columns(entry: &Entry) -> Vec<String> {
     vec![
         entry.id().to_string(),
-        entry
-            .published()
-            .map_or_else(|| "-".to_string(), output::format_timestamp),
-        if entry.is_read() { "read" } else { "unread" }.to_string(),
+        output::format_published(entry.published()),
+        output::read_state(entry.is_read()).to_string(),
         entry.title().to_string(),
         entry.url().to_string(),
     ]
@@ -222,7 +214,7 @@ fn refresh<F: FeedFetcher>(
 ) -> Result<(), MetroError> {
     // Resolve the folder before anything is fetched: an unknown folder
     // fails without network access.
-    let folder = folder_flag::find(conn, args.folder.as_deref())?;
+    let folder = folder_flag::find(conn, args.folder.as_deref(), FolderKind::Feeds)?;
     let target = match &folder {
         Some(folder) => RefreshTarget::Folder(folder.id()),
         None if args.ids.is_empty() => RefreshTarget::All,
@@ -417,7 +409,7 @@ fn summary_message(record: &RefreshRecord<'_>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use metro_core::feed_sync::FeedStatus;
+    use metro_core::{feed_sync::FeedStatus, store::entries::EntryLimit};
 
     use super::*;
     use crate::{Commands, command_line};
@@ -474,22 +466,16 @@ mod tests {
     #[test]
     fn test_parse_view_flags_map_to_filter() {
         let cases = [
-            (&["f1"][..], ReadFilter::Any, EntryLimit::Recent),
-            (&["f1", "--all"][..], ReadFilter::Any, EntryLimit::Unlimited),
+            (&["f1"][..], ReadFilter::Any, EntryLimit::Unlimited),
             (
                 &["f1", "--unread"][..],
                 ReadFilter::Unread,
-                EntryLimit::Recent,
+                EntryLimit::Unlimited,
             ),
             (
                 &["f1", "--limit", "10"][..],
                 ReadFilter::Any,
                 EntryLimit::AtMost(10),
-            ),
-            (
-                &["f1", "--all", "--limit", "3"][..],
-                ReadFilter::Any,
-                EntryLimit::AtMost(3),
             ),
             (
                 &["f1", "--unread", "--limit", "5"][..],
@@ -510,7 +496,7 @@ mod tests {
             &["view"][..],
             &["view", "12"][..],
             &["view", "e1"][..],
-            &["view", "f1", "--all", "--unread"][..],
+            &["view", "f1", "--all"][..],
             &["view", "f1", "--limit", "x"][..],
         ] {
             assert_eq!(command_line::parse_error_code(args), 2, "args {args:?}");
@@ -817,13 +803,8 @@ mod command_tests {
         );
     }
 
-    fn view_args(id: FeedId, all: bool, unread: bool, limit: Option<usize>) -> ViewArgs {
-        ViewArgs {
-            id,
-            all,
-            unread,
-            limit,
-        }
+    fn view_args(id: FeedId, unread: bool, limit: Option<usize>) -> ViewArgs {
+        ViewArgs { id, unread, limit }
     }
 
     #[test]
@@ -832,19 +813,14 @@ mod command_tests {
         let id = feed(&mut conn, "https://a.example.com/feed");
         let (_, result) = exec_refresh(&mut conn, OutputFormat::Json, &args(&[], None), None);
         assert!(result.is_ok(), "{result:?}");
-        // Mark the older entry read through SQL (`metro mark` is a later
-        // milestone).
+        // Through SQL, to choose the older entry by its title.
         conn.execute(
             "UPDATE entries SET is_read = 1 WHERE title = ?1",
             params!["Entry 2"],
         )
         .unwrap();
 
-        let out = exec_view(
-            &conn,
-            OutputFormat::Tabular,
-            &view_args(id, false, false, None),
-        );
+        let out = exec_view(&conn, OutputFormat::Tabular, &view_args(id, false, None));
         let rows: Vec<Vec<&str>> = out.lines().map(|l| l.split('\t').collect()).collect();
         assert_eq!(rows.len(), 2, "{out}");
         assert_eq!(rows[0][0], "e1");
@@ -855,22 +831,14 @@ mod command_tests {
         );
         assert_eq!(&rows[1][2..4], ["read", "Entry 2"]);
 
-        let out = exec_view(
-            &conn,
-            OutputFormat::Tabular,
-            &view_args(id, false, true, None),
-        );
+        let out = exec_view(&conn, OutputFormat::Tabular, &view_args(id, true, None));
         assert_eq!(out.lines().count(), 1);
         assert!(out.contains("Entry 1"), "{out}");
 
-        let out = exec_view(
-            &conn,
-            OutputFormat::Tabular,
-            &view_args(id, true, false, Some(1)),
-        );
+        let out = exec_view(&conn, OutputFormat::Tabular, &view_args(id, false, Some(1)));
         assert_eq!(out.lines().count(), 1);
 
-        let out = exec_view(&conn, OutputFormat::Json, &view_args(id, true, false, None));
+        let out = exec_view(&conn, OutputFormat::Json, &view_args(id, false, None));
         let lines: Vec<Value> = out
             .lines()
             .map(|line| serde_json::from_str(line).unwrap())
@@ -882,6 +850,35 @@ mod command_tests {
         assert_eq!(lines[1]["is_read"], true);
     }
 
+    /// No flag and `--unread` print every matching row, and `--limit` cuts the
+    /// list to the newest ones.
+    #[test]
+    fn test_view_prints_every_matching_entry_unless_limited() {
+        let mut conn = test_utils::test_conn();
+        let id = feed(&mut conn, "https://a.example.com/feed");
+        // The ten newest of the 40 entries are read.
+        for n in 1..=40 {
+            conn.execute(
+                "INSERT INTO entries (feed_id, guid, url, title, published, is_read) \
+                 VALUES (?1, ?2, 'u', 'T', ?3, ?4)",
+                params![id.inner(), format!("g{n}"), n, n > 30],
+            )
+            .unwrap();
+        }
+
+        for (unread, limit, count, newest) in [
+            (false, None, 40, "e40"),
+            (true, None, 30, "e30"),
+            (false, Some(10), 10, "e40"),
+            (true, Some(5), 5, "e30"),
+        ] {
+            let args = view_args(id, unread, limit);
+            let out = exec_view(&conn, OutputFormat::Tabular, &args);
+            assert_eq!(out.lines().count(), count, "{args:?}: {out}");
+            assert!(out.starts_with(&format!("{newest}\t")), "{args:?}: {out}");
+        }
+    }
+
     #[test]
     fn test_view_undated_entry_and_errors() {
         let mut conn = test_utils::test_conn();
@@ -891,23 +888,14 @@ mod command_tests {
             params![id.inner()],
         )
         .unwrap();
-        let out = exec_view(
-            &conn,
-            OutputFormat::Tabular,
-            &view_args(id, false, false, None),
-        );
+        let out = exec_view(&conn, OutputFormat::Tabular, &view_args(id, false, None));
         assert_eq!(out, "e1\t-\tunread\tT\tu\n");
 
         let mut buf = Vec::new();
         let mut output = Output::new(&mut buf, OutputFormat::Human);
-        let err = run_view(
-            &view_args(FeedId(9), false, false, None),
-            &conn,
-            &mut output,
-        )
-        .unwrap_err();
+        let err = run_view(&view_args(FeedId(9), false, None), &conn, &mut output).unwrap_err();
         assert_eq!(err.exit_code(), 3);
-        let err = run_view(&view_args(id, false, false, Some(0)), &conn, &mut output).unwrap_err();
+        let err = run_view(&view_args(id, false, Some(0)), &conn, &mut output).unwrap_err();
         assert_eq!(err.exit_code(), 2);
         assert_eq!(buf, b"");
     }

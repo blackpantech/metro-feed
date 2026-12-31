@@ -1,10 +1,16 @@
-//! Databases in memory, and what tests read from them.
+//! Databases for tests, and what tests read from them.
+
+use std::path::Path;
 
 use rusqlite::{Connection, params};
 
 use crate::{
-    db::{self, migrations},
-    models::{FeedId, FeedKind, FolderKind},
+    db::{
+        self,
+        migrations::{self, V001},
+        rows,
+    },
+    models::{FeedId, FeedKind, FolderId, FolderKind, SavedItemId},
     store::{feeds, folders},
     youtube::samples::{CHANNEL_FEED, LEGACY_CHANNEL_FEED},
 };
@@ -18,6 +24,21 @@ use crate::{
 pub fn test_conn() -> Connection {
     let mut conn = db::open_in_memory().unwrap();
     migrations::run_migrations(&mut conn).unwrap();
+    conn
+}
+
+/// Create the database file `path` as Metro 0.1.0 and 0.2.0 leave it: at
+/// version 1 of the schema, without saved items. It holds no row.
+///
+/// The connection does not upgrade it. [`db::open_migrated`] does.
+///
+/// # Panics
+///
+/// If the database cannot be created, which fails the test.
+#[must_use]
+pub fn open_version_1(path: &Path) -> Connection {
+    let mut conn = db::open(path).unwrap();
+    migrations::apply(&mut conn, &V001).unwrap();
     conn
 }
 
@@ -35,6 +56,27 @@ pub fn insert_legacy_channel_feed(conn: &mut Connection) -> FeedId {
     )
     .unwrap();
     id
+}
+
+/// Put an unread article without a copy in a saved folder with direct SQL, for
+/// the tests that need an item but not the flow that saves a link. Each call
+/// inserts another link and returns the ID of its item.
+///
+/// # Panics
+///
+/// If the database cannot be written, which fails the test.
+pub fn insert_saved_item(conn: &Connection, folder_id: FolderId, is_archived: bool) -> SavedItemId {
+    let url = format!(
+        "https://example.com/saved/{}",
+        row_count(conn, "saved_items")
+    );
+    conn.execute(
+        "INSERT INTO saved_items (url_key, url, title, kind, folder_id, is_archived, saved_at)
+         VALUES (?1, ?1, 'Saved article', 'article', ?2, ?3, 1700000000)",
+        params![url, folder_id.inner(), is_archived],
+    )
+    .unwrap();
+    rows::saved_item_id_from_row_id(conn.last_insert_rowid()).unwrap()
 }
 
 /// Count rows in a table.
@@ -104,6 +146,6 @@ mod tests {
 
     #[test]
     fn test_conn_is_migrated() {
-        assert_eq!(migrations::get_version(&test_conn()).unwrap(), 1);
+        assert_eq!(migrations::get_version(&test_conn()).unwrap(), 2);
     }
 }

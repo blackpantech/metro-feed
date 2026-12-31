@@ -144,6 +144,12 @@ rules:
 operations:
   apply:
     guidance:
-      - Unless explicitly said, do not work on more than one task section at a time and stop after every section to keep context small and manageable.
+      - >-
+        In Claude Code, implement tasks through the "implement-change" skill
+        (`.claude/skills/implement-change/SKILL.md`) instead of writing the code
+        directly: it replaces the implementation loop, with one developer and one
+        reviewer sub-agent per task section. The sub-agents themselves ignore this
+        entry.
+      - Work on one task section at a time and stop after every section to keep context small and manageable, unless the user says "full send".
       - Annotate unused code with `#[cfg_attr(not(test),expect(dead_code, reason = "..."))]`.
       - Finish the development of each commit by running the "validations-suite" skill.

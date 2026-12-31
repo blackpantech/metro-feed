@@ -40,6 +40,10 @@
 //! without a second request. [`Fetcher::fetch`] is built on the same request
 //! path, so both apply identical limits, status mapping, and parsing.
 //!
+//! `Fetcher::get_checked` is the same request for a caller that only wants some
+//! types of document: it can refuse a successful response from its headers,
+//! before the body is downloaded. It can also send extra headers.
+//!
 //! # Status-preserving requests
 //!
 //! [`Fetcher::get_with`] is for callers that give a status their own meaning,
@@ -321,7 +325,7 @@ impl Fetcher {
             headers.push(("If-Modified-Since", value));
         }
 
-        match self.request_document(url, &headers)? {
+        match self.request_document(url, &headers, |_, _| Ok(()))? {
             RawResponse::NotModified {
                 etag: response_etag,
                 last_modified: response_last_modified,
@@ -350,7 +354,26 @@ impl Fetcher {
     ///   redirects, oversized bodies, or any non-success status (a `304` to
     ///   this unconditional request included).
     pub fn get(&self, url: &str) -> Result<FetchedDocument, MetroError> {
-        match self.request_document(url, &[])? {
+        self.get_checked(url, &[], |_, _| Ok(()))
+    }
+
+    /// [`Fetcher::get`] with extra `headers` (name, value), and a `check` of
+    /// the response before its body is downloaded.
+    ///
+    /// `check` receives the final URL and the `Content-Type` of a `2xx`
+    /// response, as in [`FetchedDocument`]. It is not called for any other
+    /// status, which stays the error of [`Fetcher::get`].
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Fetcher::get`], and the error of `check`.
+    pub(crate) fn get_checked(
+        &self,
+        url: &str,
+        headers: &[(&str, &str)],
+        check: impl FnOnce(&str, Option<&str>) -> Result<(), MetroError>,
+    ) -> Result<FetchedDocument, MetroError> {
+        match self.request_document(url, headers, check)? {
             RawResponse::Document(document) => Ok(document),
             RawResponse::NotModified { .. } => Err(MetroError::Network(format!(
                 "failed to fetch {}: server returned HTTP 304 to an unconditional request",
@@ -383,18 +406,21 @@ impl Fetcher {
         })
     }
 
-    /// Send one GET, map its status, and download the body of a `2xx` answer.
+    /// Send one GET, map its status, and download the body of a `2xx` answer
+    /// that passes `check` (see [`Fetcher::get_checked`]).
     ///
     /// The body of any other answer is not read.
     ///
     /// # Errors
     ///
     /// [`MetroError::Usage`] for an invalid URL, [`MetroError::Network`] for
-    /// transport failures, limits, and non-success statuses other than 304.
+    /// transport failures, limits, and non-success statuses other than 304,
+    /// and the error of `check`.
     fn request_document(
         &self,
         url: &str,
         headers: &[(&str, &str)],
+        check: impl FnOnce(&str, Option<&str>) -> Result<(), MetroError>,
     ) -> Result<RawResponse, MetroError> {
         let (target, mut response) = self.request(url, headers)?;
 
@@ -410,16 +436,18 @@ impl Fetcher {
         }
 
         if !response.status().is_success() {
-            return Err(MetroError::Network(format!(
-                "failed to fetch {target}: server returned HTTP {status}"
-            )));
+            return Err(status_error(target.as_str(), status));
         }
 
+        // Relative links in the document resolve against the final URL, which
+        // differs from the requested one after a redirect.
+        let final_url = response.get_uri().to_string();
+        let content_type = header_value(&response, "content-type");
+        check(&final_url, content_type.as_deref())?;
+
         Ok(RawResponse::Document(FetchedDocument {
-            // Relative links in the document resolve against the final URL,
-            // which differs from the requested one after a redirect.
-            final_url: response.get_uri().to_string(),
-            content_type: header_value(&response, "content-type"),
+            final_url,
+            content_type,
             etag,
             last_modified,
             body: self.read_body(&target, &mut response)?,
@@ -471,6 +499,17 @@ impl Fetcher {
             .read_to_vec()
             .map_err(|error| network_error(target.as_str(), &error))
     }
+}
+
+/// The error of a request for `url` answered with a `status` that means a
+/// failure.
+///
+/// For the callers of [`Fetcher::get_with`] too, once they have handled the
+/// statuses that have a meaning of their own.
+pub(super) fn status_error(url: &str, status: u16) -> MetroError {
+    MetroError::Network(format!(
+        "failed to fetch {url}: server returned HTTP {status}"
+    ))
 }
 
 /// Map a `ureq` failure to a network error with request context.

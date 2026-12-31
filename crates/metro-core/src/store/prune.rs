@@ -5,7 +5,8 @@
 //! window is not read from the config file yet (config wiring is planned for
 //! M4); callers pass it explicitly and [`DEFAULT_WINDOW_DAYS`] is the
 //! documented default. [`crate::feed_sync::refresh_feeds`] runs pruning after
-//! every refresh (pruning spec: "Pruning runs after refresh").
+//! every refresh (pruning spec: "Pruning runs after refresh"), then removes the
+//! expired copies of saved items ([`crate::store::content`]).
 //!
 //! # Which date decides an entry's age
 //!
@@ -52,8 +53,14 @@
 //! - **Unread entries are not exempt** (product spec decision 7; pruning
 //!   spec): they are deleted like read ones. The "warn before expiry" hint
 //!   and `prune --dry-run` are deferred to M4.
-//! - **Saved items are never touched**: they are independent snapshots in
-//!   their own table (M3), so a `DELETE FROM entries` cannot affect them.
+//! - **Saved items are never removed**: they are independent snapshots in
+//!   their own table, with copies of their own. Only the link of an item to its
+//!   source entry is cleared when the entry goes. The copies of saved items
+//!   have another duration and another start than entries, so
+//!   [`crate::store::content`] removes the expired ones, and they are not
+//!   counted as pruned.
+//! - **The copy of an entry goes with it**, by cascade. It never delays the
+//!   pruning of the entry.
 //!
 //! # Atomicity
 //!
@@ -157,16 +164,23 @@ impl EntryWindow {
 /// It also validates the window, so the refresh pipeline calls it before
 /// fetching anything and an invalid window fails fast.
 ///
-/// Saturating arithmetic keeps absurd inputs from overflowing: the result
-/// simply moves towards `i64::MIN`, which prunes (and skips) nothing.
-///
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if `window_days` is `0`.
 fn window_cutoff(window_days: u32, now: i64) -> Result<i64, MetroError> {
     validate_window(window_days)?;
-    let window_seconds = i64::from(window_days).saturating_mul(SECONDS_PER_DAY);
-    Ok(now.saturating_sub(window_seconds))
+    Ok(days_before(window_days, now))
+}
+
+/// The time `days` days before `now`, both in Unix seconds.
+///
+/// Shared with [`crate::store::content`], whose copies have a duration of their
+/// own.
+///
+/// Saturating arithmetic keeps absurd inputs from overflowing: the result
+/// simply moves towards `i64::MIN`, before which there is nothing to delete.
+pub(super) fn days_before(days: u32, now: i64) -> i64 {
+    now.saturating_sub(i64::from(days).saturating_mul(SECONDS_PER_DAY))
 }
 
 /// Whether an entry with this effective date (Unix seconds) lies outside

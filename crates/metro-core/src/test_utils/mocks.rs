@@ -1,6 +1,7 @@
-//! Stand-ins for the network, answering from a closure.
+//! Stand-ins for the network, answering from a closure, and for the browser.
 
 use std::{
+    io::{self, ErrorKind},
     sync::{
         Mutex,
         atomic::{AtomicUsize, Ordering},
@@ -9,10 +10,18 @@ use std::{
     time::Duration,
 };
 
+use ::url::Url;
+
 use crate::{
     MetroError,
+    browser::Browser,
     feed_sync::FeedFetcher,
-    http::{client::FetchResult, youtube::ChannelResolver},
+    http::{
+        client::FetchResult,
+        page::{Page, PageFetcher},
+        video_title::VideoTitles,
+        youtube::ChannelResolver,
+    },
     youtube::{self, ChannelId, ChannelPage},
 };
 
@@ -159,6 +168,130 @@ where
     }
 }
 
+/// A page fetcher answering from a closure and recording the requested URLs.
+pub struct MockPages<R> {
+    respond: R,
+    urls: Mutex<Vec<String>>,
+}
+
+impl<R> MockPages<R>
+where
+    R: Fn(&str) -> Result<Page, MetroError>,
+{
+    /// Build a mock answering every request with `respond(url)`.
+    pub fn new(respond: R) -> Self {
+        Self {
+            respond,
+            urls: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The URLs requested, in call order, those of failed requests included.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn urls(&self) -> Vec<String> {
+        self.urls.lock().unwrap().clone()
+    }
+}
+
+impl<R> PageFetcher for MockPages<R>
+where
+    R: Fn(&str) -> Result<Page, MetroError>,
+{
+    fn fetch(&self, url: &str) -> Result<Page, MetroError> {
+        self.urls.lock().unwrap().push(url.to_string());
+        (self.respond)(url)
+    }
+}
+
+/// A source of video titles answering from a closure and recording the URLs of
+/// the videos.
+pub struct MockVideoTitles<R> {
+    respond: R,
+    urls: Mutex<Vec<String>>,
+}
+
+impl<R> MockVideoTitles<R>
+where
+    R: Fn(&str) -> Result<String, MetroError>,
+{
+    /// Build a mock answering every question with `respond(video_url)`.
+    pub fn new(respond: R) -> Self {
+        Self {
+            respond,
+            urls: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The URLs of the videos asked for, in call order, those of failures
+    /// included.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn urls(&self) -> Vec<String> {
+        self.urls.lock().unwrap().clone()
+    }
+}
+
+impl<R> VideoTitles for MockVideoTitles<R>
+where
+    R: Fn(&str) -> Result<String, MetroError>,
+{
+    fn title(&self, video_url: &str) -> Result<String, MetroError> {
+        self.urls.lock().unwrap().push(video_url.to_string());
+        (self.respond)(video_url)
+    }
+}
+
+/// A browser that opens nothing and records the URLs it is given.
+#[derive(Debug, Default)]
+pub struct MockBrowser {
+    missing: bool,
+    urls: Mutex<Vec<String>>,
+}
+
+impl MockBrowser {
+    /// Reason given by a browser built with [`MockBrowser::missing`].
+    pub const MISSING: &str = "no browser in this test";
+
+    /// Build a browser that opens every URL.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Build a browser that can never be launched, as on a remote session.
+    #[must_use]
+    pub fn missing() -> Self {
+        Self {
+            missing: true,
+            ..Self::default()
+        }
+    }
+
+    /// The URLs received, in call order, those of failed launches included.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn urls(&self) -> Vec<String> {
+        self.urls.lock().unwrap().clone()
+    }
+}
+
+impl Browser for MockBrowser {
+    fn open(&self, url: &Url) -> io::Result<()> {
+        self.urls.lock().unwrap().push(url.to_string());
+        if self.missing {
+            return Err(io::Error::new(ErrorKind::NotFound, Self::MISSING));
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,5 +313,47 @@ mod tests {
         assert_eq!(found.as_str(), "UCmetroFixtureChannel001");
         assert!(matches!(missing, Err(MetroError::NotFound(_))));
         assert_eq!(resolver.calls(), ["/@foo", "/user/bar"]);
+    }
+
+    #[test]
+    fn test_mock_pages_records_urls_and_answers() {
+        let page = Page {
+            final_url: "https://blog.example.com/post".to_string(),
+            html: "<p>Text</p>".to_string(),
+        };
+        let pages = MockPages::new(|url| match url {
+            "https://blog.example.com/p1" => Ok(page.clone()),
+            _ => Err(MetroError::Network("no network in this test".to_string())),
+        });
+
+        let found = pages.fetch("https://blog.example.com/p1");
+        let failed = pages.fetch("https://blog.example.com/p2");
+
+        assert_eq!(found.unwrap(), page);
+        assert!(matches!(failed, Err(MetroError::Network(_))));
+        assert_eq!(
+            pages.urls(),
+            ["https://blog.example.com/p1", "https://blog.example.com/p2"]
+        );
+    }
+
+    #[test]
+    fn test_mock_video_titles_records_urls_and_answers() {
+        let known = "https://www.youtube.com/watch?v=abcdefghijk";
+        let unknown = "https://www.youtube.com/watch?v=kjihgfedcba";
+        let titles = MockVideoTitles::new(|url| {
+            if url == known {
+                Ok("A video".to_string())
+            } else {
+                Err(MetroError::NotFound("gone".to_string()))
+            }
+        });
+
+        let found = titles.title(known);
+        let missing = titles.title(unknown);
+
+        assert_eq!(found.unwrap(), "A video");
+        assert!(matches!(missing, Err(MetroError::NotFound(_))));
+        assert_eq!(titles.urls(), [known, unknown]);
     }
 }

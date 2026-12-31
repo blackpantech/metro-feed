@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-package.version = "0.2.0"
+package.version = "0.3.0"
 package.edition = "2024"
 # Shared crates.io metadata, inherited by every crate via `*.workspace = true`.
 package.license = "Apache-2.0"
@@ -20,9 +20,9 @@ members = [
 # crates. The `=` pin is deliberate: the four crates always ship together, so
 # it must equal `package.version` above. Bump all three alongside it (Cargo
 # refuses to build if they disagree, so a missed bump cannot slip through).
-metro-core = { path = "crates/metro-core", version = "=0.2.0" }
-metro-cli = { path = "crates/metro-cli", version = "=0.2.0" }
-metro-tui = { path = "crates/metro-tui", version = "=0.2.0" }
+metro-core = { path = "crates/metro-core", version = "=0.3.0" }
+metro-cli = { path = "crates/metro-cli", version = "=0.3.0" }
+metro-tui = { path = "crates/metro-tui", version = "=0.3.0" }
 clap = { version = "4.5", features = ["derive"] }
 rusqlite = { version = "0.44", features = ["bundled", "fallible_uint"] }
 serde = { version = "1.0", features = ["derive"] }
@@ -36,7 +36,26 @@ feed-rs = "3.1"
 quick-xml = "0.42"
 csv = "1"
 scraper = "0.29"
+# 5.4.5 is the first version with `that_detached_with_timeout`.
+open = "5.4.5"
 url = "2.5"
+# Already compiled through `url`, with these same features.
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+# Already compiled through `quick-xml`.
+encoding_rs = "0.8"
+dom_smoothie = "0.20"
+# Already compiled through `dom_smoothie`, which is given a `Document` of this
+# crate: both must use the same version of it.
+dom_query = "0.30"
+# Already compiled through `scraper` and `dom_query`. It fills a `Document`, so
+# it must be the version that `dom_query` uses.
+html5ever = "0.40"
+# Lays out the text of an article. It is given a tree built with `html5ever`,
+# so both must use the same version of it.
+html2text = { version = "0.17.5", default-features = false }
+# Already compiled through `html2text`, which measures text with it.
+unicode-width = "0.2"
+terminal_size = "0.4"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

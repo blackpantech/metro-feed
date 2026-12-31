@@ -86,12 +86,12 @@
 //! is missing), `is_read = 0`, and an empty `url` / `title` when the feed
 //! omits them (both columns are `NOT NULL`).
 
-use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 
 use crate::{
     MetroError,
+    db::clock,
     feed_sync::{backoff, dedup},
     http::client::{FetchResult, FetchStatus},
     models::{FeedId, FeedKind, FolderId},
@@ -146,11 +146,6 @@ pub(crate) struct InsertedFeed {
     /// Entries inserted with it (after deduplication, without the
     /// out-of-window ones).
     pub(crate) new_entries: usize,
-}
-
-/// Current time as Unix seconds, the unit of every timestamp column.
-pub(crate) fn now_unix() -> i64 {
-    Timestamp::now().as_second()
 }
 
 /// Compute the metadata a newly fetched feed is stored with.
@@ -263,7 +258,7 @@ pub(crate) fn store_refresh_success(
     // The cutoff is the same for the whole refresh, but each feed is stamped
     // with the time it is stored.
     let window = EntryWindow {
-        now: now_unix(),
+        now: clock::now_unix(),
         cutoff,
     };
     let new_entries = apply_fetch_success(&tx, feed_id, feed_url, result, title_candidate, window)?;
@@ -436,7 +431,7 @@ pub(crate) fn store_refresh_failure(
     feed_id: FeedId,
     message: &str,
 ) -> Result<(), MetroError> {
-    let now = now_unix();
+    let now = clock::now_unix();
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     let previous: Option<Option<i64>> = tx
