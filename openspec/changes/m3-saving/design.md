@@ -254,7 +254,7 @@ The copy and the read state are written in one transaction after the request. Th
 - [The page changes or becomes a paywall page that still looks like an article] → `--refresh` would replace a good copy with it. Not detectable in general; documented in the command's help.
 - [A new write forgets the expiry rule] → One statement sets it from the state of the item, and a test goes through every command that changes it.
 - [oEmbed refuses the videos that forbid embedding, or becomes unavailable] → The link is saved in every case. After a refusal (401) the title comes from the watch page; otherwise the URL is the title, with the reason.
-- [Copies make the database grow] → Those of saved items are on request and expire, and those of entries exist only for what was read and go with the 30-day window. The size per article is recorded in section 14.
+- [Copies make the database grow] → Those of saved items are on request and expire, and those of entries exist only for what was read and go with the 30-day window. The size per article was measured on 2026-12-31 by the test of the exit criterion: 1,846 bytes for the copy of `test-fixtures/reading/blog-post.html`, a page of 3,355 bytes. It is a short synthetic page, so real articles are larger.
 - [A saved Wikipedia article cannot be read offline] → Decided with the user; its link and title are kept.
 - [An entry read late in its window loses its copy soon after] → Accepted by the user; `save --cache` keeps the article.
 

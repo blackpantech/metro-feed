@@ -48,6 +48,33 @@ The system SHALL expose `metro folders remove <name> [--kind feeds|saved]` to de
 - **WHEN** `metro folders remove Later --kind saved` is run on a folder with a saved or archived item
 - **THEN** the command fails with exit code 1 and an error indicating the folder is not empty
 
+### Requirement: `read` command
+The system SHALL expose `metro read <e-id|s-id> [--refresh] [--raw] [--width <n>] [--no-mark]` to print the article of an entry or of a saved item, or open it in the browser when it is on a video site or on Wikipedia (see article-reading and link-opening). `--refresh` fetches the page again instead of using the copy (see "Copies in `read`"). `--raw` prints the whole page. Without `--width`, the text SHALL be as wide as the terminal, from 20 to 100 columns, and 80 columns wide when stdout is not a terminal. A width below 20 SHALL be a usage error. `--no-mark` leaves the read state unchanged.
+
+#### Scenario: Read an article
+- **WHEN** `metro read e12` is run
+- **THEN** the title, the feed, the author, the date and the URL are printed, then the text, then the numbered links, and the command exits with code 0
+
+#### Scenario: Text from the feed
+- **WHEN** `metro read e12` is run on an entry without a copy, and the page is unavailable but the feed provided text
+- **THEN** a note before the text says that it comes from the feed and why, and the command exits with code 0
+
+#### Scenario: Unavailable article
+- **WHEN** `metro read e12` is run without network access on an entry without a copy, and the feed provided no text
+- **THEN** the command exits with code 4
+
+#### Scenario: Read a video
+- **WHEN** `metro read e12` is run on an entry of a YouTube feed
+- **THEN** the browser opens the video, a status line names it, and the command exits with code 0
+
+#### Scenario: Invalid width
+- **WHEN** `metro read e12 --width 10` is run
+- **THEN** the command exits with code 2 and creates no database
+
+#### Scenario: Unknown entry
+- **WHEN** `metro read e999` is run and e999 does not exist
+- **THEN** the command exits with code 3
+
 ### Requirement: `read` output
 The text of `metro read` SHALL keep its line breaks, in a terminal and when piped, and SHALL hold no other control character, except the tab after each label of the header when piped. With `--json`, one object SHALL be printed with `id`, `title`, `url`, `feed_title`, `author`, `published`, `source` (`page`, `copy` or `feed`), `copied_at`, `fallback_reason`, `text` and `links`. When the browser was opened instead, the object SHALL be that of `metro open`.
 
@@ -104,7 +131,7 @@ The system SHALL expose `metro save <url|e-id> [--folder <name>] [--title <t>] [
 - **THEN** the command exits with code 2 and creates no database
 
 ### Requirement: `save` on a duplicate
-Saving a link that is already saved SHALL exit with code 0 and SHALL say that it is already saved, with its ID, folder, read state and archived state, and whether it was moved, renamed or given a copy. With `--json`, the object SHALL hold the item, `duplicate`, `moved`, `renamed`, `cached` and `fetch_error`, for a new item as well.
+Saving a link that is already saved SHALL exit with code 0, or with code 5 when the copy asked for could not be made, and SHALL say that it is already saved, with its ID, folder, read state and archived state, and whether it was moved, renamed or given a copy. With `--json`, the object SHALL hold the item, `duplicate`, `moved`, `renamed`, `cached` and `fetch_error`, for a new item as well.
 
 #### Scenario: Already saved
 - **WHEN** `metro save https://example.com/post` is run twice

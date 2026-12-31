@@ -53,3 +53,18 @@ When the page of an entry cannot be fetched, is not HTML, or holds no article, a
 #### Scenario: Script-driven page
 - **WHEN** the page only holds a loading message or a menu, and the feed provided text
 - **THEN** the feed's text is shown, and the reason says that the page holds no readable article
+
+### Requirement: Unreadable entry
+When neither the page nor the feed gives any text, and the entry has no copy (see content-cache), reading SHALL fail with the error of the page (network error for a failed request, generic error for a page without an article or a link that is not an absolute `http` or `https` URL) and SHALL suggest opening the entry in the browser, except for such a link. An entry with neither a link nor any text SHALL be a generic error.
+
+#### Scenario: Offline without feed text
+- **WHEN** an entry without content or summary is read without network access
+- **THEN** a network error suggests `metro open` with the entry's ID
+
+#### Scenario: Page without an article
+- **WHEN** the page is only a script-driven shell and the feed provided no text
+- **THEN** a generic error says that the page holds no readable article
+
+#### Scenario: Link that is not a web address
+- **WHEN** an entry whose link is `file:///etc/passwd` is read and the feed provided no text
+- **THEN** a generic error says that the link is not a web address, without suggesting `metro open`, and nothing is requested

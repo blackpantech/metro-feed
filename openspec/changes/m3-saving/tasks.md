@@ -164,9 +164,9 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `openspec validate m3-saving --strict`.
 - **Done when**: the documents agree with the code.
 
-- [ ] 15.1 Compare every scenario with the tests and amend the deltas where the code legitimately differs. Verify the strict validation
-- [ ] 15.2 Update the product spec: decisions 5 (opt-in copies of saved items, automatic copies of read entries) and 12 (freeze rule), §5 (copies of saved items on request, of entries when read), §6 Saving and Reading, §7 (`--cache`, `--refresh`, `--kind`), §10 (M3 exit criterion, `--keep-entries` in M3.5). Verify by reading them against the delta specs
-- [ ] 15.3 Update `README.md` (commands, status, roadmap) and `CLAUDE.md` (schema freeze rule, new modules, expiry rule, test targets). Verify that the commands and paths they name exist
+- [x] 15.1 Compare every scenario with the tests and amend the deltas where the code legitimately differs. Verify the strict validation
+- [x] 15.2 Update the product spec: decisions 5 (opt-in copies of saved items, automatic copies of read entries) and 12 (freeze rule), §5 (copies of saved items on request, of entries when read), §6 Saving and Reading, §7 (`--cache`, `--refresh`, `--kind`), §10 (M3 exit criterion, `--keep-entries` in M3.5). Verify by reading them against the delta specs
+- [x] 15.3 Update `README.md` (commands, status, roadmap) and `CLAUDE.md` (schema freeze rule, new modules, expiry rule, test targets). Verify that the commands and paths they name exist
 
 ## 16. Integrated verification (no commit)
 

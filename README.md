@@ -52,7 +52,7 @@ metro feeds remove f12                                    # unsubscribes and del
 metro folders list
 metro folders add tech
 metro folders rename tech dev
-metro folders remove dev                                  # refuses non-empty folders and Unsorted
+metro folders remove dev                                  # refuses non-empty folders, Unsorted and Saved
 
 # Refresh and list
 metro refresh                                             # every feed, in parallel (cron-friendly)
@@ -89,7 +89,7 @@ Prefer `-o`: it replaces the file only once the export is complete. In Windows P
 
 An import recognizes the format by the content of the file (or takes `--format opml|newpipe|takeout`) and fetches every new feed, so recent entries are there at once. The titles of the file are kept. Feeds you already follow are skipped. Feeds that cannot be fetched are reported and not added: run the same import again to retry them.
 
-### Available now (M3, first part: reading)
+### Available now (M3)
 
 ```sh
 # Read
@@ -98,6 +98,7 @@ metro list unread --folder tech --sort title --limit 20   # the 20 newest of a f
 metro read e4031                                          # the article as text, with its links
 metro read e4031 --raw                                    # the whole page, when the article is not the right part
 metro read e4031 --width 60 --no-mark                     # 60 columns wide, and the entry stays unread
+metro read e4031 --refresh                                # download the page again, and replace the copy
 metro open e4031                                          # in your default browser
 metro open f12                                            # the site of a feed
 
@@ -105,17 +106,39 @@ metro open f12                                            # the site of a feed
 metro mark read e4031 e4032                               # by ID
 metro mark unread --feed f12                              # a whole feed
 metro mark read --folder tech                             # a whole folder
-metro mark read --all                                     # everything
+metro mark read --all                                     # every feed entry, but no saved item
+
+# Save a link to read or watch it later
+metro save https://example.com/article                    # the link and its title, in the folder Saved
+metro save https://example.com/article --cache            # with a copy of the article, to read it offline
+metro save e4031 --cache                                  # the link of a feed entry, with its article
+metro folders add later --kind saved                      # a folder for saved items
+metro save https://youtu.be/jNQXAC9IVRw --folder later    # a video, in this folder
+metro save https://example.com/article --title "To read"  # already saved: renames it
+
+# Sort what you saved
+metro list                                                # the saved items, last saved first
+metro list saved --folder later --sort title              # one folder, by title
+metro read s88                                            # `read`, `open` and `mark` take saved items too
+metro mark unread --folder later --kind saved             # --kind when a feed folder has the same name
+metro move s88 s89 --folder later
+metro archive s88                                         # out of the list, and its copy is kept for good
+metro list archived
+metro unarchive s88
+metro rm s88                                              # removes the item and its copy
 ```
 
-`metro read` and `metro open` mark the entry read, unless you add `--no-mark`. When the page of an entry is unavailable or holds no article, `metro read` shows the text of the feed, if there is one, and says why. With `--raw`, it never does: the command fails instead. YouTube and Wikipedia entries open in your browser instead. Articles are not kept yet: each reading downloads the page again.
+`metro read` and `metro open` mark the entry or the saved item read, unless you add `--no-mark`. When the page of an entry is unavailable or holds no article, and the entry has no copy, `metro read` shows the text of the feed, if there is one, and says why. With `--raw`, it never does: the command fails instead. YouTube and Wikipedia links open in your browser instead.
 
-IDs carry a type prefix (`fo3` folder, `f12` feed, `e4031` entry), so a folder ID is never mistaken for a feed ID. Exit codes are stable for scripts: `0` ok, `1` error, `2` usage, `3` not found, `4` network, `5` partial success (e.g. some feeds failed to refresh or to import).
+**Offline copies.** Reading a feed entry keeps a copy of its article, so reading it again needs no network. When `--refresh` fails, the old copy is shown, with the reason. The copy of an entry is removed with it, after 30 days or with its feed. A saved item only has a copy if you ask for one with `--cache`: it is kept while the item is unread, for 90 days once it is read, and for good while it is archived. Only the copy expires, never the item. To keep the article of a feed entry, save it with `--cache`. YouTube and Wikipedia links never have a copy.
+
+Saving a link twice creates nothing: `metro save` tells you where the item is, moves it with `--folder`, renames it with `--title`, and adds a copy with `--cache`. When the page is unavailable, the link is saved all the same.
+
+IDs carry a type prefix (`fo3` folder, `f12` feed, `e4031` entry, `s88` saved item), so a folder ID is never mistaken for a feed ID. Exit codes are stable for scripts: `0` ok, `1` error, `2` usage, `3` not found, `4` network, `5` partial success (e.g. some feeds failed to refresh or to import, or a link was saved without the copy you asked for).
 
 ### Coming next
 
 ```sh
-metro save https://example.com/article --folder tech # save a link to read later
 metro search "rust async"
 metro                                                # the TUI (later milestone)
 ```
@@ -144,6 +167,6 @@ Sync with other services (Linkding, Linkwarden, Inoreader...) is planned after v
 
 ✅ **M2 complete.** YouTube channels by handle, URL or ID, `import` of OPML, NewPipe and Google Takeout subscription lists (idempotent, with `--dry-run` and a report of what was added, skipped and failed), and OPML `export`. A whole subscription list moves in one command.
 
-🚧 **M3 in progress.** Reading is done: `read` prints the article of an entry in the terminal, `open` shows it in the browser, `mark` changes what is read, and `list unread` brings the unread entries of every feed together.
+✅ **M3 complete.** Reading: `read` prints an article in the terminal, `open` shows it in the browser, `mark` changes what is read, and `list unread` brings the unread entries of every feed together. Saving: `save` keeps links and feed entries in a queue sorted into folders, with `list`, `move`, `archive` and `rm`. Articles can be read again offline, from the copies of the entries you read and of the items you save with `--cache`.
 
-**Next:** saving links to read later, and keeping copies of articles for offline reading.
+**Next:** the remaining feed and folder options (M3.5), then full-text search (M4).
