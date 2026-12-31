@@ -7,11 +7,11 @@
 //!
 //! - [`db`]: how we connect (open, pragmas, migrations, row decoders).
 //! - [`store`]: what we persist and the rules on it (folders, feeds, entries,
-//!   pruning).
+//!   saved items, pruning).
 //! - [`http`]: how we talk to the network (the fetch client, autodiscovery,
 //!   web pages, `YouTube` channel resolution).
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
-//! - [`url`]: feed URL normalization, with no I/O.
+//! - [`url`]: URL normalization, with no I/O.
 //! - `html` (private): reading the elements of a page and their attributes, for
 //!   autodiscovery and `YouTube` channel pages, and decoding the bytes of a
 //!   page, with no I/O.

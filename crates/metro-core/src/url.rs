@@ -1,8 +1,9 @@
-//! Feed URL normalization for Metro.
+//! URL normalization for Metro.
 //!
-//! Pure string functions (no I/O) shared by the store, which deduplicates
-//! subscriptions by normalized URL, and HTTP autodiscovery, which
-//! normalizes the feed URL it finds.
+//! Pure string functions (no I/O) shared by the store, which finds duplicate
+//! subscriptions and duplicate saved links by normalized URL, and HTTP
+//! autodiscovery, which normalizes the feed URL it finds. The messages speak
+//! of a URL and not of a feed, since any link can come here.
 //!
 //! # Normalization rules
 //!
@@ -34,11 +35,11 @@ use ::url::Url;
 use crate::MetroError;
 
 /// Well-known query parameter keys that identify tracking clicks rather than
-/// feed content.
+/// the content to serve.
 ///
 /// Any key that starts with `utm_` is treated as tracking as well. Keys are
 /// compared case-insensitively. The list is deliberately conservative:
-/// parameters that may influence the served feed (for example `format` or
+/// parameters that may influence what is served (for example `format` or
 /// `lang`) are preserved.
 const TRACKING_PARAM_KEYS: &[&str] = &[
     "fbclid", "gclid", "dclid", "msclkid", "yclid", "igshid", "mc_cid", "mc_eid", "_ga", "_gl",
@@ -70,19 +71,16 @@ impl<'a> ParsedUrl<'a> {
     /// Fragments are ignored. Returns [`MetroError::Usage`] for empty input,
     /// unsupported schemes, missing hosts, and malformed authorities.
     fn parse(raw: &'a str) -> Result<Self, MetroError> {
-        let input = raw.trim();
-        if input.is_empty() {
-            return Err(MetroError::Usage("feed URL must not be empty".to_string()));
-        }
+        let input = non_empty(raw)?;
 
         let (scheme, rest) = input.split_once("://").ok_or_else(|| {
             MetroError::Usage(format!(
-                "invalid feed URL {input:?}: expected an absolute http:// or https:// URL"
+                "invalid URL {input:?}: expected an absolute http:// or https:// URL"
             ))
         })?;
         if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
             return Err(MetroError::Usage(format!(
-                "unsupported URL scheme {scheme:?}: only http and https feed URLs are supported"
+                "unsupported URL scheme {scheme:?}: only http and https URLs are supported"
             )));
         }
 
@@ -93,7 +91,7 @@ impl<'a> ParsedUrl<'a> {
         let authority = &rest[..authority_end];
         if authority.is_empty() {
             return Err(MetroError::Usage(format!(
-                "invalid feed URL {input:?}: the URL has no host"
+                "invalid URL {input:?}: the URL has no host"
             )));
         }
 
@@ -111,12 +109,12 @@ impl<'a> ParsedUrl<'a> {
         let (host, port) = split_host_port(host_port)?;
         if host.is_empty() {
             return Err(MetroError::Usage(format!(
-                "invalid feed URL {input:?}: the URL has no host"
+                "invalid URL {input:?}: the URL has no host"
             )));
         }
         if host.contains(':') && !bracketed {
             return Err(MetroError::Usage(format!(
-                "invalid feed URL {input:?}: IPv6 hosts must be enclosed in brackets"
+                "invalid URL {input:?}: IPv6 hosts must be enclosed in brackets"
             )));
         }
 
@@ -164,6 +162,19 @@ impl<'a> ParsedUrl<'a> {
             host
         }
     }
+}
+
+/// Trim a URL, which must not be blank.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Usage`] if nothing is left once trimmed.
+fn non_empty(raw: &str) -> Result<&str, MetroError> {
+    let input = raw.trim();
+    if input.is_empty() {
+        return Err(MetroError::Usage("the URL must not be empty".to_string()));
+    }
+    Ok(input)
 }
 
 /// Split an authority's `host[:port]` portion into host and port.
@@ -232,10 +243,11 @@ fn normalized_query(query: &str) -> String {
 /// The normalization rules are documented at the module level. They hold for
 /// any URL and know nothing about particular sites.
 ///
-/// Do not compare this output to stored feed URLs: feeds are stored and
-/// compared after the store's feed-specific step (`normalize_feed_url` in
-/// [`crate::store::feeds`]), which starts from this function and then gives
-/// `YouTube` channel feeds one canonical URL.
+/// Do not compare this output to what the store holds. Feeds and saved links
+/// are compared after a step of their own (`normalize_feed_url` in
+/// [`crate::store::feeds`], `normalize_saved_url` in [`crate::store::saved`]),
+/// which starts from this function and then gives `YouTube` channel feeds, or
+/// videos, one canonical URL.
 ///
 /// # Errors
 ///
@@ -276,11 +288,7 @@ pub fn normalize_url(raw: &str) -> Result<String, MetroError> {
 /// Returns [`MetroError::Usage`] for empty input, URLs that fail to parse, and
 /// URLs whose scheme is not `http` or `https`.
 pub(crate) fn parse_http_url(raw: &str) -> Result<Url, MetroError> {
-    let input = raw.trim();
-    if input.is_empty() {
-        return Err(MetroError::Usage("the URL must not be empty".to_string()));
-    }
-
+    let input = non_empty(raw)?;
     let url = Url::parse(input)
         .map_err(|error| MetroError::Usage(format!("invalid URL {input:?}: {error}")))?;
     if !is_http(&url) {
@@ -446,6 +454,36 @@ mod tests {
             normalize_url("https://2001:db8::1/feed"),
             Err(MetroError::Usage(_))
         ));
+    }
+
+    #[test]
+    fn test_normalize_url_messages_speak_of_any_url() {
+        for (raw, message) in [
+            (" ", "the URL must not be empty"),
+            (
+                "not a url",
+                "invalid URL \"not a url\": expected an absolute",
+            ),
+            (
+                "ftp://example.com/file",
+                "unsupported URL scheme \"ftp\": only http and https URLs are supported",
+            ),
+            (
+                "https:///post",
+                "invalid URL \"https:///post\": the URL has no host",
+            ),
+            (
+                "https://:80/post",
+                "invalid URL \"https://:80/post\": the URL has no host",
+            ),
+            (
+                "https://2001:db8::1/post",
+                "invalid URL \"https://2001:db8::1/post\": IPv6",
+            ),
+        ] {
+            let error = normalize_url(raw).unwrap_err().into_message();
+            assert!(error.starts_with(message), "{raw:?}: {error}");
+        }
     }
 
     #[test]

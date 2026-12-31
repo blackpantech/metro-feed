@@ -16,10 +16,6 @@ pub(crate) struct Video {
 /// Returns `None` for text that is not an `http(s)` URL, and for a page that is
 /// not that of a video. Such a page can still be on a video site, like a
 /// playlist or a channel: `is_video_site` answers that other question.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by the storage of saved items")
-)]
 pub(crate) fn recognize(link: &str) -> Option<Video> {
     let url = url::parse_http_url(link).ok()?;
     let id = VideoId::from_url(&url)?;

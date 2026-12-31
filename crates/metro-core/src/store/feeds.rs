@@ -81,7 +81,7 @@
 //! [`crate::db::migrations::run_migrations`]); the functions in this module
 //! assume the `feeds`, `folders`, and `entries` tables exist.
 
-use std::{collections::HashSet, str::FromStr};
+use std::{collections::HashSet, hash::Hash, str::FromStr};
 
 use rusqlite::{
     Connection, OptionalExtension, Row, ToSql, Transaction, TransactionBehavior, params,
@@ -227,14 +227,7 @@ impl StoredFeed {
 ///   namespace.
 /// - [`MetroError::Generic`] if the stored folder is invalid.
 pub(crate) fn ensure_feed_folder(conn: &Connection, folder_id: FolderId) -> Result<(), MetroError> {
-    let kind = folders::folder_by_id(conn, folder_id)?.kind();
-    if kind != FolderKind::Feeds {
-        return Err(MetroError::Usage(format!(
-            "folder {folder_id} is a {kind} folder; feeds must belong to a feeds folder"
-        )));
-    }
-
-    Ok(())
+    folders::ensure_folder_kind(conn, folder_id, FolderKind::Feeds)
 }
 
 /// Verify that a feed exists.
@@ -688,8 +681,9 @@ pub fn move_feeds(
 /// Return `ids` without repetitions, keeping the first occurrence's order.
 ///
 /// Batch operations use it so a repeated argument (`f12 f12`) is not
-/// reported as "not found" the second time round.
-fn unique_ids(ids: &[FeedId]) -> Vec<FeedId> {
+/// reported as "not found" the second time round. The operations on saved items
+/// share it.
+pub(super) fn unique_ids<T: Copy + Eq + Hash>(ids: &[T]) -> Vec<T> {
     let mut seen = HashSet::with_capacity(ids.len());
     ids.iter().copied().filter(|id| seen.insert(*id)).collect()
 }

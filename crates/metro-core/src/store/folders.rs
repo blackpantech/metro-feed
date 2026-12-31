@@ -174,7 +174,7 @@ fn ensure_not_default(folder: &Folder, verb: &str, participle: &str) -> Result<(
 /// Mutating functions call this inside their `IMMEDIATE` transaction (a
 /// [`Transaction`] derefs to [`Connection`]) so the existence and
 /// default-folder checks are atomic with the write that follows. So does the
-/// check of the folder a feed is put in (`feeds::ensure_feed_folder`).
+/// check of the folder a feed or saved item is put in ([`ensure_folder_kind`]).
 ///
 /// # Errors
 ///
@@ -193,6 +193,32 @@ pub(crate) fn folder_by_id(conn: &Connection, id: FolderId) -> Result<Folder, Me
     let (row_id, name, kind_text) =
         row.ok_or_else(|| MetroError::NotFound(format!("folder {id} not found")))?;
     folder_from_columns(row_id, name, &kind_text)
+}
+
+/// Verify that a folder exists and is of the given kind, before something is
+/// put in it.
+///
+/// Writers call it inside their transaction, so that the check cannot race
+/// with a concurrent folder deletion.
+///
+/// # Errors
+///
+/// - [`MetroError::NotFound`] if no folder has the given ID.
+/// - [`MetroError::Usage`] if the folder is of the other kind.
+/// - [`MetroError::Generic`] if the stored folder is invalid.
+pub(crate) fn ensure_folder_kind(
+    conn: &Connection,
+    id: FolderId,
+    kind: FolderKind,
+) -> Result<(), MetroError> {
+    let actual = folder_by_id(conn, id)?.kind();
+    if actual != kind {
+        return Err(MetroError::Usage(format!(
+            "folder {id} is a {actual} folder; {} must belong to a {kind} folder",
+            DefaultFolder::of(kind).contents
+        )));
+    }
+    Ok(())
 }
 
 /// Build a [`Folder`] from its stored database columns.

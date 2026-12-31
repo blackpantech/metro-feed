@@ -43,8 +43,10 @@
 //!
 //! # Marking
 //!
-//! [`mark`] is the only function that changes the read state of a stored entry.
-//! It takes an [`EntrySelection`] and runs in one `IMMEDIATE` transaction:
+//! `mark_in` is the only function that changes the read state of a stored
+//! entry. [`mark`] runs it in one `IMMEDIATE` transaction, and
+//! [`crate::store::saved::mark_entries_and_items`] in the one that marks saved
+//! items too. It takes an [`EntrySelection`]:
 //!
 //! - **All or nothing**: if one ID is unknown, no entry changes.
 //! - **Only real changes count**: an entry that already has the wanted state
@@ -53,10 +55,10 @@
 //! - **An unknown feed or folder is an error**, unlike in the unread list:
 //!   reporting "0 entries changed" would hide the mistake.
 //! - **Feed entries only**: [`EntrySelection::All`] covers the entries of every
-//!   feed and nothing else.
+//!   feed and nothing else. Saved items have a read state of their own.
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
-use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use serde::Serialize;
 
 use crate::{
@@ -76,7 +78,7 @@ pub enum ReadFilter {
     Unread,
 }
 
-/// How many entries to list at most.
+/// How many entries, or saved items, to list at most.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EntryLimit {
     /// Every matching entry.
@@ -89,9 +91,8 @@ pub enum EntryLimit {
 impl EntryLimit {
     /// Check the limit without a database.
     ///
-    /// [`list_feed_entries`] and [`list_unread_entries`] apply the same check.
-    /// Callers that must reject a bad limit before opening the database can
-    /// call it up front.
+    /// Every list that takes a limit applies the same check. Callers that must
+    /// reject a bad limit before opening the database can call it up front.
     ///
     /// # Errors
     ///
@@ -101,11 +102,11 @@ impl EntryLimit {
     }
 
     /// The SQL `LIMIT` value, where `-1` means "no limit" in SQLite.
-    fn sql_limit(self) -> Result<i64, MetroError> {
+    pub(super) fn sql_limit(self) -> Result<i64, MetroError> {
         match self {
             EntryLimit::Unlimited => Ok(-1),
             EntryLimit::AtMost(0) => Err(MetroError::Usage(
-                "entry limit must be at least 1".to_string(),
+                "the limit must be at least 1".to_string(),
             )),
             // A limit beyond i64::MAX cannot be reached anyway: treat it as
             // unlimited rather than failing.
@@ -125,9 +126,10 @@ impl From<Option<usize>> for EntryLimit {
     }
 }
 
-/// How to order the entries of [`list_unread_entries`].
+/// How to order the entries of [`list_unread_entries`], or the saved items of
+/// [`crate::store::saved::list_items`].
 ///
-/// The sort never changes which entries a limit keeps: always the newest.
+/// The sort never changes which ones a limit keeps: always the newest.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum EntrySort {
     /// Newest first.
@@ -173,18 +175,18 @@ pub struct UnreadEntry {
     pub feed_title: String,
 }
 
-/// The read state that [`mark`] gives to entries.
+/// The read state that marking gives to entries, and to saved items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadState {
-    /// The user has read the entry.
+    /// The user has read it.
     Read,
-    /// The user has not read the entry, like any newly fetched one.
+    /// The user has not read it, like anything newly fetched or saved.
     Unread,
 }
 
 impl ReadState {
     /// The value of the `is_read` column.
-    fn is_read(self) -> bool {
+    pub(super) fn is_read(self) -> bool {
         self == ReadState::Read
     }
 }
@@ -335,7 +337,7 @@ pub fn list_unread_entries(
 /// without a decomposition, such as "ø", keeps its own place, after Z.
 ///
 /// The key is only for sorting: two different titles can have the same one.
-fn title_sort_key(title: &str) -> String {
+pub(super) fn title_sort_key(title: &str) -> String {
     DecomposingNormalizerBorrowed::new_nfd()
         .normalize_iter(title.to_lowercase().chars())
         .filter(|c| !matches!(c, '\u{300}'..='\u{36F}'))
@@ -361,17 +363,34 @@ pub fn mark(
     selection: EntrySelection<'_>,
     state: ReadState,
 ) -> Result<usize, MetroError> {
+    // Returning early drops the transaction, which rolls it back.
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let changed = mark_in(&tx, selection, state)?;
+    tx.commit()?;
+    Ok(changed)
+}
+
+/// [`mark`] inside the caller's write transaction, for a caller that marks
+/// something else with the entries.
+///
+/// # Errors
+///
+/// Those of [`mark`]. Some entries can be changed already: the caller must then
+/// roll back.
+pub(super) fn mark_in(
+    tx: &Transaction<'_>,
+    selection: EntrySelection<'_>,
+    state: ReadState,
+) -> Result<usize, MetroError> {
     // Only the rows in the other state are touched, so the number of updated
     // rows is the number of changes.
     const MARK_SQL: &str = "UPDATE entries SET is_read = ?1 WHERE is_read <> ?1";
 
     let is_read = state.is_read();
-    // Returning early drops the transaction, which rolls it back.
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let changed = match selection {
         EntrySelection::Ids(ids) => {
             for id in ids {
-                ensure_entry_exists(&tx, *id)?;
+                ensure_entry_exists(tx, *id)?;
             }
             let sql = format!("{MARK_SQL} AND id = ?2");
             let mut changed = 0;
@@ -381,14 +400,14 @@ pub fn mark(
             changed
         }
         EntrySelection::Feed(feed_id) => {
-            feeds::ensure_feed_exists(&tx, feed_id)?;
+            feeds::ensure_feed_exists(tx, feed_id)?;
             tx.execute(
                 &format!("{MARK_SQL} AND feed_id = ?2"),
                 params![is_read, feed_id.inner()],
             )?
         }
         EntrySelection::Folder(folder_id) => {
-            feeds::ensure_feed_folder(&tx, folder_id)?;
+            feeds::ensure_feed_folder(tx, folder_id)?;
             tx.execute(
                 &format!("{MARK_SQL} AND feed_id IN (SELECT id FROM feeds WHERE folder_id = ?2)"),
                 params![is_read, folder_id.inner()],
@@ -396,7 +415,6 @@ pub fn mark(
         }
         EntrySelection::All => tx.execute(MARK_SQL, params![is_read])?,
     };
-    tx.commit()?;
     Ok(changed)
 }
 
@@ -452,11 +470,8 @@ impl StoredEntry {
 
     /// Convert to the typed model, rejecting out-of-range stored values.
     fn into_entry(self) -> Result<Entry, MetroError> {
-        let id = u64::try_from(self.id).map(EntryId::new).map_err(|_| {
-            MetroError::Generic(format!("entry row id {} is out of range", self.id))
-        })?;
         Ok(Entry {
-            id,
+            id: rows::entry_id_from_row_id(self.id)?,
             feed_id: rows::feed_id_from_row_id(self.feed_id)?,
             guid: self.guid,
             url: self.url,

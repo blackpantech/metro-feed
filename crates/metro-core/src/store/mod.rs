@@ -6,15 +6,17 @@
 //! transaction so check-then-write sequences stay atomic across processes.
 //! These are not plain CRUD wrappers: they enforce the invariants of the
 //! domain (the default folders `Unsorted` and `Saved` that can be neither
-//! deleted nor renamed, refusing to delete non-empty folders, feed
-//! deduplication by normalized URL, the prune window).
+//! deleted nor renamed, refusing to delete non-empty folders, finding duplicate
+//! feeds and saved links by normalized URL, the prune window).
 //!
 //! - [`folders`]: feed and saved-item folders.
 //! - [`feeds`]: feed subscriptions.
 //! - [`entries`]: finding, listing and marking feed entries.
+//! - [`saved`]: the reading queue, its links, folders, states and lists.
 //! - [`prune`]: age-based entry deletion and the shared window cutoff.
 
 pub mod entries;
 pub mod feeds;
 pub mod folders;
 pub mod prune;
+pub mod saved;

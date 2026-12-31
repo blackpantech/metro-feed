@@ -26,6 +26,5 @@
 mod identity;
 mod site;
 
-#[expect(unused_imports, reason = "used by the storage of saved items")]
 pub(crate) use identity::recognize;
 pub(crate) use site::is_video_site;
