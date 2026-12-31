@@ -1045,7 +1045,7 @@ mod tests {
         assert!(article(&divs(1, 50)).contains("b0a49"));
         for blocks in [
             divs(1, 51),
-            divs(500, 900),
+            divs(500, 200),
             cells(1, 51),
             open("", "section", 0..1, 51),
             cells(120, 900),
