@@ -35,15 +35,15 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 
 - [ ] 3.1 Add `SavedItem` and `SavedKind`. Verify the JSON form, with and without a source entry, and the round trip
 
-## 4. `feat: adding the Inbox folder`
+## 4. `feat: adding the Saved folder`
 
 - **Objective**: one protected default folder per kind (D7, spec `folder-management`).
 - **Files**: `store/folders.rs`, `interchange/export.rs` (call only), `crates/metro-cli/src/folders.rs` (docs and help).
 - **Depends on**: section 2.
 - **Verification**: `cargo test -p metro-core --features test-utils store::folders:: interchange::`.
-- **Done when**: the rules of `Unsorted` are unchanged and those of `Inbox` pass.
+- **Done when**: the rules of `Unsorted` are unchanged and those of `Saved` pass.
 
-- [ ] 4.1 Replace the default folder constants with one definition per kind. Verify tests for `Inbox` (casing, rename, delete), a feed folder named "Inbox", a saved folder named "Unsorted", and the existing tests
+- [ ] 4.1 Replace the default folder constants with one definition per kind. Verify tests for `Saved` (casing, rename, delete), a feed folder named "Saved", a saved folder named "Unsorted", and the existing tests
 - [ ] 4.2 Refuse to delete a folder that holds items. Verify a test with an archived item only, and the CLI command
 
 ## 5. `feat: adding the identity of YouTube videos`

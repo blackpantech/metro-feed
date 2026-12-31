@@ -53,7 +53,7 @@ One local database, one config file, one snappy TUI. No server, no account, no m
 | 3   | Folders                   | Feed folders and saved folders are **separate namespaces**; **flat** (no nesting).                                                                                                                                 |
 | 4   | Read state coupling       | A saved item and its source entry have **independent** read state.                                                                                                                                                 |
 | 5   | Content prefetch          | Article content is cached **at save time**. For feed entries it is cached **only when opened**.                                                                                                                    |
-| 6   | Default folders           | `Unsorted` (feeds) and, from M3, `Inbox` (saved): auto-created, neither renamable nor deletable, so items added without `--folder` always land in a predictable place.                                             |
+| 6   | Default folders           | `Unsorted` (feeds) and, from M3, `Saved` (saved): auto-created, neither renamable nor deletable, so items added without `--folder` always land in a predictable place.                                             |
 | 7   | Unread entries vs pruning | Unread entries older than the window are **pruned too**. `prune --dry-run` previews, and a hint warns when unread items are about to expire.                                                                       |
 | 8   | YouTube                   | **Channel feeds only.** No playlists in the MVP. `hide_shorts` deferred to post-MVP; Shorts are shown by default.                                                                                                  |
 | 9   | Pocket import             | Archived status maps to archived. Tags are stored as metadata (not exposed). Items go to a `Pocket import` folder unless `--folder` is given.                                                                      |
@@ -213,7 +213,7 @@ Notes:
 - `metro list feeds` is an alias of `metro feeds list`.
 - `metro list unread` lists unread feed entries.
 - Lists have no default limit: `view` and `list` print every matching row unless `--limit <n>` is given. The limit keeps the newest rows, whatever the sort. `metro list feeds` has neither `--limit` nor `--sort`.
-- Default folders: `metro save` without `--folder` uses `Inbox`; `metro feeds add` without `--folder` uses `Unsorted`.
+- Default folders: `metro save` without `--folder` uses `Saved`; `metro feeds add` without `--folder` uses `Unsorted`.
 - `metro import` of Pocket data (M4) defaults to the `Pocket import` saved folder.
 
 ## 8. TUI sketch (stage 2)

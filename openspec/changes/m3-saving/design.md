@@ -9,7 +9,7 @@ See `proposal.md` (Why) for the motivation. This change starts from the code tha
 | Migration runner | `db/migrations/mod.rs::run_migrations` | Reads `user_version`, then runs each newer migration in a deferred transaction | v001 edits never reach existing databases; two processes can start the same migration |
 | Default folder | `store/folders.rs`: `DEFAULT_FOLDER_NAME`, `DEFAULT_FOLDER_KIND`, `is_default_folder`, `ensure_default_in` | One default folder, of kind `feeds`; messages say "for new feeds" | Needs one default per kind |
 | Folder deletion | `store/folders.rs::delete_folder` | Counts feeds only | Must count saved items too |
-| Folder creation in a transaction | `store/folders.rs::requested_or_default_in` | Default folder created with the feed, or not at all | Same pattern for `Inbox` |
+| Folder creation in a transaction | `store/folders.rs::requested_or_default_in` | Default folder created with the feed, or not at all | Same pattern for `Saved` |
 | URL normalization | `url.rs::normalize_url` | Generic and shared; messages say "feed URL" | Reused; the messages become neutral |
 | Feed key | `store/feeds.rs::normalize_feed_url` | Generic step, then the YouTube channel step | Model for the key of a saved link |
 | Expiry | `store/prune.rs::prune_before`, called by `feed_sync/refresh.rs` | Deletes old entries after each refresh | Expired copies are removed at the same point |
@@ -119,7 +119,7 @@ check URL, title, options --> folder exists? --> known key? --yes--> move and/or
                                   +------------+-------------+
                                                v
                        IMMEDIATE transaction: look for the key again,
-                       create Inbox if needed, insert item and copy
+                       create Saved if needed, insert item and copy
 ```
 
 `save(conn, pages, video_titles, target, options) -> SaveOutcome { item, duplicate, moved, copy, fetch_error }`. A failed request is data in the outcome, not an error, because the link was saved. The CLI turns it into a note or, with `--cache`, into `PartialSuccess` (exit 5), as `refresh` and `import` do with their reports.
@@ -144,7 +144,7 @@ There is no fallback from a saved item to the text of its source entry: it would
 
 ### D7: One default folder per kind
 
-`DefaultFolder` pairs a kind with its name (`Unsorted`, `Inbox`) and replaces the two constants. `is_default_folder`, `ensure_default_in` and `requested_or_default_in` take the kind, and the messages name the right contents. The OPML export keeps asking about the feed default only. `delete_folder` counts feeds and items in the same transaction.
+`DefaultFolder` pairs a kind with its name (`Unsorted`, `Saved`) and replaces the two constants. `is_default_folder`, `ensure_default_in` and `requested_or_default_in` take the kind, and the messages name the right contents. The OPML export keeps asking about the feed default only. `delete_folder` counts feeds and items in the same transaction.
 
 ### D8: CLI
 

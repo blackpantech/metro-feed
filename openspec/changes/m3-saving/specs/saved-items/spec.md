@@ -96,11 +96,11 @@ The forms of a YouTube video SHALL be one item: `watch?v=ID`, `youtu.be/ID`, `/s
 - **THEN** it is saved as an `article`, since it is not a video
 
 ### Requirement: Folder of a saved item
-An item SHALL be in exactly one saved folder: the one given, or `Inbox`. A folder that does not exist SHALL be a not-found error before any request. Items SHALL be movable to another saved folder, several at once.
+An item SHALL be in exactly one saved folder: the one given, or `Saved`. A folder that does not exist SHALL be a not-found error before any request. Items SHALL be movable to another saved folder, several at once.
 
 #### Scenario: Default folder
 - **WHEN** a link is saved without a folder
-- **THEN** it is in `Inbox`
+- **THEN** it is in `Saved`
 
 #### Scenario: Unknown folder
 - **WHEN** a link is saved into "Missing"

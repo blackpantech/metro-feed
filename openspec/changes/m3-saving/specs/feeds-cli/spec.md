@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: `folders rename` command
-The system SHALL expose `metro folders rename <old-name> <new-name> [--kind feeds|saved]` to rename a folder, resolving `<old-name>` case-insensitively. The default folders, the `Unsorted` feed folder and the `Inbox` saved folder, SHALL NOT be renamed.
+The system SHALL expose `metro folders rename <old-name> <new-name> [--kind feeds|saved]` to rename a folder, resolving `<old-name>` case-insensitively. The default folders, the `Unsorted` feed folder and the saved folder `Saved`, SHALL NOT be renamed.
 
 #### Scenario: Rename a folder
 - **WHEN** `metro folders rename Tech Technology --kind feeds` is run
@@ -21,12 +21,12 @@ The system SHALL expose `metro folders rename <old-name> <new-name> [--kind feed
 - **WHEN** `metro folders rename Unsorted Other` is run
 - **THEN** the command fails with exit code 1, an error naming `Unsorted` as the default folder, and the folder keeps its name
 
-#### Scenario: Renaming Inbox fails
-- **WHEN** `metro folders rename Inbox Later --kind saved` is run
-- **THEN** the command fails with exit code 1 and an error naming `Inbox` as the default folder
+#### Scenario: Renaming the default saved folder fails
+- **WHEN** `metro folders rename Saved Later --kind saved` is run
+- **THEN** the command fails with exit code 1 and an error naming `Saved` as the default folder
 
 ### Requirement: `folders remove` command
-The system SHALL expose `metro folders remove <name> [--kind feeds|saved]` to delete an empty folder. Non-empty folders and the default folders, the `Unsorted` feed folder and the `Inbox` saved folder, SHALL be rejected.
+The system SHALL expose `metro folders remove <name> [--kind feeds|saved]` to delete an empty folder. Non-empty folders and the default folders, the `Unsorted` feed folder and the saved folder `Saved`, SHALL be rejected.
 
 #### Scenario: Remove empty folder succeeds
 - **WHEN** `metro folders remove EmptyFolder --kind feeds` is run on an empty folder

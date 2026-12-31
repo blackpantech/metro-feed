@@ -6,13 +6,13 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 
 ## What Changes
 
-- **`metro save <url|e-id>`**: saves a link to the `Inbox` folder or to `--folder`. By default only the link and its title are kept. `--title` sets the title, and `--no-fetch` makes no request.
+- **`metro save <url|e-id>`**: saves a link to the `Saved` folder or to `--folder`. By default only the link and its title are kept. `--title` sets the title, and `--no-fetch` makes no request.
 - **Opt-in caching with `--cache`**: also stores the text of the article for offline reading. The copy is kept while the item is unread, for 90 days from the first reading, and for good when the item is archived. Videos and Wikipedia articles, which open in the browser, have no copy.
 - **Read entries are cached**: `metro read <e-id>` keeps a copy of the article, with no flag. Reading the entry again uses the copy, even offline, and `--refresh` replaces it. The copy is deleted with its entry. Refreshing feeds never downloads an article.
 - **Duplicates**: saving a known link creates nothing. It reports where the item is, moves it when `--folder` is given, and adds a copy when `--cache` is given.
 - **Triage**: `metro list saved|archived`, `metro move`, `metro archive`, `metro unarchive` and `metro rm`.
 - **`read`, `open` and `mark` accept saved items**. `read` uses the copy when there is one and shows its date; `read --refresh` replaces it.
-- **`Inbox`**, the default saved folder: created on first use, neither renamable nor deletable. A saved folder that holds items cannot be deleted.
+- **`Saved`**, the default saved folder: created on first use, neither renamable nor deletable. A saved folder that holds items cannot be deleted.
 - **Migration v002** adds the tables of saved items, of their copies, and of the copies of entries. Databases of version 0.2.0 upgrade by themselves.
 - **Schema rule**: a migration is frozen as soon as a published release contains it. This replaces the plan to edit v001 in place until M4.
 - **Not breaking**: existing commands and data keep working.
@@ -27,10 +27,10 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 ### Modified Capabilities
 
 - `database-migrations`: the freeze rule, the v002 tables, and safe concurrent upgrades.
-- `folder-management`: the protected default folder `Inbox`, and refusing to delete a folder that holds saved items.
+- `folder-management`: the protected default folder `Saved`, and refusing to delete a folder that holds saved items.
 - `data-models`: the saved item.
 - `article-reading`: a copy comes before the page, and before the feed's text.
-- `feeds-cli`: new `save`, `move`, `archive`, `unarchive` and `rm` commands, saved items in `list`, `read`, `open` and `mark`, `read --refresh`, and `Inbox` in `folders`.
+- `feeds-cli`: new `save`, `move`, `archive`, `unarchive` and `rm` commands, saved items in `list`, `read`, `open` and `mark`, `read --refresh`, and `Saved` in `folders`.
 
 ## Ticket Analysis
 
@@ -71,7 +71,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - Decided on 2026-12-30: a Wikipedia link is saved as an `article` with its title, never has a copy, and opens in the browser when read, like a video. A copy keeps the title and the author of its page. A page without an article still gives its title. A saved item is shown under its own title, without a feed or a date of publication. `read --raw --refresh` is a usage error.
 - YouTube is the only video site in M3, recognized by URL and never by a flag, and others can be added in minor releases.
 
-**Confirmed by the product spec**: duplicate rules and URL normalization (§6), `Inbox` (§3 decision 6), one folder per item, independent read state of an item and its entry (§3 decision 4), permanent copies of archived items.
+**Confirmed by the product spec**: duplicate rules and URL normalization (§6), `Saved` (§3 decision 6), one folder per item, independent read state of an item and its entry (§3 decision 4), permanent copies of archived items.
 
 **Deductions** (from the repository):
 - 0.2.0 is published on crates.io and its databases are at `user_version = 1`. The runner skips v001 for them (`db/migrations/mod.rs`), so an edit of v001 would never reach them.
