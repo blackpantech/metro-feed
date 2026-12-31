@@ -136,6 +136,18 @@ Saving a link twice creates nothing: `metro save` tells you where the item is, m
 
 IDs carry a type prefix (`fo3` folder, `f12` feed, `e4031` entry, `s88` saved item), so a folder ID is never mistaken for a feed ID. Exit codes are stable for scripts: `0` ok, `1` error, `2` usage, `3` not found, `4` network, `5` partial success (e.g. some feeds failed to refresh or to import, or a link was saved without the copy you asked for).
 
+### Upgrading from 0.2.0
+
+The first command you run with 0.3.0 upgrades your database, and keeps your feeds, folders and entries. This was tested on a database made by 0.2.0 with 10,000 entries, but not on one in daily use. To be safe, copy the folder of the database first, while no `metro` command is running:
+
+| System  | Folder                                |
+| ------- | ------------------------------------- |
+| Linux   | `~/.local/share/metro`                |
+| macOS   | `~/Library/Application Support/metro` |
+| Windows | `%APPDATA%\metro`                     |
+
+If the upgrade fails, the command says so and the database stays as it was. In the worst case, or to go back to 0.2.0, replace the whole folder with your copy: only what you did since the copy is lost. Without a copy, `metro export -o subscriptions.opml` saves your subscriptions, if the database still opens.
+
 ### Coming next
 
 ```sh
