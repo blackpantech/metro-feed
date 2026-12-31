@@ -33,7 +33,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core models::`.
 - **Done when**: the JSON scenarios pass.
 
-- [ ] 3.1 Add `SavedItem` and `SavedKind`. Verify the JSON form, with and without a source entry, and the round trip
+- [x] 3.1 Add `SavedItem` and `SavedKind`. Verify the JSON form, with and without a source entry, and the round trip
 
 ## 4. `feat: adding the Saved folder`
 

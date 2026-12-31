@@ -7,7 +7,7 @@
 
 use crate::{
     MetroError,
-    models::{FeedId, FolderId},
+    models::{FeedId, FolderId, SavedItemId},
 };
 
 /// Convert a non-negative SQLite row id into a [`FeedId`].
@@ -28,6 +28,17 @@ pub(crate) fn folder_id_from_row_id(row_id: i64) -> Result<FolderId, MetroError>
         .map_err(|_| MetroError::Generic(format!("folder row id {row_id} is out of range")))
 }
 
+/// Convert a non-negative SQLite row id into a [`SavedItemId`].
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by the storage of saved items")
+)]
+pub(crate) fn saved_item_id_from_row_id(row_id: i64) -> Result<SavedItemId, MetroError> {
+    u64::try_from(row_id)
+        .map(SavedItemId::new)
+        .map_err(|_| MetroError::Generic(format!("saved item row id {row_id} is out of range")))
+}
+
 /// Convert an optional SQLite timestamp into an optional Unix timestamp.
 ///
 /// Negative timestamps are rejected as database corruption because the model
@@ -40,4 +51,21 @@ pub(crate) fn timestamp_from_row(value: Option<i64>) -> Result<Option<u64>, Metr
             })
         })
         .transpose()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_saved_item_id_from_row_id() {
+        assert_eq!(saved_item_id_from_row_id(88).unwrap(), SavedItemId(88));
+
+        let error = saved_item_id_from_row_id(-1).unwrap_err();
+        assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
+        assert!(
+            error.to_string().contains("saved item row id -1"),
+            "{error}"
+        );
+    }
 }
