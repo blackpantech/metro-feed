@@ -154,7 +154,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils --test saving_integration`.
 - **Done when**: the test starts from a version 1 database.
 
-- [ ] 14.1 On a version 1 file: upgrade, save an entry with a copy from a local server, stop the server, read, archive, move every stored date a year back, refresh, and read again. Verify that the entry is pruned and the item still readable; print the size of the copy without asserting it
+- [x] 14.1 On a version 1 file: upgrade, save an entry with a copy from a local server, stop the server, read, archive, move every stored date a year back, refresh, and read again. Verify that the entry is pruned and the item still readable; print the size of the copy without asserting it
 
 ## 15. `docs: updating the documentation for saving`
 

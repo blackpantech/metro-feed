@@ -52,6 +52,10 @@ name = "import_integration"
 required-features = ["test-utils"]
 
 [[test]]
+name = "saving_integration"
+required-features = ["test-utils"]
+
+[[test]]
 name = "youtube_live"
 required-features = ["test-utils"]
 
