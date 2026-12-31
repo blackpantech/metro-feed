@@ -157,16 +157,23 @@ impl EntryWindow {
 /// It also validates the window, so the refresh pipeline calls it before
 /// fetching anything and an invalid window fails fast.
 ///
-/// Saturating arithmetic keeps absurd inputs from overflowing: the result
-/// simply moves towards `i64::MIN`, which prunes (and skips) nothing.
-///
 /// # Errors
 ///
 /// Returns [`MetroError::Usage`] if `window_days` is `0`.
 fn window_cutoff(window_days: u32, now: i64) -> Result<i64, MetroError> {
     validate_window(window_days)?;
-    let window_seconds = i64::from(window_days).saturating_mul(SECONDS_PER_DAY);
-    Ok(now.saturating_sub(window_seconds))
+    Ok(days_before(window_days, now))
+}
+
+/// The time `days` days before `now`, both in Unix seconds.
+///
+/// Shared with [`crate::store::content`], whose copies have a duration of their
+/// own.
+///
+/// Saturating arithmetic keeps absurd inputs from overflowing: the result
+/// simply moves towards `i64::MIN`, before which there is nothing to delete.
+pub(super) fn days_before(days: u32, now: i64) -> i64 {
+    now.saturating_sub(i64::from(days).saturating_mul(SECONDS_PER_DAY))
 }
 
 /// Whether an entry with this effective date (Unix seconds) lies outside

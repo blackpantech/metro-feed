@@ -7,7 +7,8 @@ use rusqlite::{Connection, params};
 
 use super::*;
 use crate::{
-    MetroError, db,
+    MetroError,
+    db::{self, clock},
     http::client::{FetchResult, FetchedDocument},
     models::{FeedId, FeedKind, FolderKind},
     parse::FetchedEntry,
@@ -429,7 +430,7 @@ fn test_guidless_entries_fall_back_to_url_then_content_hash() {
 fn test_new_entries_are_unread_with_first_seen() {
     let mut conn = test_utils::test_conn();
     add_feeds(&mut conn, 1);
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     let fetcher = per_feed_entry_fetcher();
 
     refresh_all(&mut conn, &fetcher);
@@ -453,7 +454,7 @@ fn test_new_entries_are_unread_with_first_seen() {
 fn test_success_sets_last_fetch_and_validators() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     let fetcher = MockFetcher::new(|_, _, _| {
         let mut result = test_utils::modified(FeedKind::Rss, None, None, Vec::new());
         result.etag = Some("\"v2\"".to_string());
@@ -549,9 +550,9 @@ fn test_failure_records_error_and_keeps_last_fetch() {
     let fetcher =
         MockFetcher::new(|_, _, _| Err(MetroError::Network("connection refused".to_string())));
 
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     let report = refresh_all(&mut conn, &fetcher);
-    let after = writer::now_unix();
+    let after = clock::now_unix();
 
     let state = feed_state(&conn, id);
     assert_eq!(
@@ -582,11 +583,11 @@ fn test_repeated_failures_increment_and_success_resets() {
 
     refresh_all(&mut conn, &failing);
     // Leave backoff so the second refresh fetches (and fails) again.
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 1));
     refresh_all(&mut conn, &failing);
     assert_eq!(feed_state(&conn, id).consecutive_failures, Some(2));
 
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 1));
     refresh_all(&mut conn, &per_feed_entry_fetcher());
 
     let state = feed_state(&conn, id);
@@ -607,7 +608,7 @@ fn test_not_modified_clears_error_state_and_last_error_at() {
     assert!(failed.error_state.is_some());
     assert!(failed.last_error_at.is_some());
 
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 1));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 1));
     refresh_all(
         &mut conn,
         &MockFetcher::new(|_, _, _| Ok(test_utils::not_modified())),
@@ -1099,7 +1100,7 @@ fn test_not_modified_updates_last_fetch_only() {
 fn test_feed_in_backoff_is_skipped() {
     let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 2);
-    let deadline = writer::now_unix() + 3_600;
+    let deadline = clock::now_unix() + 3_600;
     set_column(&conn, ids[0], "next_retry", Some(deadline));
     let fetcher = per_feed_entry_fetcher();
     let (sender, receiver) = mpsc::channel();
@@ -1143,7 +1144,7 @@ fn test_feed_in_backoff_is_skipped() {
 fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() + 3_600));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() + 3_600));
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_feeds(
@@ -1164,7 +1165,7 @@ fn test_explicitly_targeted_feed_in_backoff_is_skipped() {
 fn test_skipped_feeds_are_sorted_by_id() {
     let mut conn = test_utils::test_conn();
     let ids = add_feeds(&mut conn, 3);
-    let deadline = writer::now_unix() + 3_600;
+    let deadline = clock::now_unix() + 3_600;
     for id in &ids {
         set_column(&conn, *id, "next_retry", Some(deadline));
     }
@@ -1185,7 +1186,7 @@ fn test_skipped_feeds_are_sorted_by_id() {
 fn test_feed_past_backoff_is_fetched() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
-    set_column(&conn, id, "next_retry", Some(writer::now_unix() - 60));
+    set_column(&conn, id, "next_retry", Some(clock::now_unix() - 60));
     let fetcher = per_feed_entry_fetcher();
 
     let report = refresh_all(&mut conn, &fetcher);
@@ -1201,9 +1202,9 @@ fn test_first_failure_sets_one_minute_backoff() {
     let id = add_feeds(&mut conn, 1)[0];
     let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
 
-    let before = writer::now_unix();
+    let before = clock::now_unix();
     refresh_all(&mut conn, &failing);
-    let after = writer::now_unix();
+    let after = clock::now_unix();
 
     let state = feed_state(&conn, id);
     assert_eq!(state.consecutive_failures, Some(1));
@@ -1224,9 +1225,9 @@ fn test_failure_backoff_follows_schedule_and_caps() {
     for (index, delay) in expected_delays.into_iter().enumerate() {
         // Leave the previous backoff so the feed is fetched (and fails) again.
         set_column(&conn, id, "next_retry", None);
-        let before = writer::now_unix();
+        let before = clock::now_unix();
         let report = refresh_all(&mut conn, &failing);
-        let after = writer::now_unix();
+        let after = clock::now_unix();
 
         assert_eq!(report.skipped, []);
         let state = feed_state(&conn, id);
@@ -1282,7 +1283,7 @@ fn test_failing_feed_is_never_deleted() {
 
 /// Unix seconds `days` days before now.
 fn days_ago(days: i64) -> i64 {
-    writer::now_unix() - days * 86_400
+    clock::now_unix() - days * 86_400
 }
 
 /// Insert a stored entry with an explicit publication date.
@@ -1290,7 +1291,7 @@ fn insert_dated_entry(conn: &Connection, feed_id: FeedId, guid: &str, published:
     conn.execute(
         "INSERT INTO entries (feed_id, guid, url, title, published, first_seen) \
          VALUES (?1, ?2, '', ?2, ?3, ?4)",
-        params![feed_id.inner(), guid, published, writer::now_unix()],
+        params![feed_id.inner(), guid, published, clock::now_unix()],
     )
     .unwrap();
 }

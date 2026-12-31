@@ -50,6 +50,12 @@
 //!
 //! The ID of a removed item is never given to another one.
 //!
+//! # Copies
+//!
+//! Whether an item is read or archived decides how long its offline copy is
+//! kept. Every operation that changes one of the two applies the expiry rule of
+//! [`crate::store::content`] in the same transaction.
+//!
 //! # Lists
 //!
 //! [`list_items`] returns either the unarchived items or the archived ones
@@ -68,9 +74,10 @@ use serde::Serialize;
 
 use crate::{
     MetroError,
-    db::rows,
+    db::{clock, rows},
     models::{EntryId, FolderId, FolderKind, SavedItem, SavedItemId, SavedKind},
     store::{
+        content,
         entries::{self, EntryLimit, EntrySelection, EntrySort, ReadState},
         feeds, folders,
     },
@@ -179,7 +186,9 @@ pub(crate) fn normalize_saved_url(raw: &str) -> Result<SavedLink<'_>, MetroError
     // example, and a link that nothing can open is not worth keeping.
     url::parse_http_url(raw)?;
 
-    let (key, kind) = match video::recognize(&normalized) {
+    // The link as given: the normalization reads a backslash after the host as a
+    // part of the host, and would put the ID of the video in lower case.
+    let (key, kind) = match video::recognize(raw) {
         Some(video) => (video.canonical_url, SavedKind::Video),
         None => (normalized, SavedKind::Article),
     };
@@ -454,29 +463,36 @@ fn mark_in(
     selection: ItemSelection<'_>,
     state: ReadState,
 ) -> Result<usize, MetroError> {
-    // Only the rows in the other state are touched, so the number of updated
-    // rows is the number of changes.
+    // Only the rows in the other state are touched, so the items updated are
+    // those that changed.
     const MARK_SQL: &str = "UPDATE saved_items SET is_read = ?1 WHERE is_read <> ?1";
 
     let is_read = state.is_read();
-    match selection {
+    let changed = match selection {
         ItemSelection::Ids(ids) => {
             let sql = format!("{MARK_SQL} AND id = ?2");
-            let mut changed = 0;
+            let mut changed = Vec::with_capacity(ids.len());
             for id in ids {
                 // An update of no row does not tell an unknown item from one
                 // that already has the state.
                 get_item(tx, *id)?;
-                changed += tx.execute(&sql, params![is_read, id.inner()])?;
+                if tx.execute(&sql, params![is_read, id.inner()])? > 0 {
+                    changed.push(*id);
+                }
             }
-            Ok(changed)
+            changed
         }
         ItemSelection::Folder(folder_id) => {
             folders::ensure_folder_kind(tx, folder_id, FolderKind::Saved)?;
-            let sql = format!("{MARK_SQL} AND folder_id = ?2");
-            Ok(tx.execute(&sql, params![is_read, folder_id.inner()])?)
+            tx.prepare(&format!("{MARK_SQL} AND folder_id = ?2 RETURNING id"))?
+                .query_and_then(params![is_read, folder_id.inner()], |row| {
+                    rows::saved_item_id_from_row_id(row.get(0)?)
+                })?
+                .collect::<Result<Vec<_>, MetroError>>()?
         }
-    }
+    };
+    content::update_expiry(tx, &changed, clock::now_unix())?;
+    Ok(changed.len())
 }
 
 /// Shared implementation of [`archive_items`] and [`unarchive_items`].
@@ -492,6 +508,7 @@ fn set_archived(
         "UPDATE saved_items SET is_archived = ?1 WHERE id = ?2",
         &is_archived,
     )?;
+    content::update_expiry(&tx, ids, clock::now_unix())?;
     tx.commit()?;
     Ok(changed)
 }
@@ -607,6 +624,15 @@ mod link_tests {
         ] {
             assert_eq!(key(link), key(url), "{link:?}");
         }
+    }
+
+    /// Browsers read a backslash as a slash.
+    #[test]
+    fn test_video_link_with_a_backslash_keeps_the_case_of_its_id() {
+        assert_eq!(
+            key(r"https://youtu.be\ABCdefGHIjk"),
+            "https://www.youtube.com/watch?v=ABCdefGHIjk"
+        );
     }
 
     #[test]

@@ -13,8 +13,10 @@
 //! - [`feeds`]: feed subscriptions.
 //! - [`entries`]: finding, listing and marking feed entries.
 //! - [`saved`]: the reading queue, its links, folders, states and lists.
+//! - [`content`]: the offline copies of articles, and their expiry.
 //! - [`prune`]: age-based entry deletion and the shared window cutoff.
 
+pub mod content;
 pub mod entries;
 pub mod feeds;
 pub mod folders;

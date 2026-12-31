@@ -41,5 +41,5 @@ pub use subscribe::{
 };
 pub use writer::FeedPreview;
 pub(crate) use writer::{
-    InsertedFeed, discard_entries_outside_window, insert_fetched_feed, new_feed_metadata, now_unix,
+    InsertedFeed, discard_entries_outside_window, insert_fetched_feed, new_feed_metadata,
 };

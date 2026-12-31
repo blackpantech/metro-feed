@@ -22,6 +22,7 @@ use rusqlite::{Connection, ErrorCode};
 
 use crate::{MetroError, config::Config};
 
+pub(crate) mod clock;
 pub mod migrations;
 pub(crate) mod rows;
 

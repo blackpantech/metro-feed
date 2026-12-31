@@ -109,6 +109,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 use crate::{
     MetroError,
+    db::clock,
     feed_sync::{
         FeedFetcher,
         writer::{self, FeedPreview, InsertedFeed},
@@ -287,7 +288,7 @@ fn store_subscription(
     // Created in this transaction and only once the feed is known to be new,
     // so neither a duplicate nor a failed insert leaves an empty folder.
     let folder_id = folders::requested_or_default_in(&tx, folder_id, FolderKind::Feeds)?;
-    let window = EntryWindow::new(DEFAULT_WINDOW_DAYS, writer::now_unix())?;
+    let window = EntryWindow::new(DEFAULT_WINDOW_DAYS, clock::now_unix())?;
     let InsertedFeed { id, new_entries } =
         writer::insert_fetched_feed(&tx, &feed, folder_id, result, window)?;
     tx.commit()?;
@@ -535,7 +536,7 @@ mod tests {
     #[test]
     fn test_subscribe_skips_entries_outside_default_window() {
         let mut conn = test_utils::test_conn();
-        let now = writer::now_unix();
+        let now = clock::now_unix();
         let fetcher = MockFetcher::new(move |_, _, _| {
             let mut old = test_utils::entry("old", None);
             old.published = u64::try_from(now - i64::from(DEFAULT_WINDOW_DAYS + 1) * 86_400).ok();

@@ -76,8 +76,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils store::content:: store::saved::`.
 - **Done when**: every row of the table in D2 has a test that fails without its rule.
 
-- [ ] 7.1 Add `update_expiry`, storing, loading and `expire_before`, and apply the rule in every operation of section 6. Verify tests for a first reading, a second one that changes nothing, `mark unread` then a new reading, archive then unarchive of a read and of an unread item, a copy added to a read item, a copy replaced, exactly 90 days, and one second more
-- [ ] 7.2 Add storing and loading the copy of an entry, and copying it to a saved item. Verify tests for an entry that no longer exists, a replaced copy, the title, author and date kept by the item, and the item's copy surviving the entry
+- [x] 7.1 Add `update_expiry`, storing, loading and `expire_before`, and apply the rule in every operation of section 6. Verify tests for a first reading, a second one that changes nothing, `mark unread` then a new reading, archive then unarchive of a read and of an unread item, a copy added to a read item, a copy replaced, exactly 90 days, and one second more
+- [x] 7.2 Add storing and loading the copy of an entry, and copying it to a saved item. Verify tests for an entry that no longer exists, a replaced copy, the title, author and date kept by the item, and the item's copy surviving the entry
 
 ## 8. `feat: adding the expiry of copies after a refresh`
 

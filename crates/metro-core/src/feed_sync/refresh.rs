@@ -73,7 +73,7 @@ use rusqlite::{Connection, Row, ToSql, params};
 
 use crate::{
     MetroError,
-    db::rows,
+    db::{clock, rows},
     feed_sync::{FeedFetcher, FetchRequest, pool, writer},
     http::client::FetchResult,
     models::{FeedId, FolderId},
@@ -309,7 +309,7 @@ pub fn refresh_feeds<F: FeedFetcher>(
     // One "now" and one cutoff for the whole refresh: the insert-time skip
     // and the post-refresh prune must agree. Also validates the window
     // before anything is fetched.
-    let now = writer::now_unix();
+    let now = clock::now_unix();
     let EntryWindow { cutoff, .. } = EntryWindow::new(window_days, now)?;
     let candidates = load_candidates(conn, target)?;
     let (due, mut skipped) = partition_by_backoff(candidates, now);
