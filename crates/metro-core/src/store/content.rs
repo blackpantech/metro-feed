@@ -42,7 +42,8 @@
 //!
 //! `expire_before` deletes the copies whose delay started strictly before a
 //! cutoff, so one that is exactly [`DEFAULT_CACHE_TTL_DAYS`] days old is kept.
-//! It never removes an item.
+//! It never removes an item. [`crate::feed_sync::refresh_feeds`] runs it after
+//! every refresh, right after the pruning of entries.
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 
@@ -241,10 +242,6 @@ pub(super) fn update_expiry(
 }
 
 /// The cutoff of [`expire_before`] at `now`, both in Unix seconds.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the refresh of feeds")
-)]
 pub(crate) fn expiry_cutoff(now: i64) -> i64 {
     prune::days_before(DEFAULT_CACHE_TTL_DAYS, now)
 }
@@ -255,10 +252,6 @@ pub(crate) fn expiry_cutoff(now: i64) -> i64 {
 /// # Errors
 ///
 /// Returns [`MetroError::Generic`] if a database operation fails.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the refresh of feeds")
-)]
 pub(crate) fn expire_before(conn: &mut Connection, cutoff: i64) -> Result<(), MetroError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // A comparison with NULL is never true: these copies do not expire.
@@ -336,8 +329,7 @@ mod tests {
     /// An unread item without a copy, in the folder "Later".
     fn new_item(conn: &mut Connection) -> SavedItemId {
         let folder_id = later(conn);
-        test_utils::insert_saved_item(conn, folder_id, false);
-        rows::saved_item_id_from_row_id(conn.last_insert_rowid()).unwrap()
+        test_utils::insert_saved_item(conn, folder_id, false)
     }
 
     /// An unread item with a copy made at [`NOW`].

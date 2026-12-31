@@ -5,7 +5,8 @@
 //! window is not read from the config file yet (config wiring is planned for
 //! M4); callers pass it explicitly and [`DEFAULT_WINDOW_DAYS`] is the
 //! documented default. [`crate::feed_sync::refresh_feeds`] runs pruning after
-//! every refresh (pruning spec: "Pruning runs after refresh").
+//! every refresh (pruning spec: "Pruning runs after refresh"), then removes the
+//! expired copies of saved items ([`crate::store::content`]).
 //!
 //! # Which date decides an entry's age
 //!
@@ -52,8 +53,14 @@
 //! - **Unread entries are not exempt** (product spec decision 7; pruning
 //!   spec): they are deleted like read ones. The "warn before expiry" hint
 //!   and `prune --dry-run` are deferred to M4.
-//! - **Saved items are never touched**: they are independent snapshots in
-//!   their own table (M3), so a `DELETE FROM entries` cannot affect them.
+//! - **Saved items are never removed**: they are independent snapshots in
+//!   their own table, with copies of their own. Only the link of an item to its
+//!   source entry is cleared when the entry goes. The copies of saved items
+//!   have another duration and another start than entries, so
+//!   [`crate::store::content`] removes the expired ones, and they are not
+//!   counted as pruned.
+//! - **The copy of an entry goes with it**, by cascade. It never delays the
+//!   pruning of the entry.
 //!
 //! # Atomicity
 //!

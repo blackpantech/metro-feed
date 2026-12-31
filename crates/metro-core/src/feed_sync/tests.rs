@@ -10,9 +10,15 @@ use crate::{
     MetroError,
     db::{self, clock},
     http::client::{FetchResult, FetchedDocument},
-    models::{FeedId, FeedKind, FolderKind},
+    models::{FeedId, FeedKind, FolderKind, SavedItemId},
     parse::FetchedEntry,
-    store::{feeds, folders, prune::DEFAULT_WINDOW_DAYS},
+    store::{
+        content::{self, NewCopy},
+        entries::ReadState,
+        feeds, folders,
+        prune::DEFAULT_WINDOW_DAYS,
+        saved::{self, ItemSelection},
+    },
     test_utils::{self, MockFetcher, TempPath},
 };
 
@@ -1521,6 +1527,7 @@ fn test_zero_prune_window_is_usage_error_before_fetching() {
     let mut conn = test_utils::test_conn();
     let id = add_feeds(&mut conn, 1)[0];
     insert_dated_entry(&conn, id, "old", Some(days_ago(90)));
+    let expired = read_item_with_copy(&mut conn, days_ago(91));
     let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
 
     let error = refresh_feeds(
@@ -1537,6 +1544,7 @@ fn test_zero_prune_window_is_usage_error_before_fetching() {
     assert!(matches!(error, MetroError::Usage(_)));
     assert_eq!(fetcher.calls(), []);
     assert_eq!(test_utils::row_count(&conn, "entries"), 1);
+    assert!(has_copy(&conn, expired));
 }
 
 #[test]
@@ -1548,4 +1556,95 @@ fn test_nothing_to_prune_reports_zero() {
 
     assert_eq!(report.pruned, 0);
     assert_eq!(test_utils::row_count(&conn, "entries"), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Post-refresh expiry of the copies of saved items (content cache spec)
+// ---------------------------------------------------------------------------
+
+/// Save an unread article without a copy.
+fn new_item(conn: &mut Connection) -> SavedItemId {
+    let folder_id = folders::create_folder(conn, "Later", FolderKind::Saved).unwrap();
+    test_utils::insert_saved_item(conn, folder_id, false)
+}
+
+/// Give an item a copy made at `date`. If the item is read, its delay starts
+/// then.
+fn store_copy(conn: &mut Connection, id: SavedItemId, date: i64) {
+    let copy = NewCopy {
+        title: None,
+        author: None,
+        html: "<p>Text.</p>",
+    };
+    let tx = conn.transaction().unwrap();
+    content::store_item_copy(&tx, id, &copy, date).unwrap();
+    tx.commit().unwrap();
+}
+
+/// Save a read article whose copy started its delay at `date`.
+fn read_item_with_copy(conn: &mut Connection, date: i64) -> SavedItemId {
+    let id = new_item(conn);
+    saved::mark(conn, ItemSelection::Ids(&[id]), ReadState::Read).unwrap();
+    store_copy(conn, id, date);
+    id
+}
+
+/// Whether an item, which must still exist, has a copy.
+fn has_copy(conn: &Connection, id: SavedItemId) -> bool {
+    saved::get_item(conn, id).unwrap().cached
+}
+
+#[test]
+fn test_refresh_without_feeds_removes_expired_copies() {
+    let mut conn = test_utils::test_conn();
+    let expired = read_item_with_copy(&mut conn, days_ago(91));
+    assert!(has_copy(&conn, expired));
+
+    let report = refresh_all(&mut conn, &per_feed_entry_fetcher());
+
+    assert!(report.results.is_empty());
+    assert_eq!(report.pruned, 0);
+    assert!(!has_copy(&conn, expired));
+}
+
+/// The delay of the copies is not the window of the entries: a copy much older
+/// than the window stays.
+#[test]
+fn test_refresh_keeps_the_copies_that_have_not_expired() {
+    let mut conn = test_utils::test_conn();
+    let year_ago = days_ago(365);
+    let unread = new_item(&mut conn);
+    store_copy(&mut conn, unread, year_ago);
+    let archived = read_item_with_copy(&mut conn, year_ago);
+    let unarchived = read_item_with_copy(&mut conn, year_ago);
+    saved::archive_items(&mut conn, &[archived, unarchived]).unwrap();
+    saved::unarchive_items(&mut conn, &[unarchived]).unwrap();
+    // One minute before the end of its delay, so that a slow test cannot reach
+    // it.
+    let almost_expired = read_item_with_copy(&mut conn, days_ago(90) + 60);
+
+    let report = refresh_all(&mut conn, &per_feed_entry_fetcher());
+
+    assert_eq!(report.pruned, 0);
+    for id in [unread, archived, unarchived, almost_expired] {
+        assert!(has_copy(&conn, id), "{id}");
+    }
+}
+
+/// Copies expire whenever entries are pruned, even if no feed can be fetched,
+/// and only the entries are counted.
+#[test]
+fn test_refresh_does_not_count_expired_copies_as_pruned() {
+    let mut conn = test_utils::test_conn();
+    let feed_id = add_feeds(&mut conn, 1)[0];
+    insert_dated_entry(&conn, feed_id, "old", Some(days_ago(31)));
+    let expired = [91, 200].map(|days| read_item_with_copy(&mut conn, days_ago(days)));
+    let failing = MockFetcher::new(|_, _, _| Err(MetroError::Network("down".to_string())));
+
+    let report = refresh_all(&mut conn, &failing);
+
+    assert_eq!(report.pruned, 1);
+    for id in expired {
+        assert!(!has_copy(&conn, id), "{id}");
+    }
 }

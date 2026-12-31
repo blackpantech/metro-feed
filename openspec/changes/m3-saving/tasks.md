@@ -87,7 +87,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils feed_sync::`; `--test refresh_integration`.
 - **Done when**: the refresh report is unchanged.
 
-- [ ] 8.1 Call `expire_before` after the prune. Verify tests for a refresh without feeds, an unread item, an archived item, and `pruned` staying at 0
+- [x] 8.1 Call `expire_before` after the prune. Verify tests for a refresh without feeds, an unread item, an archived item, and `pruned` staying at 0
 
 ## 9. `feat: adding the titles of videos`
 

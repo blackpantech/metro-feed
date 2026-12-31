@@ -8,8 +8,9 @@ use crate::{
     db::{
         self,
         migrations::{self, V001},
+        rows,
     },
-    models::{FeedId, FeedKind, FolderId, FolderKind},
+    models::{FeedId, FeedKind, FolderId, FolderKind, SavedItemId},
     store::{feeds, folders},
     youtube::samples::{CHANNEL_FEED, LEGACY_CHANNEL_FEED},
 };
@@ -57,13 +58,14 @@ pub fn insert_legacy_channel_feed(conn: &mut Connection) -> FeedId {
     id
 }
 
-/// Put an unread article in a saved folder with direct SQL, for the tests that
-/// only need a folder that is not empty. Each call inserts another link.
+/// Put an unread article without a copy in a saved folder with direct SQL, for
+/// the tests that need an item but not the flow that saves a link. Each call
+/// inserts another link and returns the ID of its item.
 ///
 /// # Panics
 ///
 /// If the database cannot be written, which fails the test.
-pub fn insert_saved_item(conn: &Connection, folder_id: FolderId, is_archived: bool) {
+pub fn insert_saved_item(conn: &Connection, folder_id: FolderId, is_archived: bool) -> SavedItemId {
     let url = format!(
         "https://example.com/saved/{}",
         row_count(conn, "saved_items")
@@ -74,6 +76,7 @@ pub fn insert_saved_item(conn: &Connection, folder_id: FolderId, is_archived: bo
         params![url, folder_id.inner(), is_archived],
     )
     .unwrap();
+    rows::saved_item_id_from_row_id(conn.last_insert_rowid()).unwrap()
 }
 
 /// Count rows in a table.

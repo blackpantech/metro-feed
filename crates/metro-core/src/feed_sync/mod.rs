@@ -1,7 +1,8 @@
 //! Everything that writes fetched data into the database.
 //!
 //! - `refresh`: [`refresh_feeds`] fetches the subscribed feeds in parallel,
-//!   stores what is new, then prunes.
+//!   stores what is new, then prunes old entries and removes the expired copies
+//!   of saved items.
 //! - `subscribe`: [`subscribe_feed`] and [`subscribe_url`] fetch a feed and
 //!   subscribe to it.
 //! - `fetcher`: [`FeedFetcher`], the seam between this folder and the network.

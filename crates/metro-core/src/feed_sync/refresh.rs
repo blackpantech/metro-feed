@@ -54,6 +54,10 @@
 //!   [`RefreshReport::pruned`]. It does not run when the refresh aborts with an
 //!   error (invalid options, unknown target, database error). The window is
 //!   validated before anything is fetched.
+//! - **Expiry of copies** (content cache spec): right after the prune, whenever
+//!   it runs, [`crate::store::content`] removes the expired copies of saved
+//!   items, as of the same "now". The report does not count them: the items are
+//!   still there, and their text can be fetched again.
 //! - **Out-of-window entries**: the window cutoff is computed once per refresh
 //!   ([`EntryWindow`], from the "now" captured when the refresh starts) and
 //!   shared by the writer and the prune. The writer skips fetched entries whose
@@ -77,7 +81,10 @@ use crate::{
     feed_sync::{FeedFetcher, FetchRequest, pool, writer},
     http::client::FetchResult,
     models::{FeedId, FolderId},
-    store::prune::{self, DEFAULT_WINDOW_DAYS, EntryWindow},
+    store::{
+        content,
+        prune::{self, DEFAULT_WINDOW_DAYS, EntryWindow},
+    },
 };
 
 /// Default number of worker threads used by [`refresh_feeds`].
@@ -219,7 +226,8 @@ pub struct RefreshReport {
     /// Number of entries deleted by the post-refresh prune (all feeds).
     ///
     /// Only stored entries that aged out of the window are counted: fetched
-    /// entries already outside it are never inserted.
+    /// entries already outside it are never inserted. The copies of saved items
+    /// that expired are not counted either.
     pub pruned: usize,
 }
 
@@ -306,9 +314,9 @@ pub fn refresh_feeds<F: FeedFetcher>(
 ) -> Result<RefreshReport, MetroError> {
     let pool_size = resolve_concurrency(options.concurrency)?;
     let window_days = options.prune_window_days.unwrap_or(DEFAULT_WINDOW_DAYS);
-    // One "now" and one cutoff for the whole refresh: the insert-time skip
-    // and the post-refresh prune must agree. Also validates the window
-    // before anything is fetched.
+    // One "now" and one cutoff for the whole refresh: the insert-time skip and
+    // the post-refresh prune must agree, and the copies expire as of the same
+    // "now". Also validates the window before anything is fetched.
     let now = clock::now_unix();
     let EntryWindow { cutoff, .. } = EntryWindow::new(window_days, now)?;
     let candidates = load_candidates(conn, target)?;
@@ -332,6 +340,7 @@ pub fn refresh_feeds<F: FeedFetcher>(
     // after refresh", also on partial failure), with the cutoff used for the
     // insert-time skip.
     let pruned = prune::prune_before(conn, cutoff)?;
+    content::expire_before(conn, content::expiry_cutoff(now))?;
 
     Ok(RefreshReport {
         workers,
