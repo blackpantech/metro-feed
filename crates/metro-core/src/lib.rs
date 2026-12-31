@@ -32,9 +32,9 @@
 //!   exporting them as OPML.
 //! - [`browser`]: opening a link in the default browser, `http` and `https`
 //!   only.
-//! - [`reading`]: reading an entry as text, opening an entry or the site of a
-//!   feed, and marking what was shown as read (`reading` → `browser` / `http` /
-//!   `reader` / `sites` / `store`).
+//! - [`reading`]: reading an entry or a saved item as text, opening one of them
+//!   or the site of a feed, and marking what was shown as read (`reading` →
+//!   `browser` / `http` / `reader` / `sites` / `store`).
 //! - [`saving`]: saving a link or the link of an entry, with its title and an
 //!   offline copy of its article (`saving` → `http` / `reader` / `sites` /
 //!   `store`).

@@ -94,12 +94,12 @@ struct ArticleRecord<'a> {
     /// The link of the entry, as published.
     url: &'a str,
     /// Title of the feed of the entry.
-    feed_title: &'a str,
+    feed_title: Option<&'a str>,
     /// Who wrote the article, if known.
     author: Option<&'a str>,
     /// When the entry was published (Unix seconds), if known.
     published: Option<u64>,
-    /// Where the text comes from: `page` or `feed`.
+    /// Where the text comes from: `page`, `copy` or `feed`.
     source: &'static str,
     /// Why the page was not used, when the text comes from the feed.
     fallback_reason: Option<&'a str>,
@@ -145,6 +145,7 @@ fn read<P: PageFetcher, B: Browser>(
 ) -> Result<(), MetroError> {
     let options = ReadOptions {
         raw: args.raw,
+        refresh: false,
         width: terminal::text_width(args.width),
         marking: open::marking(args.no_mark),
     };
@@ -158,13 +159,14 @@ fn read<P: PageFetcher, B: Browser>(
 fn render(output: &mut Output<'_>, id: EntryId, article: &Article) -> Result<(), MetroError> {
     let (source, fallback_reason) = match &article.source {
         TextSource::Page => ("page", None),
+        TextSource::Copy { reason, .. } => ("copy", reason.as_deref()),
         TextSource::Feed { reason } => ("feed", Some(reason.as_str())),
     };
     let record = ArticleRecord {
         id,
         title: &article.title,
         url: &article.url,
-        feed_title: &article.feed_title,
+        feed_title: article.feed_title.as_deref(),
         author: article.author.as_deref(),
         published: article.published,
         source,
@@ -175,7 +177,7 @@ fn render(output: &mut Output<'_>, id: EntryId, article: &Article) -> Result<(),
 
     // With `--json`, this prints the record, and the rest prints nothing.
     output.details(&record, &header(article))?;
-    if let Some(reason) = fallback_reason {
+    if let TextSource::Feed { reason } = &article.source {
         output.text("")?;
         output.note(&format!(
             "This text comes from the feed, not from the page: {reason}"
@@ -194,11 +196,12 @@ fn render(output: &mut Output<'_>, id: EntryId, article: &Article) -> Result<(),
 
 /// The labelled lines above the text, without those that are not known.
 fn header(article: &Article) -> Vec<(&'static str, Cow<'_, str>)> {
+    let feed = article.feed_title.as_deref().unwrap_or_default();
     let author = article.author.as_deref().unwrap_or_default();
     let date = article.published.map(output::format_timestamp);
     let mut header = vec![
         ("Title", Cow::Borrowed(article.title.as_str())),
-        ("Feed", Cow::Borrowed(article.feed_title.as_str())),
+        ("Feed", Cow::Borrowed(feed)),
         ("Author", Cow::Borrowed(author)),
         ("Date", Cow::Owned(date.unwrap_or_default())),
         ("URL", Cow::Borrowed(article.url.as_str())),

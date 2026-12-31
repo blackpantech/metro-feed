@@ -171,10 +171,6 @@ pub(crate) fn copy_entry_to_item(
 ///
 /// Returns [`MetroError::Generic`] if the database query fails or the stored
 /// row is invalid.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the reading of saved items")
-)]
 pub(crate) fn load_item_copy(
     conn: &Connection,
     id: SavedItemId,

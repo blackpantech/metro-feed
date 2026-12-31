@@ -484,7 +484,7 @@ pub fn mark_entries_and_items(
 
 /// [`mark`] inside the caller's write transaction. On an error, the caller
 /// rolls back.
-fn mark_in(
+pub(crate) fn mark_in(
     tx: &Transaction<'_>,
     selection: ItemSelection<'_>,
     state: ReadState,

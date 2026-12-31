@@ -31,7 +31,10 @@
 
 use rusqlite::Connection;
 
-use super::open::{self, Marking, OpenedLink};
+use super::{
+    open::{self, Marking, OpenedLink},
+    text::{self, FoundText},
+};
 use crate::{
     MetroError,
     browser::Browser,
@@ -43,18 +46,22 @@ use crate::{
     url,
 };
 
-/// How to read an entry.
+/// How to read an entry or a saved item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReadOptions {
-    /// Show the whole page instead of its article, and never the feed's text.
+    /// Show the whole page instead of its article, and nothing else: neither
+    /// the feed's text nor a copy, which is left as it is.
     pub raw: bool,
+    /// Download the page again although there is a copy of its article, and
+    /// replace that copy. This changes nothing without a copy, or with `raw`.
+    pub refresh: bool,
     /// Number of columns of the text.
     pub width: usize,
-    /// What happens to the read state of the entry.
+    /// What happens to the read state of what is read.
     pub marking: Marking,
 }
 
-/// How an entry was shown.
+/// How an entry or a saved item was shown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadOutcome {
     /// Its text is ready to be printed.
@@ -63,23 +70,26 @@ pub enum ReadOutcome {
     Opened(OpenedLink),
 }
 
-/// The text of an entry, with what a frontend shows around it.
+/// The text of an entry or of a saved item, with what a frontend shows around
+/// it.
 ///
 /// `text` and `links` hold no control character other than the line breaks of
 /// `text`. The other fields can hold some, since they are remote text as
 /// received: a frontend must filter them before showing them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Article {
-    /// Title of the article. Empty when neither the page nor the feed gives
-    /// one.
+    /// Title of the article, or that of the saved item. Empty for an entry when
+    /// neither the page nor the feed gives one.
     pub title: String,
-    /// The link of the entry as published. Empty for an entry without one.
+    /// The link of the entry as published, or that of the item as saved. Empty
+    /// for an entry without one.
     pub url: String,
-    /// Title of the feed of the entry.
-    pub feed_title: String,
+    /// Title of the feed of the entry. `None` for a saved item.
+    pub feed_title: Option<String>,
     /// Who wrote the article, if the feed or the page says it.
     pub author: Option<String>,
-    /// When the entry was published (Unix seconds), if the feed says it.
+    /// When the entry was published (Unix seconds), if the feed says it. `None`
+    /// for a saved item.
     pub published: Option<u64>,
     /// Where the text comes from.
     pub source: TextSource,
@@ -93,23 +103,21 @@ pub struct Article {
 /// Where the text of an [`Article`] comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TextSource {
-    /// The page of the entry.
+    /// The page of the link, which has just been downloaded.
     Page,
+    /// The copy that was kept of the article of the page.
+    Copy {
+        /// When the copy was made (Unix seconds).
+        fetched_at: u64,
+        /// Why the page was not used, if it was asked for
+        /// ([`ReadOptions::refresh`]).
+        reason: Option<String>,
+    },
     /// The content or the summary that the feed gave.
     Feed {
         /// Why the page was not used.
         reason: String,
     },
-}
-
-/// A text to show, with what the page says about it.
-struct FoundText {
-    /// Title of the extracted article.
-    title: Option<String>,
-    /// Author named by the extracted article.
-    byline: Option<String>,
-    /// The text, which is not empty.
-    rendered: RenderedText,
 }
 
 /// Get the text of an entry, or open its page in the browser if its site always
@@ -151,14 +159,14 @@ pub fn read_entry<P: PageFetcher, B: Browser>(
 
     let link = web_link(&entry);
     let has_page = link.is_ok();
-    let (source, found) = match link.and_then(|link| page_text(pages, link, options)) {
-        Ok(found) => (TextSource::Page, found),
+    let found = match link.and_then(|link| text::page_text(pages, link, options)) {
+        Ok(found) => found,
         Err(error) => match feed_text(&entry, options) {
-            Some(found) => {
+            Some(rendered) => {
                 let reason = error.into_message();
-                (TextSource::Feed { reason }, found)
+                FoundText::without_article(TextSource::Feed { reason }, rendered)
             }
-            None if has_page => return Err(suggest_browser(error, id)),
+            None if has_page => return Err(text::suggest_browser(error, id)),
             None => return Err(error),
         },
     };
@@ -167,10 +175,10 @@ pub fn read_entry<P: PageFetcher, B: Browser>(
     Ok(ReadOutcome::Article(Article {
         title: found.title.unwrap_or(entry.title),
         url: entry.url,
-        feed_title,
+        feed_title: Some(feed_title),
         author: entry.author.or(found.byline),
         published: entry.published,
-        source,
+        source: found.source,
         text: found.rendered.text,
         links: found.rendered.links,
     }))
@@ -185,35 +193,11 @@ fn web_link(entry: &Entry) -> Result<&str, MetroError> {
     }
 }
 
-/// Download the page at `link` and render its article, or all of it.
-fn page_text<P: PageFetcher>(
-    pages: &P,
-    link: &str,
-    options: ReadOptions,
-) -> Result<FoundText, MetroError> {
-    let page = pages.fetch(link)?;
-    let base_url = Some(page.final_url.as_str());
-    if options.raw {
-        Ok(FoundText {
-            title: None,
-            byline: None,
-            rendered: reader::render_page(&page.html, base_url, options.width)?,
-        })
-    } else {
-        let article = reader::extract_article(&page.html, &page.final_url)?;
-        Ok(FoundText {
-            title: article.title,
-            byline: article.byline,
-            rendered: reader::render_page(&article.html, base_url, options.width)?,
-        })
-    }
-}
-
 /// Render the content that the feed gave for an entry, or else its summary.
 ///
 /// `None` with the raw option, and when neither shows anything or the reader
 /// refuses them.
-fn feed_text(entry: &Entry, options: ReadOptions) -> Option<FoundText> {
+fn feed_text(entry: &Entry, options: ReadOptions) -> Option<RenderedText> {
     if options.raw {
         return None;
     }
@@ -222,24 +206,6 @@ fn feed_text(entry: &Entry, options: ReadOptions) -> Option<FoundText> {
         .flatten()
         .filter_map(|text| reader::render_feed_text(text, entry.link(), options.width).ok())
         .find(|rendered| !rendered.text.is_empty())
-        .map(|rendered| FoundText {
-            title: None,
-            byline: None,
-            rendered,
-        })
-}
-
-/// Add to the error of a page how to open it in the browser, which may show
-/// what Metro cannot.
-fn suggest_browser(error: MetroError, id: EntryId) -> MetroError {
-    let class = match error {
-        MetroError::Network(_) => MetroError::Network,
-        _ => MetroError::Generic,
-    };
-    class(format!(
-        "{}; to open it in the browser, run `metro open {id}`",
-        error.into_message()
-    ))
 }
 
 #[cfg(all(test, feature = "test-utils"))]
@@ -264,6 +230,7 @@ mod tests {
 
     const OPTIONS: ReadOptions = ReadOptions {
         raw: false,
+        refresh: false,
         width: 60,
         marking: Marking::MarkRead,
     };
@@ -379,7 +346,7 @@ mod tests {
         assert_eq!(article.source, TextSource::Page);
         assert_eq!(article.title, ARTICLE_TITLE);
         assert_eq!(article.url, LINK);
-        assert_eq!(article.feed_title, "Blog");
+        assert_eq!(article.feed_title.as_deref(), Some("Blog"));
         assert_eq!(article.published, Some(test_utils::recent_published()));
         assert!(
             article.text.contains("six tomato plants"),
@@ -454,7 +421,7 @@ mod tests {
         assert_eq!(article.source, from_feed(NO_NETWORK));
         assert_eq!(article.title, "Entry g1");
         assert_eq!(article.url, LINK);
-        assert_eq!(article.feed_title, "Blog");
+        assert_eq!(article.feed_title.as_deref(), Some("Blog"));
         assert!(article.text.starts_with("word word"), "{}", article.text);
         assert!(!article.text.contains("A summary"), "{}", article.text);
         assert!(widest_line(&article.text) <= OPTIONS.width);
@@ -776,7 +743,7 @@ mod tests {
 
         assert!(
             matches!(&outcome, ReadOutcome::Article(article)
-                if article.title == ARTICLE_TITLE && article.feed_title == "Blog"),
+                if article.title == ARTICLE_TITLE && article.feed_title.as_deref() == Some("Blog")),
             "{outcome:?}"
         );
     }

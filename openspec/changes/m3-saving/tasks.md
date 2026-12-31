@@ -120,7 +120,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils reading::`.
 - **Done when**: the tests of entries are unchanged (section 12 changes them).
 
-- [ ] 11.1 Add `read_saved_item` and opening. Verify tests for a copy without any request, two widths, no copy, a refresh that succeeds, fails and has nothing to replace, raw, a video, a Wikipedia link, a page without an article, the item's own title, and no marking
+- [x] 11.1 Add `read_saved_item` and opening. Verify tests for a copy without any request, two widths, no copy, a refresh that succeeds, fails and has nothing to replace, raw, a video, a Wikipedia link, a page without an article, the item's own title, and no marking
 
 ## 12. `feat: adding the copies of read entries`
 

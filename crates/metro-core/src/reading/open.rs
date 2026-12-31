@@ -1,24 +1,26 @@
-//! Opening an entry or the site of a feed in the browser.
+//! Opening an entry, a saved item or the site of a feed in the browser.
 
 use rusqlite::Connection;
 
 use crate::{
     MetroError,
     browser::{self, Browser},
-    models::{EntryId, FeedId},
+    models::{EntryId, FeedId, SavedItemId},
     store::{
         entries::{self, EntrySelection, ReadState},
         feeds,
+        saved::{self, ItemSelection},
     },
 };
 
-/// What happens to the read state of an entry once it has been shown.
+/// What happens to the read state of an entry or of a saved item once it has
+/// been shown.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Marking {
-    /// The entry becomes read.
+    /// It becomes read.
     #[default]
     MarkRead,
-    /// The entry keeps its state.
+    /// It keeps its state.
     LeaveUnchanged,
 }
 
@@ -28,9 +30,10 @@ pub enum Marking {
 /// characters before showing them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenedLink {
-    /// Title of the entry or of the feed. Empty for an entry without one.
+    /// Title of the entry, of the item or of the feed. Empty for an entry
+    /// without one.
     pub title: String,
-    /// The link as published.
+    /// The link as published, or as saved.
     pub url: String,
 }
 
@@ -67,6 +70,43 @@ pub fn open_entry<B: Browser>(
     })
 }
 
+/// Open the URL of a saved item in the browser, then mark the item as `marking`
+/// says. The entry it was saved from does not change.
+///
+/// The browser receives the URL as it was saved, the start time of a video
+/// included. No lock is held on the database while the browser is launched.
+/// `conn` must be a migrated connection.
+///
+/// # Errors
+///
+/// The item is unchanged in any of these cases:
+///
+/// - [`MetroError::NotFound`] if no item exists with the given ID.
+/// - [`MetroError::Generic`] if no browser can be launched. The message holds
+///   the URL.
+/// - [`MetroError::Generic`] if a database operation fails. When it is the
+///   marking, the browser has already been launched.
+pub fn open_saved_item<B: Browser>(
+    conn: &mut Connection,
+    browser: &B,
+    id: SavedItemId,
+    marking: Marking,
+) -> Result<OpenedLink, MetroError> {
+    let item = saved::get_item(conn, id)?.item;
+    browser::open_link(browser, &item.url)?;
+    if marking == Marking::MarkRead {
+        unless_removed(saved::mark(
+            conn,
+            ItemSelection::Ids(&[id]),
+            ReadState::Read,
+        ))?;
+    }
+    Ok(OpenedLink {
+        title: item.title,
+        url: item.url,
+    })
+}
+
 /// Open the site of a feed in the browser. No entry changes.
 ///
 /// `conn` must be a migrated connection.
@@ -91,15 +131,25 @@ pub fn open_feed_site<B: Browser>(
 }
 
 /// Mark an entry that has just been shown as `marking` says.
-///
-/// Another process can prune the entry or remove its feed in the meantime. The
-/// user has seen it all the same, so there is nothing left to mark and no
-/// error to report.
 pub(super) fn mark(conn: &mut Connection, id: EntryId, marking: Marking) -> Result<(), MetroError> {
     if marking == Marking::LeaveUnchanged {
         return Ok(());
     }
-    match entries::mark(conn, EntrySelection::Ids(&[id]), ReadState::Read) {
+    unless_removed(entries::mark(
+        conn,
+        EntrySelection::Ids(&[id]),
+        ReadState::Read,
+    ))
+}
+
+/// The result of marking what has just been shown, without the error of an
+/// entry or an item that no longer exists.
+///
+/// Another process can prune the entry, remove its feed or remove the item in
+/// the meantime. The user has seen it all the same, so there is nothing left to
+/// mark and no error to report.
+pub(super) fn unless_removed(marked: Result<usize, MetroError>) -> Result<(), MetroError> {
+    match marked {
         Ok(_) | Err(MetroError::NotFound(_)) => Ok(()),
         Err(error) => Err(error),
     }
@@ -227,6 +277,48 @@ mod tests {
         assert!(browser.urls().is_empty(), "a browser was launched");
     }
 
+    const VIDEO: &str = "https://youtu.be/abcdefghijk?t=120";
+
+    #[test]
+    fn test_a_saved_item_opens_at_its_exact_url_and_becomes_read() {
+        let mut conn = conn_with_links(&[Some(LINK)]);
+        for (url, entry_id) in [(LINK, Some(EntryId::new(1))), (VIDEO, None)] {
+            let id = test_support::save_item(&mut conn, url, "To open", entry_id);
+
+            let browser = MockBrowser::new();
+            open_saved_item(&mut conn, &browser, id, Marking::LeaveUnchanged).unwrap();
+            assert_eq!(browser.urls(), [url]);
+            assert!(!test_support::is_item_read(&conn, id), "{url}");
+
+            let opened = open_saved_item(&mut conn, &browser, id, Marking::MarkRead).unwrap();
+            assert_eq!(browser.urls(), [url, url]);
+            assert_eq!(opened.title, "To open");
+            assert_eq!(opened.url, url);
+            assert!(test_support::is_item_read(&conn, id), "{url}");
+        }
+        // The entry it was saved from has its own state.
+        assert!(!test_support::is_read(&conn, 1));
+    }
+
+    #[test]
+    fn test_a_saved_item_that_cannot_be_opened_stays_unread() {
+        let mut conn = test_utils::test_conn();
+        let id = test_support::save_item(&mut conn, VIDEO, "To open", None);
+
+        let browser = MockBrowser::missing();
+        let error = open_saved_item(&mut conn, &browser, id, Marking::MarkRead).unwrap_err();
+        assert!(matches!(error, MetroError::Generic(_)), "{error:?}");
+        assert!(error.to_string().contains(VIDEO), "{error}");
+        assert!(!test_support::is_item_read(&conn, id));
+
+        let browser = MockBrowser::new();
+        let unknown = SavedItemId::new(999);
+        let error = open_saved_item(&mut conn, &browser, unknown, Marking::MarkRead).unwrap_err();
+        assert!(matches!(error, MetroError::NotFound(_)), "{error:?}");
+        assert!(error.to_string().contains("s999"), "{error}");
+        assert!(browser.urls().is_empty(), "a browser was launched");
+    }
+
     #[test]
     fn test_a_feed_opens_at_its_site_and_marks_nothing() {
         let conn = conn_with_links(&[Some(LINK)]);
@@ -251,14 +343,14 @@ mod tests {
         assert!(browser.urls().is_empty(), "a browser was launched");
     }
 
-    /// A browser that takes so long to start that another process removes every
-    /// entry before it is launched.
-    struct SlowBrowser<'a>(&'a TempPath);
+    /// A browser that takes so long to start that another process removes what
+    /// is opened, with this statement, before it is launched.
+    struct SlowBrowser<'a>(&'a TempPath, &'static str);
 
     impl Browser for SlowBrowser<'_> {
         fn open(&self, _: &Url) -> io::Result<()> {
             let conn = db::open_migrated(self.0.path()).unwrap();
-            assert_eq!(conn.execute("DELETE FROM entries", []).unwrap(), 1);
+            assert_eq!(conn.execute(self.1, []).unwrap(), 1);
             Ok(())
         }
     }
@@ -269,8 +361,19 @@ mod tests {
         let mut conn = db::open_migrated(path.path()).unwrap();
         subscribe(&mut conn, SITE, &[Some(LINK)]);
 
-        let browser = SlowBrowser(&path);
+        let browser = SlowBrowser(&path, "DELETE FROM entries");
         let opened = open_entry(&mut conn, &browser, EntryId::new(1), Marking::MarkRead).unwrap();
         assert_eq!(opened.url, LINK);
+    }
+
+    #[test]
+    fn test_a_saved_item_removed_during_the_launch_is_still_opened() {
+        let path = TempPath::new();
+        let mut conn = db::open_migrated(path.path()).unwrap();
+        let id = test_support::save_item(&mut conn, VIDEO, "To open", None);
+
+        let browser = SlowBrowser(&path, "DELETE FROM saved_items");
+        let opened = open_saved_item(&mut conn, &browser, id, Marking::MarkRead).unwrap();
+        assert_eq!(opened.url, VIDEO);
     }
 }
