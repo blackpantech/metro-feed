@@ -16,9 +16,10 @@
 //!   autodiscovery and `YouTube` channel pages, and decoding the bytes of a
 //!   page, with no I/O.
 //! - [`youtube`]: channel ids, input classification, channel URLs, reading the
-//!   id from a channel page and recognizing the pages of the site, with no I/O.
-//! - `video` (private): recognizing the links of video sites (`video` →
-//!   `youtube` / `url`), with no I/O.
+//!   id from a channel page, recognizing the pages of the site and finding the
+//!   video of a link, with no I/O.
+//! - `video` (private): recognizing the links of video sites and the video that
+//!   a link shows (`video` → `youtube` / `url`), with no I/O.
 //! - `sites` (private): recognizing the links that open in the browser instead
 //!   of being rendered, on video sites and others (`sites` → `video` / `url`),
 //!   with no I/O.

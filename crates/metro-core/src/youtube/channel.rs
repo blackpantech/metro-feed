@@ -51,12 +51,9 @@ impl FromStr for ChannelId {
     /// Returns [`MetroError::Usage`] when `s` is not `UC` followed by 22
     /// characters from `[A-Za-z0-9_-]`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let is_valid = s.strip_prefix(PREFIX).is_some_and(|suffix| {
-            suffix.len() == SUFFIX_LEN
-                && suffix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-        });
+        let is_valid = s
+            .strip_prefix(PREFIX)
+            .is_some_and(|suffix| is_id(suffix, SUFFIX_LEN));
         if !is_valid {
             return Err(MetroError::Usage(format!(
                 "invalid YouTube channel id {s:?}: expected {PREFIX} followed by \
@@ -65,6 +62,15 @@ impl FromStr for ChannelId {
         }
         Ok(Self(s.to_string()))
     }
+}
+
+/// Return `true` when `text` is `len` characters from `[A-Za-z0-9_-]`, the
+/// alphabet of every id of the site, videos included.
+pub(super) fn is_id(text: &str, len: usize) -> bool {
+    text.len() == len
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
 }
 
 #[cfg(test)]

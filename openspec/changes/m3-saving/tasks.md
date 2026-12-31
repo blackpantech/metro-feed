@@ -54,7 +54,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core youtube:: video::`.
 - **Done when**: every documented form gives the same URL.
 
-- [ ] 5.1 Implement the video ID, its canonical URL and `video::recognize`. Verify a table test: every form and host, extra parameters, a wrong length, a playlist, a channel, a look-alike host
+- [x] 5.1 Implement the video ID, its canonical URL and `video::recognize`. Verify a table test: every form and host, extra parameters, a wrong length, a playlist, a channel, a look-alike host
 
 ## 6. `feat: adding the storage of saved items`
 
