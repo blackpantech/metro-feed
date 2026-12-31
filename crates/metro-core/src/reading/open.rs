@@ -131,7 +131,7 @@ pub fn open_feed_site<B: Browser>(
 }
 
 /// Mark an entry that has just been shown as `marking` says.
-pub(super) fn mark(conn: &mut Connection, id: EntryId, marking: Marking) -> Result<(), MetroError> {
+fn mark(conn: &mut Connection, id: EntryId, marking: Marking) -> Result<(), MetroError> {
     if marking == Marking::LeaveUnchanged {
         return Ok(());
     }
@@ -200,6 +200,8 @@ mod tests {
         assert_eq!(opened.url, LINK);
         assert!(test_support::is_read(&conn, 2));
         assert!(!test_support::is_read(&conn, 1));
+        // The text was not shown, so no copy is kept.
+        assert_eq!(test_utils::row_count(&conn, "entry_content"), 0);
     }
 
     #[test]

@@ -1102,11 +1102,11 @@ mod end_to_end_tests {
     fn test_read_end_to_end() {
         let db = TempPath::new();
         let page = test_utils::load_fixture("reading/blog-post.html").unwrap();
-        // One request for each of the two articles, and one for the missing
-        // page.
+        // One request for the article, which is then read from its copy, and
+        // one for the missing page.
         let base = serve(
             vec![("/1", "text/html", String::from_utf8(page).unwrap())],
-            3,
+            2,
         );
         add_feeds_offline(&db, &["https://a.example.com/feed".to_string()]);
         let conn = db::open_migrated(db.path()).unwrap();
@@ -1136,7 +1136,7 @@ mod end_to_end_tests {
         assert_eq!(run.code, 0, "{}", run.err);
         assert_eq!(run.out.lines().count(), 1, "{}", run.out);
         let value: Value = serde_json::from_str(&run.out).unwrap();
-        assert_eq!(value["source"], "page");
+        assert_eq!(value["source"], "copy");
         assert_eq!(value["links"][0], format!("{base}/2026/lamps"));
 
         for (id, code, message) in [

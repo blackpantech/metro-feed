@@ -10,11 +10,11 @@ use crate::{
     models::{EntryId, FolderId, FolderKind, SavedItem, SavedItemId, SavedKind},
     parse::FetchedEntry,
     reader,
-    reading::test_support,
+    reading::test_support::{self, EARLIER},
     store::{
         content::{self, NewCopy, StoredCopy},
         entries::{self, ReadState},
-        folders, prune,
+        feeds, folders, prune,
         saved::{self, ItemSelection},
     },
     test_utils::{self, MockPages, MockVideoTitles, TempPath},
@@ -35,8 +35,6 @@ const PLAYLIST: &str = "https://www.youtube.com/playlist?list=PL1";
 const NO_NETWORK: &str = "no network in this test";
 const NO_ARTICLE: &str = "the page holds no readable article";
 const NO_TITLE: &str = "the page has no title";
-/// Date of the copies that no test gets from the clock.
-const EARLIER: i64 = 1_000;
 
 /// The copy of an entry that was read.
 const ENTRY_COPY: NewCopy<'static> = NewCopy {
@@ -1022,6 +1020,47 @@ fn test_entry_pruned_during_the_request_is_saved_without_a_source() {
     assert_eq!(outcome.item.item.source_entry_id, None);
     assert_eq!(outcome.item.item.title, "Title of the entry");
     assert_eq!(outcome.copy, CopyOutcome::Stored);
+}
+
+/// SQLite gives the ID of the last entry to the next one inserted, once the
+/// last entry is gone. That one has a copy, which must not serve for the first.
+#[test]
+fn test_entry_that_took_the_id_during_the_request_is_not_mixed_up() {
+    for (entry_title, options, title, copied) in [
+        (
+            Some("Title of the entry"),
+            COPY,
+            "Title of the entry",
+            CopyOutcome::Stored,
+        ),
+        (None, COPY, ARTICLE_TITLE, CopyOutcome::Stored),
+        (
+            None,
+            SaveOptions::default(),
+            ARTICLE_TITLE,
+            CopyOutcome::NotRequested,
+        ),
+    ] {
+        let path = TempPath::new();
+        let mut conn = db::open_migrated(path.path()).unwrap();
+        let id = new_entry(&mut conn, Some(LINK), entry_title);
+        let saving = save_during(&mut conn, &path, SaveTarget::Entry(id), options, |other| {
+            let feed_id = entries::get_entry(other, id).unwrap().feed_id;
+            feeds::remove_feed(other, feed_id).unwrap();
+            let new_id = new_entry(other, Some("https://other.example/new"), None);
+            assert_eq!(new_id, id);
+            copy_entry(other, new_id, &ENTRY_COPY);
+        });
+
+        let outcome = saving.after_pages(&[LINK]);
+        assert_eq!(outcome.item.item.url, LINK);
+        assert_eq!(outcome.item.item.source_entry_id, None);
+        assert_eq!(outcome.item.item.title, title);
+        assert_eq!(outcome.copy, copied);
+        if let Some(copy) = item_copy(&conn, &outcome) {
+            assert!(copy.html.contains("six tomato plants"), "{}", copy.html);
+        }
+    }
 }
 
 #[test]

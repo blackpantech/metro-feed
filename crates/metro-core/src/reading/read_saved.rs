@@ -165,7 +165,10 @@ mod tests {
         http::page::Page,
         models::EntryId,
         parse::FetchedEntry,
-        reading::{OpenedLink, TextSource, test_support},
+        reading::{
+            OpenedLink, TextSource,
+            test_support::{self, COPY, EARLIER, OPTIONS, RAW, REFRESH},
+        },
         store::content::{NewCopy, StoredCopy},
         test_utils::{self, MockBrowser, MockPages, TempPath},
     };
@@ -178,31 +181,6 @@ mod tests {
     const TITLE: &str = "To read";
     const NO_ARTICLE: &str = "the page holds no readable article";
     const NO_NETWORK: &str = "no network in this test";
-    /// A date that no test gets from the clock.
-    const EARLIER: i64 = 1_000;
-
-    const COPY: NewCopy<'static> = NewCopy {
-        title: Some("Title on the page"),
-        author: Some("Ada"),
-        html: "<p>Text of the copy, which is long enough to take several lines in a narrow \
-               terminal, and fewer lines in a <a href=\"https://example.com/wide\">wide</a> \
-               one, because it goes on for some time without saying anything else.</p>",
-    };
-
-    const OPTIONS: ReadOptions = ReadOptions {
-        raw: false,
-        refresh: false,
-        width: 60,
-        marking: Marking::MarkRead,
-    };
-    const REFRESH: ReadOptions = ReadOptions {
-        refresh: true,
-        ..OPTIONS
-    };
-    const RAW: ReadOptions = ReadOptions {
-        raw: true,
-        ..OPTIONS
-    };
 
     fn fixture(name: &str) -> String {
         String::from_utf8(test_utils::load_fixture(name).unwrap()).unwrap()
@@ -268,13 +246,6 @@ mod tests {
         .unwrap()
     }
 
-    fn from_copy(reason: Option<&str>) -> TextSource {
-        TextSource::Copy {
-            fetched_at: EARLIER.unsigned_abs(),
-            reason: reason.map(str::to_string),
-        }
-    }
-
     /// What reading an item gave, and what it did.
     struct Reading {
         result: Result<ReadOutcome, MetroError>,
@@ -332,7 +303,7 @@ mod tests {
 
         let article = read(&mut conn, id, OPTIONS, || Ok(blog_post())).article(&[]);
 
-        assert_eq!(article.source, from_copy(None));
+        assert_eq!(article.source, test_support::from_copy(None));
         assert!(article.text.starts_with("Text of the copy"));
         assert_eq!(article.links, ["https://example.com/wide"]);
         // The title is that of the item, not the one of the copy.
@@ -475,7 +446,7 @@ mod tests {
             ),
         ] {
             let article = reading.article(&[LINK]);
-            assert_eq!(article.source, from_copy(Some(reason)));
+            assert_eq!(article.source, test_support::from_copy(Some(reason)));
             assert_eq!(article.author.as_deref(), Some("Ada"));
             assert!(article.text.starts_with("Text of the copy"));
         }

@@ -104,8 +104,8 @@ struct Request<'a> {
     given_title: Option<&'a str>,
     /// Title of the entry, for a new item only. Never blank.
     entry_title: Option<&'a str>,
-    /// The entry the link comes from.
-    entry_id: Option<EntryId>,
+    /// The entry the link comes from, as it was before any request.
+    entry: Option<&'a Entry>,
     /// The folder asked for.
     folder_id: Option<FolderId>,
     fetching: Fetching,
@@ -176,12 +176,12 @@ pub fn save<P: PageFetcher, V: VideoTitles>(
 ) -> Result<SaveOutcome, MetroError> {
     let given_title = feeds::validate_explicit_title(options.title)?;
     let entry;
-    let (link, entry_title, entry_id) = match target {
+    let (link, entry_title, source) = match target {
         SaveTarget::Url(url) => (saved::normalize_saved_url(url)?, None, None),
         SaveTarget::Entry(id) => {
             entry = entries::get_entry(conn, id)?;
             let title = (!entry.title.is_empty()).then_some(entry.title.as_str());
-            (entry_link(&entry)?, title, Some(id))
+            (entry_link(&entry)?, title, Some(&entry))
         }
     };
     let request = Request {
@@ -189,7 +189,7 @@ pub fn save<P: PageFetcher, V: VideoTitles>(
         link,
         given_title,
         entry_title,
-        entry_id,
+        entry: source,
         folder_id: options.folder_id,
         fetching: options.fetching,
     };
@@ -234,6 +234,13 @@ fn store(
         folders::ensure_folder_kind(&tx, folder_id, FolderKind::Saved)?;
     }
 
+    // An entry that is gone gives neither its copy nor its ID, which another
+    // entry can have by now.
+    let entry_id = match request.entry {
+        Some(entry) if entries::is_still_stored(&tx, entry)? => Some(entry.id),
+        _ => None,
+    };
+
     let existing = saved::find_item_by_key(&tx, &request.link.key)?;
     let duplicate = existing.is_some();
     let mut moved = false;
@@ -254,7 +261,7 @@ fn store(
         }
         existing
     } else {
-        let Some(title) = new_title(&tx, request, answer)? else {
+        let Some(title) = new_title(&tx, request, entry_id, answer)? else {
             return Ok(None);
         };
         fetch_error = title.missing;
@@ -264,14 +271,14 @@ fn store(
                 link: &request.link,
                 title: &title.text,
                 folder_id: request.folder_id,
-                source_entry_id: request.entry_id,
+                source_entry_id: entry_id,
                 saved_at: now,
             },
         )?;
         saved::get_item(&tx, id)?
     };
 
-    let Some(copy) = give_copy(&tx, request, &item, answer, now)? else {
+    let Some(copy) = give_copy(&tx, request, entry_id, &item, answer, now)? else {
         return Ok(None);
     };
     if copy == CopyOutcome::Failed {
@@ -290,10 +297,12 @@ fn store(
 }
 
 /// Choose the title of a new item, or return `None` if the network must be
-/// asked for it.
+/// asked for it. `entry_id` is the entry the link comes from, if it still
+/// exists.
 fn new_title(
     tx: &Transaction<'_>,
     request: &Request<'_>,
+    entry_id: Option<EntryId>,
     answer: Option<&Answer>,
 ) -> Result<Option<NewTitle>, MetroError> {
     let known = |text: &str| NewTitle {
@@ -313,7 +322,7 @@ fn new_title(
     }
     // The copy of the entry holds the title of its page, if the page has one:
     // there is nothing left to request.
-    if let Some(entry_id) = request.entry_id
+    if let Some(entry_id) = entry_id
         && let Some(copy) = content::load_entry_copy(tx, entry_id)?
     {
         return Ok(Some(copy.title.as_deref().map_or_else(
@@ -330,10 +339,12 @@ fn new_title(
 }
 
 /// Give the item the copy asked for, or return `None` if the network must be
-/// asked for the article.
+/// asked for the article. `entry_id` is the entry the link comes from, if it
+/// still exists.
 fn give_copy(
     tx: &Transaction<'_>,
     request: &Request<'_>,
+    entry_id: Option<EntryId>,
     item: &SavedItemInfo,
     answer: Option<&Answer>,
     now: i64,
@@ -348,7 +359,7 @@ fn give_copy(
         return Ok(Some(CopyOutcome::AlreadyStored));
     }
     let id = item.item.id;
-    if let Some(entry_id) = request.entry_id
+    if let Some(entry_id) = entry_id
         && content::copy_entry_to_item(tx, entry_id, id, now)?
     {
         return Ok(Some(CopyOutcome::Stored));

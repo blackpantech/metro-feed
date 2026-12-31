@@ -130,8 +130,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils reading:: feed_sync::`.
 - **Done when**: every branch of the flow in D10 has a test that checks the outcome, the requests and the stored copy.
 
-- [ ] 12.1 Store and use the copy in `read_entry`. Verify tests for a first and a second reading with the same title and author, no marking, a refresh that succeeds and one that fails, the feed's text (nothing stored, page requested next time), raw, a video, a Wikipedia link, opening, and an entry removed during the request
-- [ ] 12.2 Verify with tests that a refresh of feeds requests no article, and that pruning an entry or removing its feed removes the copy
+- [x] 12.1 Store and use the copy in `read_entry`. Verify tests for a first and a second reading with the same title and author, no marking, a refresh that succeeds and one that fails, the feed's text (nothing stored, page requested next time), raw, a video, a Wikipedia link, opening, and an entry removed during the request
+- [x] 12.2 Verify with tests that a refresh of feeds requests no article, and that pruning an entry or removing its feed removes the copy
 
 ## 13. `feat: adding the save and triage commands`
 

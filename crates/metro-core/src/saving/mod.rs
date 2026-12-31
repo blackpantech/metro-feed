@@ -26,7 +26,8 @@
 //!
 //! Running step 2 as a whole after the request is what makes it safe: another
 //! process can save the link, remove the item or prune the entry in the
-//! meantime, and each of these is found as if it had come before.
+//! meantime, and each of these is found as if it had come before. An entry
+//! whose ID now belongs to another one counts as pruned.
 //!
 //! # Title
 //!

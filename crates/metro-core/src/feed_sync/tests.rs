@@ -10,11 +10,11 @@ use crate::{
     MetroError,
     db::{self, clock},
     http::client::{FetchResult, FetchedDocument},
-    models::{FeedId, FeedKind, FolderKind, SavedItemId},
+    models::{EntryId, FeedId, FeedKind, FolderKind, SavedItemId},
     parse::FetchedEntry,
     store::{
         content::{self, NewCopy},
-        entries::ReadState,
+        entries::{self, EntrySelection, ReadState},
         feeds, folders,
         prune::DEFAULT_WINDOW_DAYS,
         saved::{self, ItemSelection},
@@ -1568,16 +1568,17 @@ fn new_item(conn: &mut Connection) -> SavedItemId {
     test_utils::insert_saved_item(conn, folder_id, false)
 }
 
+const COPY: NewCopy<'static> = NewCopy {
+    title: None,
+    author: None,
+    html: "<p>Text.</p>",
+};
+
 /// Give an item a copy made at `date`. If the item is read, its delay starts
 /// then.
 fn store_copy(conn: &mut Connection, id: SavedItemId, date: i64) {
-    let copy = NewCopy {
-        title: None,
-        author: None,
-        html: "<p>Text.</p>",
-    };
     let tx = conn.transaction().unwrap();
-    content::store_item_copy(&tx, id, &copy, date).unwrap();
+    content::store_item_copy(&tx, id, &COPY, date).unwrap();
     tx.commit().unwrap();
 }
 
@@ -1647,4 +1648,89 @@ fn test_refresh_does_not_count_expired_copies_as_pruned() {
     for id in expired {
         assert!(!has_copy(&conn, id), "{id}");
     }
+}
+
+// ---------------------------------------------------------------------------
+// Copies of entries (content cache spec)
+// ---------------------------------------------------------------------------
+
+/// Store an entry published `days` days ago, whose copy was made a year ago. It
+/// was read, then marked as `state` says.
+fn entry_with_copy(conn: &mut Connection, feed_id: FeedId, days: i64, state: ReadState) -> EntryId {
+    let guid = format!("{days} days, {state:?}");
+    insert_dated_entry(conn, feed_id, &guid, Some(days_ago(days)));
+    let id = EntryId::new(conn.last_insert_rowid().unsigned_abs());
+    let tx = conn.transaction().unwrap();
+    content::store_entry_copy(&tx, id, &COPY, days_ago(365)).unwrap();
+    tx.commit().unwrap();
+    for state in [ReadState::Read, state] {
+        entries::mark(conn, EntrySelection::Ids(&[id]), state).unwrap();
+    }
+    id
+}
+
+/// Whether an entry, which may be gone, has a copy.
+fn entry_has_copy(conn: &Connection, id: EntryId) -> bool {
+    content::load_entry_copy(conn, id).unwrap().is_some()
+}
+
+/// Only the documents of the feeds are requested, whatever the new entries link
+/// to.
+#[test]
+fn test_refresh_requests_no_article_and_stores_no_copy() {
+    let mut conn = test_utils::test_conn();
+    add_feeds(&mut conn, 1);
+    let fetcher = test_utils::url_fetcher(|_| {
+        let entries = ["g1", "g2"]
+            .map(|guid| test_utils::entry(guid, Some(&format!("https://example.com/{guid}"))));
+        Ok(test_utils::modified(
+            FeedKind::Rss,
+            None,
+            None,
+            entries.to_vec(),
+        ))
+    });
+
+    let report = refresh_all(&mut conn, &fetcher);
+
+    assert_eq!(report.new_entries(), 2);
+    assert_eq!(fetcher.urls(), ["https://feed0.example.com/rss"]);
+    assert_eq!(test_utils::row_count(&conn, "entry_content"), 0);
+}
+
+/// The copy neither keeps its entry nor leaves before it, whatever its own age
+/// and the read state.
+#[test]
+fn test_copy_of_an_entry_is_pruned_with_it_and_not_before() {
+    let mut conn = test_utils::test_conn();
+    let feed_id = add_feeds(&mut conn, 1)[0];
+    let states = [ReadState::Read, ReadState::Unread];
+    let old = states.map(|state| entry_with_copy(&mut conn, feed_id, 31, state));
+    let recent = states.map(|state| entry_with_copy(&mut conn, feed_id, 29, state));
+    let fetcher = MockFetcher::new(|_, _, _| Ok(test_utils::not_modified()));
+
+    let report = refresh_all(&mut conn, &fetcher);
+
+    assert_eq!(report.pruned, 2);
+    for id in old {
+        assert!(!entry_has_copy(&conn, id), "{id}");
+    }
+    for id in recent {
+        assert!(entry_has_copy(&conn, id), "{id}");
+    }
+    assert_eq!(test_utils::row_count(&conn, "entry_content"), 2);
+}
+
+#[test]
+fn test_removing_a_feed_removes_the_copies_of_its_entries() {
+    let mut conn = test_utils::test_conn();
+    let ids = add_feeds(&mut conn, 2);
+    let [removed, kept] =
+        [ids[0], ids[1]].map(|id| entry_with_copy(&mut conn, id, 1, ReadState::Read));
+
+    feeds::remove_feed(&mut conn, ids[0]).unwrap();
+
+    assert!(!entry_has_copy(&conn, removed));
+    assert!(entry_has_copy(&conn, kept));
+    assert_eq!(test_utils::row_count(&conn, "entry_content"), 1);
 }

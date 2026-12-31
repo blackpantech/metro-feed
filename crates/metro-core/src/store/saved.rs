@@ -120,7 +120,7 @@ pub(crate) struct NewSavedItem<'a> {
     pub(crate) title: &'a str,
     /// The folder asked for, or `None` for the default one.
     pub(crate) folder_id: Option<FolderId>,
-    /// The entry the item is saved from.
+    /// The entry the item is saved from, which exists.
     pub(crate) source_entry_id: Option<EntryId>,
     /// Time of saving, in Unix seconds.
     pub(crate) saved_at: i64,
@@ -219,9 +219,9 @@ pub(crate) fn find_item_by_key(
 /// Without an explicit folder, the item goes to the default one, which is
 /// created if needed.
 ///
-/// The source entry can have been pruned since the caller read it. The link is
-/// saved all the same, without a source entry, as if the pruning had come
-/// later.
+/// The source entry, if there is one, must exist. An entry loaded before a
+/// request can be gone since, so the caller checks it in the same transaction
+/// with `entries::is_still_stored`, and gives `None` if it is gone.
 ///
 /// # Errors
 ///
@@ -238,7 +238,7 @@ pub(crate) fn insert_item(
 
     tx.execute(
         "INSERT INTO saved_items (url_key, url, title, kind, folder_id, saved_at, source_entry_id) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, (SELECT id FROM entries WHERE id = ?7))",
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         params![
             item.link.key,
             item.link.url,
@@ -961,13 +961,6 @@ mod tests {
                 ..before
             }
         );
-    }
-
-    #[test]
-    fn test_entry_pruned_before_the_insertion_is_no_error() {
-        let mut conn = test_utils::test_conn();
-        let id = save_entry(&mut conn, EntryId::new(999));
-        assert_eq!(item(&conn, id).source_entry_id, None);
     }
 
     #[test]

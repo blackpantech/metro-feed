@@ -387,14 +387,14 @@ pub fn mark(
     Ok(changed)
 }
 
-/// [`mark`] inside the caller's write transaction, for a caller that marks
-/// something else with the entries.
+/// [`mark`] inside the caller's write transaction, for a caller that writes
+/// something else with it.
 ///
 /// # Errors
 ///
 /// Those of [`mark`]. Some entries can be changed already: the caller must then
 /// roll back.
-pub(super) fn mark_in(
+pub(crate) fn mark_in(
     tx: &Transaction<'_>,
     selection: EntrySelection<'_>,
     state: ReadState,
@@ -433,6 +433,32 @@ pub(super) fn mark_in(
         EntrySelection::All => tx.execute(MARK_SQL, params![is_read])?,
     };
     Ok(changed)
+}
+
+/// Tell whether `entry`, loaded earlier, is still in the database.
+///
+/// Its ID alone does not tell: SQLite gives the ID of the last entry to the
+/// next one inserted, once the last entry is gone. The feed, the GUID and the
+/// URL of an entry never change, so another value means another entry. Whoever
+/// loads an entry, then waits for the network, must call this in the
+/// transaction that writes the result, and treat `false` as a removed entry.
+///
+/// # Errors
+///
+/// Returns [`MetroError::Generic`] if the database query fails.
+pub(crate) fn is_still_stored(tx: &Transaction<'_>, entry: &Entry) -> Result<bool, MetroError> {
+    let stored = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM entries \
+         WHERE id = ?1 AND feed_id = ?2 AND guid = ?3 AND url = ?4)",
+        params![
+            entry.id.inner(),
+            entry.feed_id.inner(),
+            entry.guid,
+            entry.url
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(stored)
 }
 
 /// Verify that an entry exists, without loading its content.
@@ -785,6 +811,32 @@ mod tests {
         let err = get_entry(&conn, EntryId::new(999)).unwrap_err();
         assert!(matches!(err, MetroError::NotFound(_)), "{err:?}");
         assert!(err.to_string().contains("e999"), "{err}");
+    }
+
+    #[test]
+    fn test_another_entry_with_the_same_id_is_not_the_one_loaded() {
+        let mut conn = test_utils::test_conn();
+        let feed_id = feed(&mut conn, "https://example.com/feed.xml");
+        feed(&mut conn, "https://other.example.com/feed.xml");
+        let id = insert(&conn, feed_id, "g", None, 1, false);
+        let entry = get_entry(&conn, id).unwrap();
+        let mut is_stored_after = |change: &str| {
+            // Dropping the transaction undoes the change.
+            let tx = conn.transaction().unwrap();
+            assert_eq!(tx.execute(change, []).unwrap(), 1, "{change}");
+            is_still_stored(&tx, &entry).unwrap()
+        };
+
+        assert!(is_stored_after("UPDATE entries SET is_read = 1"));
+        for change in [
+            "DELETE FROM entries",
+            "UPDATE entries SET id = 2",
+            "UPDATE entries SET feed_id = 2",
+            "UPDATE entries SET guid = 'other'",
+            "UPDATE entries SET url = 'https://example.com/other'",
+        ] {
+            assert!(!is_stored_after(change), "{change}");
+        }
     }
 
     #[test]

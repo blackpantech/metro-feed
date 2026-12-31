@@ -108,7 +108,7 @@ pub(super) fn copy_or_page<P: PageFetcher>(
 ///   not the item or the entry: pass the error to [`suggest_browser`], or keep
 ///   only its message.
 /// - [`MetroError::Generic`] if it is not HTML, or shows no text.
-pub(super) fn page_text<P: PageFetcher>(
+fn page_text<P: PageFetcher>(
     pages: &P,
     link: &str,
     options: ReadOptions,

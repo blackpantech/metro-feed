@@ -14,7 +14,9 @@
 //!
 //! A copy belongs to an item or an entry that exists. Both can be removed while
 //! their page is requested, since no lock is held then: storing a copy for one
-//! that is gone does nothing.
+//! that is gone does nothing. The ID of an entry that is gone can be given to
+//! another one, unlike that of an item, so the caller first checks that the
+//! entry is the same (`entries::is_still_stored`).
 //!
 //! # Expiry of the copies of saved items
 //!
@@ -116,10 +118,6 @@ pub(crate) fn store_item_copy(
 /// # Errors
 ///
 /// Returns [`MetroError::Generic`] if the database operation fails.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the reading of entries")
-)]
 pub(crate) fn store_entry_copy(
     tx: &Transaction<'_>,
     id: EntryId,
