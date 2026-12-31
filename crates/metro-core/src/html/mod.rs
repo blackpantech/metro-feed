@@ -1,6 +1,6 @@
 //! Reading the elements of an HTML page and their attributes, for the feed
 //! links of a page ([`crate::http::discovery`]) and the markers of a `YouTube`
-//! channel page ([`crate::youtube`]), and decoding the bytes of a page. No I/O.
+//! page ([`crate::youtube`]), and decoding the bytes of a page. No I/O.
 
 mod attributes;
 mod decode;

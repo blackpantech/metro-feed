@@ -19,6 +19,7 @@ use crate::{
     http::{
         client::FetchResult,
         page::{Page, PageFetcher},
+        video_title::VideoTitles,
         youtube::ChannelResolver,
     },
     youtube::{self, ChannelId, ChannelPage},
@@ -205,6 +206,46 @@ where
     }
 }
 
+/// A source of video titles answering from a closure and recording the URLs of
+/// the videos.
+pub struct MockVideoTitles<R> {
+    respond: R,
+    urls: Mutex<Vec<String>>,
+}
+
+impl<R> MockVideoTitles<R>
+where
+    R: Fn(&str) -> Result<String, MetroError>,
+{
+    /// Build a mock answering every question with `respond(video_url)`.
+    pub fn new(respond: R) -> Self {
+        Self {
+            respond,
+            urls: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The URLs of the videos asked for, in call order, those of failures
+    /// included.
+    ///
+    /// # Panics
+    ///
+    /// If another thread panicked while recording a call.
+    pub fn urls(&self) -> Vec<String> {
+        self.urls.lock().unwrap().clone()
+    }
+}
+
+impl<R> VideoTitles for MockVideoTitles<R>
+where
+    R: Fn(&str) -> Result<String, MetroError>,
+{
+    fn title(&self, video_url: &str) -> Result<String, MetroError> {
+        self.urls.lock().unwrap().push(video_url.to_string());
+        (self.respond)(video_url)
+    }
+}
+
 /// A browser that opens nothing and records the URLs it is given.
 #[derive(Debug, Default)]
 pub struct MockBrowser {
@@ -294,5 +335,25 @@ mod tests {
             pages.urls(),
             ["https://blog.example.com/p1", "https://blog.example.com/p2"]
         );
+    }
+
+    #[test]
+    fn test_mock_video_titles_records_urls_and_answers() {
+        let known = "https://www.youtube.com/watch?v=abcdefghijk";
+        let unknown = "https://www.youtube.com/watch?v=kjihgfedcba";
+        let titles = MockVideoTitles::new(|url| {
+            if url == known {
+                Ok("A video".to_string())
+            } else {
+                Err(MetroError::NotFound("gone".to_string()))
+            }
+        });
+
+        let found = titles.title(known);
+        let missing = titles.title(unknown);
+
+        assert_eq!(found.unwrap(), "A video");
+        assert!(matches!(missing, Err(MetroError::NotFound(_))));
+        assert_eq!(titles.urls(), [known, unknown]);
     }
 }

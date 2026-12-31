@@ -435,9 +435,7 @@ impl Fetcher {
         }
 
         if !response.status().is_success() {
-            return Err(MetroError::Network(format!(
-                "failed to fetch {target}: server returned HTTP {status}"
-            )));
+            return Err(status_error(target.as_str(), status));
         }
 
         // Relative links in the document resolve against the final URL, which
@@ -500,6 +498,17 @@ impl Fetcher {
             .read_to_vec()
             .map_err(|error| network_error(target.as_str(), &error))
     }
+}
+
+/// The error of a request for `url` answered with a `status` that means a
+/// failure.
+///
+/// For the callers of [`Fetcher::get_with`] too, once they have handled the
+/// statuses that have a meaning of their own.
+pub(super) fn status_error(url: &str, status: u16) -> MetroError {
+    MetroError::Network(format!(
+        "failed to fetch {url}: server returned HTTP {status}"
+    ))
 }
 
 /// Map a `ureq` failure to a network error with request context.

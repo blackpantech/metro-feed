@@ -16,7 +16,7 @@
 //!   the URL alone does not tell), and the page URLs ([`channel_url`],
 //!   [`page_url`]).
 //! - `page`: [`extract_channel_id`] reads the id from the HTML of a channel
-//!   page.
+//!   page, and `extract_video_title` the title from that of a watch page.
 //! - `site`: `is_youtube_page` tells whether a link is on `YouTube`, whatever
 //!   the page. Such a link opens in the browser instead of being rendered.
 //! - `video`: `VideoId`, the validated id of a video, found in any of its
@@ -49,5 +49,6 @@ pub use feed_url::{
 };
 pub use input::{LegacyKind, YoutubeInput, classify_input};
 pub use page::extract_channel_id;
+pub(crate) use page::extract_video_title;
 pub(crate) use site::is_youtube_page;
 pub(crate) use video::VideoId;

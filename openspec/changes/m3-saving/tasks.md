@@ -97,8 +97,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils http::video_title youtube::`.
 - **Done when**: a failure gives a reason and never a wrong title.
 
-- [ ] 9.1 Add `VideoTitles`, its implementation and `MockVideoTitles`. Verify tests with the local server: a title, a blank title, 404, another refusal than 401, invalid JSON, a timeout, and after a 401 the title of the watch page, a watch page without a title, and one that fails; no failure but the 401 makes a second request
-- [ ] 9.2 Add an `#[ignore]` live test on a public video. Verify that it is skipped by default and passes with `-- --ignored`
+- [x] 9.1 Add `VideoTitles`, its implementation and `MockVideoTitles`. Verify tests with the local server: a title, a blank title, 404, another refusal than 401, invalid JSON, a timeout, and after a 401 the title of the watch page, a watch page without a title, and one that fails; no failure but the 401 makes a second request
+- [x] 9.2 Add an `#[ignore]` live test on a public video. Verify that it is skipped by default and passes with `-- --ignored`
 
 ## 10. `feat: adding the saving of links`
 

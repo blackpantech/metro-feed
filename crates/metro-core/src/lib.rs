@@ -9,15 +9,15 @@
 //! - [`store`]: what we persist and the rules on it (folders, feeds, entries,
 //!   saved items, pruning).
 //! - [`http`]: how we talk to the network (the fetch client, autodiscovery,
-//!   web pages, `YouTube` channel resolution).
+//!   web pages, `YouTube` channel resolution, titles of videos).
 //! - [`parse`]: turning feed bytes into entries, with no I/O.
 //! - [`url`]: URL normalization, with no I/O.
 //! - `html` (private): reading the elements of a page and their attributes, for
-//!   autodiscovery and `YouTube` channel pages, and decoding the bytes of a
-//!   page, with no I/O.
+//!   autodiscovery and `YouTube` pages, and decoding the bytes of a page, with
+//!   no I/O.
 //! - [`youtube`]: channel ids, input classification, channel URLs, reading the
-//!   id from a channel page, recognizing the pages of the site and finding the
-//!   video of a link, with no I/O.
+//!   id from a channel page and the title from the page of a video, recognizing
+//!   the pages of the site and finding the video of a link, with no I/O.
 //! - `video` (private): recognizing the links of video sites and the video that
 //!   a link shows (`video` → `youtube` / `url`), with no I/O.
 //! - `sites` (private): recognizing the links that open in the browser instead

@@ -14,7 +14,9 @@
 //! page. Sending `Cookie: SOCS=CAI` skips these two hops. It is a fixed value
 //! that identifies nobody. Resolution also works without it, as long as the
 //! round trip ends on the channel page; redirects are followed within the
-//! usual limit, and the cookie is not repeated on them.
+//! usual limit, and the cookie is not repeated on them. The other `YouTube`
+//! page that Metro reads, that of a video ([`crate::http::video_title`]), is
+//! requested with the same cookie.
 //!
 //! # Errors
 //!
@@ -50,7 +52,7 @@ use ::url::Url;
 use crate::{
     MetroError,
     http::{
-        client::{FetchConfig, Fetcher, HttpResponse},
+        client::{self, FetchConfig, Fetcher, HttpResponse},
         discovery,
     },
     youtube::{self, ChannelId, ChannelPage, YOUTUBE_ORIGIN},
@@ -60,10 +62,10 @@ use crate::{
 const CONSENT_HOST: &str = "consent.youtube.com";
 
 /// Cookie header that skips the consent round trip.
-const CONSENT_COOKIE: (&str, &str) = ("Cookie", "SOCS=CAI");
+pub(super) const CONSENT_COOKIE: (&str, &str) = ("Cookie", "SOCS=CAI");
 
 /// HTTP status code for `404 Not Found`.
-const STATUS_NOT_FOUND: u16 = 404;
+pub(super) const STATUS_NOT_FOUND: u16 = 404;
 
 /// Way out suggested by every "not found" message.
 const CHANNEL_ID_HINT: &str = "pass the channel's UC… id instead";
@@ -131,16 +133,10 @@ fn read_channel_id(response: &HttpResponse, page_url: &str) -> Result<ChannelId,
         STATUS_NOT_FOUND => {
             return Err(not_found(&format!("no YouTube channel at {page_url}")));
         }
-        status => {
-            return Err(MetroError::Network(format!(
-                "failed to fetch {page_url}: server returned HTTP {status}"
-            )));
-        }
+        status => return Err(client::status_error(page_url, status)),
     }
-    if is_consent_url(&response.final_url) {
-        return Err(not_found(&format!(
-            "YouTube asks for cookie consent before showing {page_url}"
-        )));
+    if let Some(reason) = consent_wall(response, page_url) {
+        return Err(not_found(&reason));
     }
 
     let html = String::from_utf8_lossy(&response.body);
@@ -151,6 +147,13 @@ fn read_channel_id(response: &HttpResponse, page_url: &str) -> Result<ChannelId,
 /// Build the "not found" error for `reason`, with the `UC…` hint.
 fn not_found(reason: &str) -> MetroError {
     MetroError::NotFound(format!("{reason}: {CHANNEL_ID_HINT}"))
+}
+
+/// The reason why `response` is not the page at `page_url`, when the request
+/// ended on the consent site.
+pub(super) fn consent_wall(response: &HttpResponse, page_url: &str) -> Option<String> {
+    is_consent_url(&response.final_url)
+        .then(|| format!("YouTube asks for cookie consent before showing {page_url}"))
 }
 
 /// Return `true` when `url` is on the consent site.

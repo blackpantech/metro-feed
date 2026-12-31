@@ -1,4 +1,7 @@
-//! Reading the channel id from a `YouTube` channel page.
+//! Reading the channel id from a `YouTube` channel page, and the title from the
+//! page of a video.
+//!
+//! # Channel id
 //!
 //! The page of a handle or legacy name states the id of its channel in
 //! several places. [`extract_channel_id`] tries these markers in order, and
@@ -32,11 +35,22 @@
 //! The whole page is examined. The HTML markers sit after the end of the
 //! `<head>`, and the JSON key is near the end of a page of up to 2.5 MB, so
 //! looking only at the head or at the first bytes would miss them.
+//!
+//! # Title of a video
+//!
+//! The page of a video (`/watch?v=ID`) states its title in
+//! `<meta property="og:title">`, the only marker that [`extract_video_title`]
+//! reads. The page repeats the title elsewhere, but a wrong title is worse than
+//! none:
+//!
+//! - `<title>` adds ` - YouTube`, and it also exists on the pages that show no
+//!   video, where it holds no title.
+//! - The inline JSON holds the titles of the suggested videos too.
 
 use scraper::{Html, node::Element};
 
 use super::{channel::ChannelId, feed_url, input};
-use crate::html;
+use crate::{html, parse};
 
 /// Media type of the link to the channel feed.
 const RSS_MEDIA_TYPE: &str = "application/rss+xml";
@@ -58,6 +72,25 @@ pub fn extract_channel_id(page: &str) -> Option<ChannelId> {
         .or_else(|| find(identifier_meta_id))
         .or_else(|| find(rss_link_id))
         .or_else(|| external_id(page))
+}
+
+/// Find the title of the video that a watch page shows.
+///
+/// Returns `None` when the page has no `og:title` that says something, as on a
+/// consent page. The title is trimmed and never blank.
+pub(crate) fn extract_video_title(page: &str) -> Option<String> {
+    let document = Html::parse_document(page);
+    html::elements(&document)
+        .find_map(open_graph_title)
+        .map(str::to_owned)
+}
+
+/// The content of an `og:title` meta, unless it is blank.
+fn open_graph_title(element: &Element) -> Option<&str> {
+    if element.name() != "meta" || !html::has_token(element, "property", "og:title") {
+        return None;
+    }
+    parse::non_blank(element.attr("content"))
 }
 
 /// The id in a canonical link to a channel page.
@@ -237,6 +270,58 @@ mod tests {
             assert_eq!(extract(&[DECOYS, &filler, marker]).as_deref(), Some(id));
         }
     }
+
+    /// Texts of a watch page that must never be returned as its title.
+    const TITLE_DECOYS: &str = concat!(
+        "<title>Decoy - YouTube</title>",
+        r#"<meta name="title" content="Decoy">"#,
+        r#"<meta name="og:title" content="Decoy">"#,
+        r#"<meta property="og:site_name" content="YouTube">"#,
+        r#"<meta property="og:title:alt" content="Decoy">"#,
+        r#"<meta name="twitter:title" content="Decoy">"#,
+        r#"<meta itemprop="name" content="Decoy">"#,
+        r#"<link property="og:title" content="Decoy">"#,
+        r#"<script>var a = {"title":"Decoy","b":"<meta property=\"og:title\" content=\"Decoy\">"};</script>"#,
+    );
+
+    #[test]
+    fn test_video_title_is_that_of_the_open_graph_meta() {
+        for (meta, title) in [
+            (r#"<meta property="og:title" content="A title">"#, "A title"),
+            (
+                r#"<META content=" Caf&eacute; &amp; &quot;tea&quot; - YouTube " PROPERTY="OG:Title">"#,
+                r#"Café & "tea" - YouTube"#,
+            ),
+        ] {
+            let html = page(&[TITLE_DECOYS, meta, TITLE_DECOYS]);
+            assert_eq!(extract_video_title(&html).as_deref(), Some(title), "{meta}");
+        }
+    }
+
+    #[test]
+    fn test_blank_video_titles_are_skipped() {
+        let blank = concat!(
+            r#"<meta property="og:title">"#,
+            r#"<meta property="og:title" content="">"#,
+            r#"<meta property="og:title" content=" &#10; ">"#,
+        );
+        assert_eq!(extract_video_title(&page(&[blank])), None);
+        assert_eq!(
+            extract_video_title(&page(&[
+                blank,
+                r#"<meta property="og:title" content="A title">"#
+            ]))
+            .as_deref(),
+            Some("A title")
+        );
+    }
+
+    #[test]
+    fn test_pages_without_a_video_title() {
+        for html in ["", "not html", &page(&[TITLE_DECOYS])] {
+            assert_eq!(extract_video_title(html), None, "{html:?}");
+        }
+    }
 }
 
 /// Tests on the shared pages, which keep the layout of live ones.
@@ -283,5 +368,30 @@ mod fixture_tests {
     #[test]
     fn test_consent_page_has_no_channel_id() {
         assert_eq!(extract_channel_id(&load("youtube/consent-page.html")), None);
+    }
+
+    /// Without its marker, the page still holds the title in other places.
+    #[test]
+    fn test_watch_page_title_comes_from_its_marker_only() {
+        let html = load("youtube/watch-page.html");
+        assert_eq!(
+            extract_video_title(&html).as_deref(),
+            Some("Crème & sugar: a \"metro\" song")
+        );
+
+        let html = remove(
+            &html,
+            r#"<meta property="og:title" content="Crème &amp; sugar: a &quot;metro&quot; song">"#,
+        );
+        assert!(html.contains("sugar: a"));
+        assert_eq!(extract_video_title(&html), None);
+    }
+
+    #[test]
+    fn test_consent_page_has_no_video_title() {
+        assert_eq!(
+            extract_video_title(&load("youtube/consent-page.html")),
+            None
+        );
     }
 }
