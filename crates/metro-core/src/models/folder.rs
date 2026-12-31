@@ -6,9 +6,9 @@ use super::{enums::FolderKind, id::FolderId};
 
 /// A folder containing feeds or saved items.
 ///
-/// Folders provide organization for feed subscriptions. There are two kinds:
+/// Folders organize feed subscriptions and saved items. There are two kinds:
 /// - `Feeds`: Contains feed subscriptions (RSS, Atom, JSON feeds)
-/// - `Saved`: Contains saved/bookmarked items (future feature, M3)
+/// - `Saved`: Contains saved items (articles and videos kept for later)
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Folder {
     /// Unique identifier for this folder

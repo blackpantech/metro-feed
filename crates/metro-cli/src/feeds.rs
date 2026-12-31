@@ -111,7 +111,7 @@ use metro_core::{
     models::{Feed, FeedId, Folder, FolderId, FolderKind},
     store::{
         feeds::{self, FeedInfo},
-        folders::{self, DEFAULT_FOLDER_NAME},
+        folders::{self, DefaultFolder},
     },
 };
 use rusqlite::Connection;
@@ -344,7 +344,9 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
             output.outcome(&AddRecord::Duplicate { feed: &feed }, &message)
         }
         SubscribeOutcome::DryRun { feed } => {
-            let folder_name = folder.as_ref().map_or(DEFAULT_FOLDER_NAME, Folder::name);
+            let folder_name = folder
+                .as_ref()
+                .map_or(DefaultFolder::FEEDS.name(), Folder::name);
             let message = format!(
                 "Dry run: would subscribe to \"{}\" ({}, {} {}) at {} in folder \"{folder_name}\"; \
                  nothing was saved",

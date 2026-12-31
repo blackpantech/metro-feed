@@ -1,8 +1,8 @@
 //! Folder CRUD API for Metro.
 //!
-//! This module implements the `folder-management` capability of the M1
-//! milestone on top of the v001 database schema (`folders` and `feeds`
-//! tables).
+//! This module implements the `folder-management` capability on top of the
+//! `folders` table, and of the `feeds` and `saved_items` tables, whose rows are
+//! in folders.
 //!
 //! # Semantics
 //!
@@ -28,16 +28,20 @@
 //!   case-insensitive rules as creation, so mutating functions keep taking
 //!   typed [`FolderId`]s.
 //! - **Safe deletion**: [`delete_folder`] refuses to delete a folder that
-//!   still contains feeds. The v001 schema cascades `feeds` → `entries`
-//!   deletions, so this guard is what prevents a folder deletion from
-//!   silently destroying subscriptions and their entries.
-//! - **Protected default folder**: the default feed folder
-//!   ([`DEFAULT_FOLDER_NAME`] of kind [`DEFAULT_FOLDER_KIND`], created by
-//!   [`ensure_default`]) can be neither deleted nor renamed, so feeds added
-//!   without an explicit folder always land in the same, predictable place.
-//!   [`delete_folder`] and [`rename_folder`] refuse it with the same error
-//!   variant as a non-empty folder deletion. Renaming *another* folder to
-//!   `Unsorted` is only governed by the usual name-conflict rule.
+//!   still contains feeds or saved items, archived ones included. The schema
+//!   cascades `folders` → `feeds` → `entries` deletions, so this guard is what
+//!   prevents a folder deletion from silently destroying subscriptions and
+//!   their entries. Saved items have no such cascade: without the guard, the
+//!   foreign key would refuse the deletion, with a message about the schema.
+//! - **Protected default folders**: each kind has one default folder
+//!   ([`DefaultFolder`]), `Unsorted` for feeds and `Saved` for saved items. It
+//!   is created on first use and can be neither deleted nor renamed, so what is
+//!   added without an explicit folder always lands in the same, predictable
+//!   place. [`delete_folder`] and [`rename_folder`] refuse it with the same
+//!   error variant as a non-empty folder deletion. The name only counts within
+//!   its kind: a feed folder named `Saved` and a saved folder named `Unsorted`
+//!   are ordinary folders. Renaming *another* folder to the name of a default
+//!   one is only governed by the usual name-conflict rule.
 //!
 //! # Case-insensitivity limitation
 //!
@@ -64,7 +68,7 @@
 //!
 //! Callers must pass a migrated connection (see
 //! [`crate::db::migrations::run_migrations`]); the functions in this module
-//! assume the `folders` and `feeds` tables exist.
+//! assume the `folders`, `feeds` and `saved_items` tables exist.
 
 use std::str::FromStr;
 
@@ -76,21 +80,52 @@ use crate::{
     models::{Folder, FolderId, FolderKind},
 };
 
-/// Name of the default folder that receives feeds added without an explicit
-/// folder.
+/// The folder that receives what is added without an explicit folder.
 ///
-/// The default folder is of kind [`DEFAULT_FOLDER_KIND`] and is created
-/// idempotently by [`ensure_default`]. It is protected: [`delete_folder`] and
-/// [`rename_folder`] refuse it (see `is_default_folder`).
-pub const DEFAULT_FOLDER_NAME: &str = "Unsorted";
+/// There is one per [`FolderKind`]: [`DefaultFolder::FEEDS`] and
+/// [`DefaultFolder::SAVED`]. It is created on first use like any other folder
+/// of its kind, and it is protected: [`delete_folder`] and [`rename_folder`]
+/// refuse it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultFolder {
+    /// The kind of folders this one is the default of.
+    kind: FolderKind,
+    /// Name given to the folder when it is created.
+    name: &'static str,
+    /// What the folder receives, for the error messages.
+    contents: &'static str,
+}
 
-/// Kind of the default folder named [`DEFAULT_FOLDER_NAME`]. It is created
-/// like any other feed folder.
-///
-/// Only the feed-folder namespace has a default in M1; a saved folder named
-/// `Unsorted` is an ordinary folder. (The saved-items default, `Inbox`,
-/// arrives with M3.)
-pub const DEFAULT_FOLDER_KIND: FolderKind = FolderKind::Feeds;
+impl DefaultFolder {
+    /// The default folder of feeds, `Unsorted`.
+    pub const FEEDS: Self = Self {
+        kind: FolderKind::Feeds,
+        name: "Unsorted",
+        contents: "feeds",
+    };
+
+    /// The default folder of saved items, `Saved`.
+    pub const SAVED: Self = Self {
+        kind: FolderKind::Saved,
+        name: "Saved",
+        contents: "saved items",
+    };
+
+    /// The default folder of the given kind.
+    const fn of(kind: FolderKind) -> Self {
+        match kind {
+            FolderKind::Feeds => Self::FEEDS,
+            FolderKind::Saved => Self::SAVED,
+        }
+    }
+
+    /// The name the folder is created with. The stored one can have another
+    /// casing, if the user created the folder first.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        self.name
+    }
+}
 
 /// Longest name a folder can be given, in bytes of UTF-8.
 ///
@@ -103,17 +138,35 @@ pub const DEFAULT_FOLDER_KIND: FolderKind = FolderKind::Feeds;
 /// characters even if each takes 4 bytes.
 pub const MAX_FOLDER_NAME_BYTES: usize = 1_000;
 
-/// Whether `folder` is the protected default folder.
+/// Whether `folder` is the protected default folder of the given kind.
 ///
-/// This is the single definition of "the default folder", shared by
-/// [`ensure_default`] (through [`DEFAULT_FOLDER_NAME`] and
-/// [`DEFAULT_FOLDER_KIND`]), the deletion/rename guards and the export. The
-/// name is compared ASCII case-insensitively, exactly like SQLite's `lower()` used
-/// by the creation lookup, so whatever casing the stored row has (for
-/// example a user-created `unsorted` that [`ensure_default`] later reused),
-/// it is recognized.
-pub(crate) fn is_default_folder(folder: &Folder) -> bool {
-    folder.kind() == DEFAULT_FOLDER_KIND && folder.name().eq_ignore_ascii_case(DEFAULT_FOLDER_NAME)
+/// This is the single definition of "the default folder", shared by the
+/// deletion/rename guards and the export. The name is compared ASCII
+/// case-insensitively, exactly like SQLite's `lower()` used by the creation
+/// lookup, so whatever casing the stored row has (for example a user-created
+/// `unsorted` that `ensure_default_in` later reused), it is recognized.
+pub(crate) fn is_default_folder(folder: &Folder, kind: FolderKind) -> bool {
+    let default = DefaultFolder::of(kind);
+    folder.kind() == default.kind && folder.name().eq_ignore_ascii_case(default.name)
+}
+
+/// Refuse to change the default folder of any kind.
+///
+/// `verb` and `participle` say what is refused: "rename" and "renamed".
+///
+/// # Errors
+///
+/// [`MetroError::Generic`] if `folder` is the default folder of its kind.
+fn ensure_not_default(folder: &Folder, verb: &str, participle: &str) -> Result<(), MetroError> {
+    if is_default_folder(folder, folder.kind()) {
+        return Err(MetroError::Generic(format!(
+            "cannot {verb} folder {}: {:?} is the default folder for new {} and cannot be {participle}",
+            folder.id(),
+            folder.name(),
+            DefaultFolder::of(folder.kind()).contents
+        )));
+    }
+    Ok(())
 }
 
 /// Load a folder by ID, failing with [`MetroError::NotFound`] if it is absent.
@@ -342,22 +395,26 @@ pub(crate) fn find_or_create_feed_folder_in(
     )
 }
 
-/// [`ensure_default`] inside the caller's write transaction, so that a
-/// default folder created for a write that is rolled back does not outlive it.
+/// Find the default folder of the given kind, or create it, inside the caller's
+/// write transaction, so that a folder created for a write that is rolled back
+/// does not outlive it.
 ///
 /// # Errors
 ///
 /// Returns [`MetroError::Generic`] if the database lookup or insert fails.
-pub(crate) fn ensure_default_in(tx: &Transaction<'_>) -> Result<Folder, MetroError> {
-    find_or_create_feed_folder_in(tx, DEFAULT_FOLDER_NAME)
+pub(crate) fn ensure_default_in(
+    tx: &Transaction<'_>,
+    kind: FolderKind,
+) -> Result<Folder, MetroError> {
+    create_folder_in(tx, DefaultFolder::of(kind).name, kind, OnExisting::Reuse)
 }
 
-/// The folder of a new feed: `requested`, or the default folder, created inside
-/// the caller's write transaction if needed.
+/// The folder of a new feed or saved item: `requested`, or the default folder
+/// of the given kind, created inside the caller's write transaction if needed.
 ///
-/// Call it once the feed is known to be new, so that neither a duplicate nor a
-/// failed insert leaves an empty folder. `requested` is not checked here:
-/// inserting the feed does it.
+/// Call it once the feed or item is known to be new, so that neither a
+/// duplicate nor a failed insert leaves an empty folder. `requested` is not
+/// checked here, not even its kind: the caller does it, or the insertion.
 ///
 /// # Errors
 ///
@@ -365,10 +422,11 @@ pub(crate) fn ensure_default_in(tx: &Transaction<'_>) -> Result<Folder, MetroErr
 pub(crate) fn requested_or_default_in(
     tx: &Transaction<'_>,
     requested: Option<FolderId>,
+    kind: FolderKind,
 ) -> Result<FolderId, MetroError> {
     match requested {
         Some(id) => Ok(id),
-        None => Ok(ensure_default_in(tx)?.id()),
+        None => Ok(ensure_default_in(tx, kind)?.id()),
     }
 }
 
@@ -476,15 +534,16 @@ pub fn list_folders(conn: &Connection, kind: FolderKind) -> Result<Vec<Folder>, 
 /// another folder of the same kind already uses the new name (compared
 /// case-insensitively, ASCII only).
 ///
-/// The default folder ([`DEFAULT_FOLDER_NAME`]) cannot be renamed, not even
-/// to a differently-cased spelling of its own name. Renaming another folder
-/// *to* `Unsorted` is only subject to the name-conflict rule above.
+/// The default folder of each kind ([`DefaultFolder`]) cannot be renamed, not
+/// even to a differently-cased spelling of its own name. Renaming another
+/// folder to the name of a default one is only subject to the name-conflict
+/// rule above.
 ///
 /// # Errors
 ///
 /// - [`MetroError::Usage`] if the trimmed new name is empty or too long.
 /// - [`MetroError::NotFound`] if no folder exists with the given ID.
-/// - [`MetroError::Generic`] if the folder is the default folder, if the new
+/// - [`MetroError::Generic`] if the folder is a default folder, if the new
 ///   name conflicts with an existing folder of the same kind, or if the
 ///   database update fails.
 pub fn rename_folder(
@@ -499,14 +558,7 @@ pub fn rename_folder(
     // The default-folder guard and the conflict check need the folder's name
     // and kind; fetch them inside the transaction.
     let folder = folder_by_id(&tx, id)?;
-
-    if is_default_folder(&folder) {
-        // Dropping the transaction rolls it back; nothing was written.
-        return Err(MetroError::Generic(format!(
-            "cannot rename folder {id}: {:?} is the default folder for new feeds and cannot be renamed",
-            folder.name()
-        )));
-    }
+    ensure_not_default(&folder, "rename", "renamed")?;
 
     // The folder itself may already have the name, in another casing.
     let same_name = folder_by_name(&tx, new_name, folder.kind())?;
@@ -528,40 +580,40 @@ pub fn rename_folder(
 ///
 /// Deletion is refused while the folder still contains feeds, so the
 /// schema's `ON DELETE CASCADE` never silently removes subscriptions or
-/// their entries. Once the saved-items feature lands (M3), saved folders
-/// will gain an equivalent emptiness rule of their own.
+/// their entries. It is refused too while the folder contains saved items.
+/// Archived ones count: they are kept for good.
 ///
-/// The default folder ([`DEFAULT_FOLDER_NAME`]) is never deleted, even when
-/// empty: it is where feeds added without an explicit folder go.
+/// The default folder of each kind ([`DefaultFolder`]) is never deleted, even
+/// when empty: it is where what is added without an explicit folder goes.
 ///
 /// # Errors
 ///
 /// - [`MetroError::NotFound`] if no folder exists with the given ID.
-/// - [`MetroError::Generic`] if the folder is the default folder, if it
-///   still contains feeds, or if the database delete fails.
+/// - [`MetroError::Generic`] if the folder is a default folder, if it still
+///   contains feeds or saved items, or if the database delete fails.
 pub fn delete_folder(conn: &mut Connection, id: FolderId) -> Result<(), MetroError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
     let folder = folder_by_id(&tx, id)?;
+    ensure_not_default(&folder, "delete", "deleted")?;
 
-    if is_default_folder(&folder) {
-        // Dropping the transaction rolls it back; nothing was written.
-        return Err(MetroError::Generic(format!(
-            "cannot delete folder {id}: {:?} is the default folder for new feeds and cannot be deleted",
-            folder.name()
-        )));
-    }
-
-    let feed_count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM feeds WHERE folder_id = ?1",
+    let (feeds, items): (u64, u64) = tx.query_row(
+        "SELECT (SELECT COUNT(*) FROM feeds WHERE folder_id = ?1),
+                (SELECT COUNT(*) FROM saved_items WHERE folder_id = ?1)",
         params![id.inner()],
-        |row| row.get(0),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     )?;
-
-    if feed_count > 0 {
-        return Err(MetroError::Generic(format!(
-            "cannot delete folder {id}: it still contains {feed_count} feed(s); move or remove them first"
-        )));
+    // Archived items are not in the list of the queue, so the message says that
+    // they count.
+    for (count, contents) in [
+        (feeds, "feed(s)"),
+        (items, "saved item(s), archived ones included"),
+    ] {
+        if count > 0 {
+            return Err(MetroError::Generic(format!(
+                "cannot delete folder {id}: it still contains {count} {contents}; move or remove them first"
+            )));
+        }
     }
 
     tx.execute("DELETE FROM folders WHERE id = ?1", params![id.inner()])?;
@@ -569,21 +621,20 @@ pub fn delete_folder(conn: &mut Connection, id: FolderId) -> Result<(), MetroErr
     Ok(())
 }
 
-/// Ensure the default `Unsorted` folder exists, returning its ID.
+/// Ensure the default feed folder `Unsorted` exists, returning its ID.
 ///
-/// Creates the default folder of kind [`DEFAULT_FOLDER_KIND`] on first use and
-/// returns the existing folder's ID on every subsequent call. The folder is
-/// committed at once: a write that adds a feed to it uses `ensure_default_in`
-/// instead, so that the folder is only created together with the feed. The
-/// folder is protected from deletion and renaming (see [`delete_folder`] and
-/// [`rename_folder`]).
+/// Creates [`DefaultFolder::FEEDS`] on first use and returns the existing
+/// folder's ID on every subsequent call. The folder is committed at once: a
+/// write that adds a feed to it uses `ensure_default_in` instead, so that the
+/// folder is only created together with the feed. The folder is protected from
+/// deletion and renaming (see [`delete_folder`] and [`rename_folder`]).
 ///
 /// # Errors
 ///
 /// Same as [`create_folder`].
 pub fn ensure_default(conn: &mut Connection) -> Result<FolderId, MetroError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let folder = ensure_default_in(&tx)?;
+    let folder = ensure_default_in(&tx, FolderKind::Feeds)?;
     tx.commit()?;
     Ok(folder.id())
 }
@@ -843,7 +894,7 @@ mod tests {
 
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(folders.len(), 1);
-        assert_eq!(folders[0].name(), DEFAULT_FOLDER_NAME);
+        assert_eq!(folders[0].name(), "Unsorted");
         assert_eq!(folders[0].kind(), FolderKind::Feeds);
         assert_eq!(folders[0].id(), id);
     }
@@ -908,7 +959,7 @@ mod tests {
 
         let folders = list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(folders.len(), 1);
-        assert_eq!(folders[0].name(), DEFAULT_FOLDER_NAME);
+        assert_eq!(folders[0].name(), "Unsorted");
     }
 
     #[test]
@@ -926,7 +977,7 @@ mod tests {
 
         let feeds = list_folders(&conn, FolderKind::Feeds).unwrap();
         assert_eq!(feeds.len(), 1);
-        assert_eq!(feeds[0].name(), DEFAULT_FOLDER_NAME);
+        assert_eq!(feeds[0].name(), "Unsorted");
         assert_eq!(list_folders(&conn, FolderKind::Saved).unwrap(), []);
     }
 
@@ -950,8 +1001,181 @@ mod tests {
         // folder then becomes the default that ensure_default reuses.
         let mut conn = test_utils::test_conn();
         let tech = create_folder(&mut conn, "Tech", FolderKind::Feeds).unwrap();
-        rename_folder(&mut conn, tech, DEFAULT_FOLDER_NAME).unwrap();
+        rename_folder(&mut conn, tech, "Unsorted").unwrap();
         assert_eq!(ensure_default(&mut conn).unwrap(), tech);
+    }
+
+    /// The name of a default folder means nothing in the other kind.
+    #[test]
+    fn test_default_folder_is_recognized_within_its_kind() {
+        for (name, kind, default_kind) in [
+            ("unsorted", FolderKind::Feeds, Some(FolderKind::Feeds)),
+            ("SAVED", FolderKind::Saved, Some(FolderKind::Saved)),
+            ("Unsorted", FolderKind::Saved, None),
+            ("Saved", FolderKind::Feeds, None),
+            ("Tech", FolderKind::Feeds, None),
+        ] {
+            let folder = Folder::new(FolderId::new(1), name, kind);
+            for &asked in FolderKind::ALL {
+                assert_eq!(
+                    is_default_folder(&folder, asked),
+                    default_kind == Some(asked),
+                    "{folder:?}, asked for {asked}"
+                );
+            }
+        }
+    }
+
+    /// The default saved folder, created as a save without a folder does.
+    fn default_saved_folder(conn: &mut Connection) -> Folder {
+        let tx = write_transaction(conn);
+        let folder = ensure_default_in(&tx, FolderKind::Saved).unwrap();
+        tx.commit().unwrap();
+        folder
+    }
+
+    #[test]
+    fn test_default_saved_folder_is_created_once() {
+        let mut conn = test_utils::test_conn();
+
+        let folder = default_saved_folder(&mut conn);
+
+        assert_eq!(folder.name(), "Saved");
+        assert_eq!(folder.kind(), FolderKind::Saved);
+        assert_eq!(default_saved_folder(&mut conn), folder);
+        assert_eq!(list_folders(&conn, FolderKind::Saved).unwrap(), [folder]);
+        // The two kinds do not share their default folder.
+        assert_eq!(list_folders(&conn, FolderKind::Feeds).unwrap(), []);
+    }
+
+    #[test]
+    fn test_default_saved_folder_reuses_other_casing() {
+        let mut conn = test_utils::test_conn();
+        let id = create_folder(&mut conn, "saved", FolderKind::Saved).unwrap();
+
+        let folder = default_saved_folder(&mut conn);
+
+        assert_eq!(folder, Folder::new(id, "saved", FolderKind::Saved));
+        assert_eq!(list_folders(&conn, FolderKind::Saved).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn test_requested_or_default_in_uses_the_default_of_the_kind() {
+        let mut conn = test_utils::test_conn();
+        let later = create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+        let tx = write_transaction(&mut conn);
+
+        // A requested folder creates no default one.
+        assert_eq!(
+            requested_or_default_in(&tx, Some(later), FolderKind::Saved).unwrap(),
+            later
+        );
+        assert_eq!(list_folders(&tx, FolderKind::Saved).unwrap().len(), 1);
+
+        let saved = requested_or_default_in(&tx, None, FolderKind::Saved).unwrap();
+        let unsorted = requested_or_default_in(&tx, None, FolderKind::Feeds).unwrap();
+        assert_eq!(
+            folder_by_id(&tx, saved).unwrap(),
+            Folder::new(saved, "Saved", FolderKind::Saved)
+        );
+        assert_eq!(
+            folder_by_id(&tx, unsorted).unwrap(),
+            Folder::new(unsorted, "Unsorted", FolderKind::Feeds)
+        );
+    }
+
+    /// Whatever its casing, and even when it is empty.
+    #[test]
+    fn test_default_saved_folder_is_protected() {
+        for name in ["Saved", "sAVED"] {
+            let mut conn = test_utils::test_conn();
+            let id = create_folder(&mut conn, name, FolderKind::Saved).unwrap();
+
+            for error in [
+                delete_folder(&mut conn, id).unwrap_err(),
+                rename_folder(&mut conn, id, "Later").unwrap_err(),
+                rename_folder(&mut conn, id, "SAVED").unwrap_err(),
+            ] {
+                assert_eq!(error.exit_code(), 1, "{error}");
+                let expected = format!("{name:?} is the default folder for new saved items");
+                assert!(error.to_string().contains(&expected), "{error}");
+            }
+
+            assert_eq!(
+                list_folders(&conn, FolderKind::Saved).unwrap(),
+                [Folder::new(id, name, FolderKind::Saved)]
+            );
+        }
+    }
+
+    #[test]
+    fn test_feed_folder_named_saved_is_not_protected() {
+        let mut conn = test_utils::test_conn();
+        default_saved_folder(&mut conn);
+        let renamed = create_folder(&mut conn, "Saved", FolderKind::Feeds).unwrap();
+        rename_folder(&mut conn, renamed, "Tech").unwrap();
+        let deleted = create_folder(&mut conn, "Saved", FolderKind::Feeds).unwrap();
+        delete_folder(&mut conn, deleted).unwrap();
+
+        assert_eq!(
+            stored_folders(&conn),
+            [
+                ("Saved".to_string(), "saved".to_string()),
+                ("Tech".to_string(), "feeds".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn test_rename_other_folder_to_default_saved_name() {
+        let mut conn = test_utils::test_conn();
+        let later = create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+
+        // Before the default folder exists, its name is free. The renamed
+        // folder becomes the default one.
+        rename_folder(&mut conn, later, "saved").unwrap();
+        assert_eq!(default_saved_folder(&mut conn).id(), later);
+
+        let other = create_folder(&mut conn, "Other", FolderKind::Saved).unwrap();
+        let error = rename_folder(&mut conn, other, "SAVED").unwrap_err();
+        assert_eq!(error.exit_code(), 1, "{error}");
+        assert!(error.to_string().contains("already uses"), "{error}");
+    }
+
+    #[test]
+    fn test_delete_folder_with_saved_items_fails() {
+        for is_archived in [false, true] {
+            let mut conn = test_utils::test_conn();
+            let id = create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+            test_utils::insert_saved_item(&conn, id, is_archived);
+
+            let error = delete_folder(&mut conn, id).unwrap_err();
+
+            // Our own message, and not the one of the foreign key.
+            assert!(
+                matches!(error, MetroError::Generic(ref message)
+                    if message.contains("still contains 1 saved item(s)")),
+                "archived: {is_archived}, got {error:?}"
+            );
+            assert_eq!(list_folders(&conn, FolderKind::Saved).unwrap().len(), 1);
+            assert_eq!(test_utils::row_count(&conn, "saved_items"), 1);
+        }
+    }
+
+    /// The items of another folder do not count.
+    #[test]
+    fn test_delete_empty_saved_folder_succeeds() {
+        let mut conn = test_utils::test_conn();
+        let later = create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+        let empty = create_folder(&mut conn, "Empty", FolderKind::Saved).unwrap();
+        test_utils::insert_saved_item(&conn, later, false);
+
+        delete_folder(&mut conn, empty).unwrap();
+
+        assert_eq!(
+            list_folders(&conn, FolderKind::Saved).unwrap(),
+            [Folder::new(later, "Later", FolderKind::Saved)]
+        );
     }
 
     #[test]
@@ -1068,9 +1292,10 @@ mod tests {
         let mut conn = test_utils::test_conn();
 
         let tx = write_transaction(&mut conn);
-        ensure_default_in(&tx).unwrap();
+        ensure_default_in(&tx, FolderKind::Feeds).unwrap();
+        ensure_default_in(&tx, FolderKind::Saved).unwrap();
         find_or_create_feed_folder_in(&tx, "Tech").unwrap();
-        assert_eq!(stored_folders(&tx).len(), 2);
+        assert_eq!(stored_folders(&tx).len(), 3);
         tx.rollback().unwrap();
 
         assert_eq!(stored_folders(&conn), []);
@@ -1081,14 +1306,14 @@ mod tests {
         let mut conn = test_utils::test_conn();
 
         let tx = write_transaction(&mut conn);
-        let default = ensure_default_in(&tx).unwrap();
+        let default = ensure_default_in(&tx, FolderKind::Feeds).unwrap();
         let tech = find_or_create_feed_folder_in(&tx, "  Tech ").unwrap();
         // Repeated calls in the same transaction find what it created.
-        assert_eq!(ensure_default_in(&tx).unwrap(), default);
+        assert_eq!(ensure_default_in(&tx, FolderKind::Feeds).unwrap(), default);
         assert_eq!(find_or_create_feed_folder_in(&tx, "TECH").unwrap(), tech);
         tx.commit().unwrap();
 
-        assert!(is_default_folder(&default));
+        assert!(is_default_folder(&default, FolderKind::Feeds));
         assert_eq!(tech.name(), "Tech");
         assert_eq!(
             list_folders(&conn, FolderKind::Feeds).unwrap(),
@@ -1106,7 +1331,7 @@ mod tests {
         let tx = write_transaction(&mut conn);
 
         assert_eq!(
-            ensure_default_in(&tx).unwrap(),
+            ensure_default_in(&tx, FolderKind::Feeds).unwrap(),
             Folder::new(default, "unsorted", FolderKind::Feeds)
         );
         assert_eq!(

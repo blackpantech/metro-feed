@@ -9,7 +9,7 @@ use crate::{
         self,
         migrations::{self, V001},
     },
-    models::{FeedId, FeedKind, FolderKind},
+    models::{FeedId, FeedKind, FolderId, FolderKind},
     store::{feeds, folders},
     youtube::samples::{CHANNEL_FEED, LEGACY_CHANNEL_FEED},
 };
@@ -55,6 +55,25 @@ pub fn insert_legacy_channel_feed(conn: &mut Connection) -> FeedId {
     )
     .unwrap();
     id
+}
+
+/// Put an unread article in a saved folder with direct SQL, for the tests that
+/// only need a folder that is not empty. Each call inserts another link.
+///
+/// # Panics
+///
+/// If the database cannot be written, which fails the test.
+pub fn insert_saved_item(conn: &Connection, folder_id: FolderId, is_archived: bool) {
+    let url = format!(
+        "https://example.com/saved/{}",
+        row_count(conn, "saved_items")
+    );
+    conn.execute(
+        "INSERT INTO saved_items (url_key, url, title, kind, folder_id, is_archived, saved_at)
+         VALUES (?1, ?1, 'Saved article', 'article', ?2, ?3, 1700000000)",
+        params![url, folder_id.inner(), is_archived],
+    )
+    .unwrap();
 }
 
 /// Count rows in a table.

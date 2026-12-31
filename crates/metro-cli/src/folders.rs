@@ -13,18 +13,18 @@
 //!
 //! This module only parses arguments and renders results; all rules (name
 //! trimming, case-insensitive lookup, duplicate rejection, refusing to remove
-//! a non-empty folder, protecting the default `Unsorted` feed folder) are
-//! enforced by `metro_core::store::folders`, and errors are
-//! returned untouched so their [`MetroError`] variant decides the exit code.
-//! [`check`] reports the usage errors before the database is opened:
+//! a non-empty folder, protecting the default folders: `Unsorted` for feeds and
+//! `Saved` for saved items) are enforced by `metro_core::store::folders`, and
+//! errors are returned untouched so their [`MetroError`] variant decides the
+//! exit code. [`check`] reports the usage errors before the database is opened:
 //!
-//! | Situation                          | Core error              | Exit |
-//! |------------------------------------|-------------------------|------|
-//! | empty name, new name too long      | `Usage`                 | 2    |
-//! | unknown folder (rename/remove)     | `NotFound`              | 3    |
-//! | duplicate name (add/rename)        | `Generic`               | 1    |
-//! | folder still contains feeds        | `Generic`               | 1    |
-//! | default `Unsorted` (rename/remove) | `Generic`               | 1    |
+//! | Situation                                  | Core error | Exit |
+//! |--------------------------------------------|------------|------|
+//! | empty name, new name too long              | `Usage`    | 2    |
+//! | unknown folder (rename/remove)             | `NotFound` | 3    |
+//! | duplicate name (add/rename)                | `Generic`  | 1    |
+//! | folder still contains feeds or saved items | `Generic`  | 1    |
+//! | default folder of its kind (rename/remove) | `Generic`  | 1    |
 //!
 //! # Output
 //!
@@ -69,7 +69,8 @@ pub enum FoldersCommand {
         #[command(flatten)]
         kind: KindOption,
     },
-    /// Rename a folder (the default Unsorted folder cannot be renamed)
+    /// Rename a folder (the default folders, Unsorted for feeds and Saved for
+    /// saved items, cannot be renamed)
     Rename {
         /// Current folder name (case-insensitive)
         old_name: String,
@@ -78,8 +79,9 @@ pub enum FoldersCommand {
         #[command(flatten)]
         kind: KindOption,
     },
-    /// Remove an empty folder (refuses folders that still contain feeds and
-    /// the default Unsorted folder)
+    /// Remove an empty folder (refuses folders that still contain feeds or
+    /// saved items, and the default folders, Unsorted for feeds and Saved for
+    /// saved items)
     Remove {
         /// Folder name (case-insensitive)
         name: String,
@@ -549,6 +551,63 @@ mod command_tests {
             list(&mut conn, OutputFormat::Tabular, KindArg::Feeds),
             "Unsorted\n"
         );
+    }
+
+    /// The first save creates `Saved`, but a folder that the user created with
+    /// this name is the default one too.
+    #[test]
+    fn test_default_saved_folder_is_protected() {
+        let mut conn = test_utils::test_conn();
+        add(&mut conn, "Saved", KindArg::Saved).unwrap();
+
+        for command in [
+            FoldersCommand::Rename {
+                old_name: "Saved".to_string(),
+                new_name: "Later".to_string(),
+                kind: kind(KindArg::Saved),
+            },
+            FoldersCommand::Remove {
+                name: "saved".to_string(),
+                kind: kind(KindArg::Saved),
+            },
+        ] {
+            let err = exec(&mut conn, OutputFormat::Human, command).unwrap_err();
+            assert_eq!(err.exit_code(), 1, "{err}");
+            assert!(
+                err.to_string().contains("\"Saved\" is the default folder"),
+                "{err}"
+            );
+        }
+        assert_eq!(
+            list(&mut conn, OutputFormat::Tabular, KindArg::Saved),
+            "Saved\n"
+        );
+    }
+
+    #[test]
+    fn test_remove_folder_with_saved_items_fails() {
+        for is_archived in [false, true] {
+            let mut conn = test_utils::test_conn();
+            let folder_id = folders::create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+            test_utils::insert_saved_item(&conn, folder_id, is_archived);
+
+            let err = exec(
+                &mut conn,
+                OutputFormat::Human,
+                FoldersCommand::Remove {
+                    name: "Later".to_string(),
+                    kind: kind(KindArg::Saved),
+                },
+            )
+            .unwrap_err();
+
+            assert_eq!(err.exit_code(), 1, "{err}");
+            assert!(err.to_string().contains("still contains"), "{err}");
+            assert_eq!(
+                list(&mut conn, OutputFormat::Tabular, KindArg::Saved),
+                "Later\n"
+            );
+        }
     }
 
     #[test]

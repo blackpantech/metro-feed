@@ -75,7 +75,7 @@ use crate::{
     parse,
     store::{
         feeds,
-        folders::{self, DEFAULT_FOLDER_NAME},
+        folders::{self, DefaultFolder},
         prune::{DEFAULT_WINDOW_DAYS, EntryWindow},
     },
 };
@@ -403,7 +403,7 @@ fn store_feed(
         return existing_feed(tx, id).map(NewFeedOutcome::Existing);
     }
 
-    let folder_name = folder.as_deref().unwrap_or(DEFAULT_FOLDER_NAME);
+    let folder_name = folder.as_deref().unwrap_or(DefaultFolder::FEEDS.name());
     let folder = folders::find_or_create_feed_folder_in(tx, folder_name)?;
     let InsertedFeed { id, new_entries } =
         feed_sync::insert_fetched_feed(tx, &metadata, folder.id(), &result, window)?;

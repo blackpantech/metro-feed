@@ -505,7 +505,7 @@ pub fn add_feed(
 
     // Created in this transaction and only once the feed is known to be new,
     // so neither a duplicate nor a failed insert leaves an empty folder.
-    let folder_id = folders::requested_or_default_in(&tx, folder_id)?;
+    let folder_id = folders::requested_or_default_in(&tx, folder_id, FolderKind::Feeds)?;
     let id = insert_feed(
         &tx,
         &NewFeed {

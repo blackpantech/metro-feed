@@ -43,8 +43,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils store::folders:: interchange::`.
 - **Done when**: the rules of `Unsorted` are unchanged and those of `Saved` pass.
 
-- [ ] 4.1 Replace the default folder constants with one definition per kind. Verify tests for `Saved` (casing, rename, delete), a feed folder named "Saved", a saved folder named "Unsorted", and the existing tests
-- [ ] 4.2 Refuse to delete a folder that holds items. Verify a test with an archived item only, and the CLI command
+- [x] 4.1 Replace the default folder constants with one definition per kind. Verify tests for `Saved` (casing, rename, delete), a feed folder named "Saved", a saved folder named "Unsorted", and the existing tests
+- [x] 4.2 Refuse to delete a folder that holds items. Verify a test with an archived item only, and the CLI command
 
 ## 5. `feat: adding the identity of YouTube videos`
 
