@@ -2,9 +2,10 @@
 //!
 //! Only available when the `test-utils` feature is enabled.
 //!
-//! - **Databases**: [`test_conn`] opens a migrated one in memory;
-//!   [`row_count`], [`entry_count`], [`subscriptions`] and [`feed_folders`] look
-//!   into it.
+//! - **Databases**: [`test_conn`] opens a migrated one in memory, and
+//!   [`open_version_1`] creates a file as the versions before saved items left
+//!   it. [`row_count`], [`entry_count`], [`subscriptions`] and [`feed_folders`]
+//!   look into them.
 //! - **Exports**: [`expected_document`] is what an export should give, and
 //!   [`undated`] removes the date that makes two exports differ.
 //! - **Mock network**: [`MockFetcher`], [`MockPages`] and [`MockResolver`] answer
@@ -36,7 +37,8 @@ mod fixtures;
 mod mocks;
 
 pub use database::{
-    entry_count, feed_folders, insert_legacy_channel_feed, row_count, subscriptions, test_conn,
+    entry_count, feed_folders, insert_legacy_channel_feed, open_version_1, row_count,
+    subscriptions, test_conn,
 };
 pub use export::{expected_document, undated};
 pub use feeds::{atom_result, entry, modified, not_modified, recent_published};

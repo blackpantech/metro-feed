@@ -44,6 +44,10 @@ The title SHALL be, in order: the one given by the user, the entry's title when 
 - **WHEN** a YouTube link is saved and YouTube gives its title
 - **THEN** the item has that title
 
+#### Scenario: Title of a video that forbids embedding
+- **WHEN** a link to a public YouTube video that forbids embedding is saved
+- **THEN** the item has the title of the video
+
 ### Requirement: Saving survives a failed request
 A failed request SHALL NOT prevent a new link from being saved. The item SHALL be created with its URL as the title when no better one is known, and the result SHALL say what is missing and why.
 

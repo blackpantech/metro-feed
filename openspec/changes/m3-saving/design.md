@@ -2,7 +2,7 @@
 
 ## Context
 
-See `proposal.md` (Why) for the motivation. This change starts from the code that `m3-reading` delivered. The names below were compared with it on 2026-12-30.
+See `proposal.md` (Why) for the motivation. This change starts from the code that `m3-reading` delivered. The names below were compared with it on 2026-12-31.
 
 | Area | Path / symbol | Current behaviour | Consequence |
 |---|---|---|---|
@@ -17,7 +17,7 @@ See `proposal.md` (Why) for the motivation. This change starts from the code tha
 | Read flow | `reading/read.rs`, `reading/open.rs` | Entries only, never stores | Gains saved items, and keeps copies of entries |
 | Sites that open in the browser | `sites::opens_in_browser` | Video sites (`video/`) and Wikipedia; asked first by `read_entry` | The same question decides that a link has no copy |
 | Video sites | `video::is_video_site` | Says whether a URL is on a video site | `video/` gains the video's identity |
-| Consent wall | `http/youtube.rs` | `Fetcher::get_with` sends a consent cookie | Video titles avoid the page if oEmbed works |
+| Consent wall | `http/youtube.rs` | `Fetcher::get_with` sends a consent cookie | Video titles come from oEmbed, which needs neither the page nor the cookie; the page is the second source, for a video that oEmbed refuses |
 
 ## Goals / Non-Goals
 
@@ -134,7 +134,26 @@ A duplicate found only in the final transaction (another process won) is handled
 
 ### D5: Titles of videos
 
-`http/video_title.rs` has the `VideoTitles` trait and its implementation on YouTube's oEmbed endpoint, a small JSON document. **This is not verified yet**: section 1 of the tasks does it. If it does not work, the title is read from the watch page with the consent cookie that `http/youtube.rs` already sends, behind the same trait. Neither needs a key.
+`http/video_title.rs` has the `VideoTitles` trait and its implementation on YouTube's oEmbed endpoint, a small JSON document: `https://www.youtube.com/oembed?url=<canonical URL, encoded>&format=json`. No key, account or cookie is needed.
+
+Checked on 2026-12-31 from the user's network, with a generic User-Agent, seven requests in all and no redirect:
+
+| Request | Video | Status | `Content-Type` | Body |
+|---|---|---|---|---|
+| oEmbed | Two public videos | 200 | `application/json` | JSON object of less than 1 KB, title in the string field `title` |
+| oEmbed | A Short, by its `watch?v=` URL, then by its `shorts/` URL | 200 | `application/json` | The same title for both; portrait size only with the `shorts/` URL |
+| oEmbed | A public video that forbids embedding | 401 | `application/json; charset=UTF-8` | The plain text `Unauthorized` |
+| oEmbed | A well-formed ID that does not exist | 404 | `application/json; charset=UTF-8` | The plain text `Not Found` |
+| Watch page, consent cookie | The video that got 401 | 200 | `text/html; charset=utf-8` | 1.3 MB (316 KB compressed); title in `og:title`, and in `<title>` followed by ` - YouTube` |
+
+- The status is read before the body: an error says it is JSON and is not.
+- The title holds JSON escapes (`\u00e9`), so the document goes through a JSON parser.
+- No blank title was seen. A blank or missing one counts as a failure.
+- 401 does not mean that the video is private or gone: the one above plays on its page.
+
+**A video that oEmbed refuses** (decided by the user on 2026-12-31): after a 401, and only then, a second request reads the title from the watch page, behind the same trait and with the consent cookie that `http/youtube.rs` already sends. The title is the one of `og:title`; `<title>` is not used, since it also exists on pages that show no video. Any other failure of oEmbed (404, another status, a network error, an unusable document) makes no second request. When the watch page fails or has no such title, the consent page included, the reason is that of the watch page, and the link is saved with its URL as title. Reading the page is pure code in `youtube/`, next to the reader of channel pages.
+
+**Alternative**: oEmbed only, with the URL as the title of a refused video. One small request and one format, but videos that forbid embedding are common (music videos) and play normally.
 
 ### D6: `reading/` handles saved items
 
@@ -188,6 +207,7 @@ The copy and the read state are written in one transaction after the request. Th
 | `crates/metro-core/src/store/folders.rs` | Modify | Folders | Default per kind; count of items | D7 | Rules shared with feeds and OPML |
 | `crates/metro-core/src/url.rs` | Modify | Messages | "URL" instead of "feed URL" | D3 | Tests on wording |
 | `crates/metro-core/src/youtube/video.rs` | Create (new path) | YouTube videos | Video ID, canonical URL | D3 | Missed URL forms |
+| `crates/metro-core/src/youtube/page.rs` | Modify | YouTube pages | Title of a watch page | D5 | YouTube changes |
 | `crates/metro-core/src/video/` | Modify | Video sites | `recognize` | D3 | None |
 | `crates/metro-core/src/store/saved.rs` | Create (new path) | Items | Insert, find, move, archive, remove, list, mark | D3, D4 | None |
 | `crates/metro-core/src/store/content.rs` | Create (new path) | Copies | Store and load for items and entries, copy from an entry to an item, expiry rule, `expire_before` | D2, D4, D9, D10 | A write that forgets the rule |
@@ -212,7 +232,7 @@ The copy and the read state are written in one transaction after the request. Th
 | Duplicate links and videos | `store::saved`, `youtube::video` | Unit | Table of URL forms, invalid IDs | Same key or not | `youtube/video.rs`, `store/saved.rs` |
 | Expiry of copies | `store::content` | Persistence, boundaries | Every row of D2, reached by each command; 90 days, and one second more | Kept or removed | `store/content.rs` |
 | Save flow | `saving` | Persistence with mocks | New, duplicate, failure, video, Wikipedia, page without an article, entry, race | Outcome, requests, rows | `saving/` |
-| Titles of videos | `HttpVideoTitles` | Contract (local server) | Canned replies, 404, invalid JSON | Title or reason | `http/video_title.rs` |
+| Titles of videos | `HttpVideoTitles` | Contract (local server) | Canned replies, 404, invalid JSON, 401 then a watch page with and without a title | Title or reason, and the requests made | `http/video_title.rs` |
 | Read, refresh, offline | `reading` | Persistence with mocks | With and without a copy, video, Wikipedia | Source, title, author, copy, marking | `reading/` |
 | Copies of entries | `reading::read_entry`, `store::content` | Persistence with mocks | First and second reading, refresh, feed's text, raw, video, open, prune, removed feed | Copy or not, requests | `reading/`, `store/content.rs` |
 | No article requested by a refresh | `feed_sync` | Persistence with mocks | New entries | `entry_content` empty | `feed_sync/tests.rs` |
@@ -229,7 +249,7 @@ The copy and the read state are written in one transaction after the request. Th
 - [A link saved without a copy disappears from the web] → Accepted by the user: caching is opt-in. `archive` says when only a link is kept.
 - [The page changes or becomes a paywall page that still looks like an article] → `--refresh` would replace a good copy with it. Not detectable in general; documented in the command's help.
 - [A new write forgets the expiry rule] → One statement sets it from the state of the item, and a test goes through every command that changes it.
-- [oEmbed is unavailable or refuses some videos] → The watch page, then the URL as the title.
+- [oEmbed refuses the videos that forbid embedding, or becomes unavailable] → The link is saved in every case. After a refusal (401) the title comes from the watch page; otherwise the URL is the title, with the reason.
 - [Copies make the database grow] → Those of saved items are on request and expire, and those of entries exist only for what was read and go with the 30-day window. The size per article is recorded in section 14.
 - [A saved Wikipedia article cannot be read offline] → Decided with the user; its link and title are kept.
 - [An entry read late in its window loses its copy soon after] → Accepted by the user; `save --cache` keeps the article.
@@ -245,5 +265,5 @@ The copy and the read state are written in one transaction after the request. Th
 - **Approach**: three tables in v002, a save flow that treats a failed request as data, and one nullable date for the expiry of saved copies, and a cascade for those of entries.
 - **Mandatory constraints**: v001 untouched; no lock during a request; copies only on request for saved items, and only on reading for entries; the link is never lost to a network error; tests without network or browser.
 - **References**: specs `saved-items`, `content-cache`, `article-reading`, `database-migrations`, `folder-management`, `data-models`, `feeds-cli`; tasks sections 1 to 14.
-- **Remaining assumptions**: oEmbed (section 1).
+- **Remaining assumptions**: none.
 - **Residual risks**: copies replaced by a paywall page on `--refresh`.

@@ -1,9 +1,14 @@
-//! Databases in memory, and what tests read from them.
+//! Databases for tests, and what tests read from them.
+
+use std::path::Path;
 
 use rusqlite::{Connection, params};
 
 use crate::{
-    db::{self, migrations},
+    db::{
+        self,
+        migrations::{self, V001},
+    },
     models::{FeedId, FeedKind, FolderKind},
     store::{feeds, folders},
     youtube::samples::{CHANNEL_FEED, LEGACY_CHANNEL_FEED},
@@ -18,6 +23,21 @@ use crate::{
 pub fn test_conn() -> Connection {
     let mut conn = db::open_in_memory().unwrap();
     migrations::run_migrations(&mut conn).unwrap();
+    conn
+}
+
+/// Create the database file `path` as Metro 0.1.0 and 0.2.0 leave it: at
+/// version 1 of the schema, without saved items. It holds no row.
+///
+/// The connection does not upgrade it. [`db::open_migrated`] does.
+///
+/// # Panics
+///
+/// If the database cannot be created, which fails the test.
+#[must_use]
+pub fn open_version_1(path: &Path) -> Connection {
+    let mut conn = db::open(path).unwrap();
+    migrations::apply(&mut conn, &V001).unwrap();
     conn
 }
 
@@ -104,6 +124,6 @@ mod tests {
 
     #[test]
     fn test_conn_is_migrated() {
-        assert_eq!(migrations::get_version(&test_conn()).unwrap(), 1);
+        assert_eq!(migrations::get_version(&test_conn()).unwrap(), 2);
     }
 }

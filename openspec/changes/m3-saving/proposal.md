@@ -69,6 +69,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - `read --refresh` replaces the text without restarting the 90 days, since it is a reading.
 - `metro save <e-id> --cache` is how the article of a feed entry is kept after the entry is pruned.
 - Decided on 2026-12-30: a Wikipedia link is saved as an `article` with its title, never has a copy, and opens in the browser when read, like a video. A copy keeps the title and the author of its page. A page without an article still gives its title. A saved item is shown under its own title, without a feed or a date of publication. `read --raw --refresh` is a usage error.
+- Decided on 2026-12-31: a video that oEmbed refuses because it forbids embedding gets its title from its watch page, with a second request. Any other failure leaves the URL as the title, with the reason.
 - YouTube is the only video site in M3, recognized by URL and never by a flag, and others can be added in minor releases.
 
 **Confirmed by the product spec**: duplicate rules and URL normalization (§6), `Saved` (§3 decision 6), one folder per item, independent read state of an item and its entry (§3 decision 4), permanent copies of archived items.
@@ -79,10 +80,10 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - `delete_folder` only counts feeds, and the default folder is a single constant (`store/folders.rs`).
 - SQLite reuses the ID of a deleted newest row unless the table uses `AUTOINCREMENT`.
 
-**Provisional assumptions**: none about the behaviour. The source of video titles is still to be checked (tasks, section 1).
+**Provisional assumptions**: none.
 
 **Missing information**:
-- Whether YouTube's oEmbed endpoint gives titles without a key from the user's network. Section 1 of the tasks checks it. No description of it here comes from a live test.
+- None about the source of video titles: YouTube's oEmbed endpoint gives them without a key, checked with live requests on 2026-12-31 (`design.md`, D5). It refuses videos that forbid embedding, whose watch page gives the title.
 
 **Contradictions to flag**:
 - Product spec decision 5 is replaced for saved items ("cached at save time" becomes opt-in) and holds for entries that are read, but not for `open`. Decision 12 (v001 editable until M4) and the `database-migrations` spec are replaced by the user's decisions. `--no-fetch` keeps its meaning.
@@ -97,7 +98,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 
 **Optional**: none.
 
-**Readiness**: provisional, until the source of video titles is checked (tasks, section 1). The behaviour is settled.
+**Readiness**: ready. The source of video titles is checked, and the behaviour is settled.
 
 ## Impact
 

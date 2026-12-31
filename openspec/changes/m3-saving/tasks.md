@@ -11,8 +11,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Depends on**: nothing. Needs the user's agreement for a few live YouTube requests.
 - **Done when**: D5 names the source that is used.
 
-- [ ] 1.1 Request the oEmbed document of a public video, a Short, a video that forbids embedding, and an ID that does not exist, and write the statuses and the title field in `design.md`. If it fails, check the title of the watch page with the consent cookie. Verify that D5 is updated
-- [ ] 1.2 Compare the names and paths of this design with the code, and correct those that changed since 2026-12-30. Verify that every path not marked as new exists
+- [x] 1.1 Request the oEmbed document of a public video, a Short, a video that forbids embedding, and an ID that does not exist, and write the statuses and the title field in `design.md`. If it fails, check the title of the watch page with the consent cookie. Verify that D5 is updated
+- [x] 1.2 Compare the names and paths of this design with the code, and correct those that changed since 2026-12-30. Verify that every path not marked as new exists
 
 ## 2. `feat: adding the v002 migration for saved items`
 
@@ -22,8 +22,8 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils db::`.
 - **Done when**: every scenario of the delta has a test.
 
-- [ ] 2.1 Read the version inside an `IMMEDIATE` transaction. Verify a test with two connections that migrate one file at the same time
-- [ ] 2.2 Add v002 and a helper that builds a version 1 database. Verify tests for the upgrade with rows, a new database, each foreign key, and IDs that are not reused
+- [x] 2.1 Read the version inside an `IMMEDIATE` transaction. Verify a test with two connections that migrate one file at the same time
+- [x] 2.2 Add v002 and a helper that builds a version 1 database. Verify tests for the upgrade with rows, a new database, each foreign key, and IDs that are not reused
 
 ## 3. `feat: adding the saved item model`
 
@@ -92,12 +92,12 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 ## 9. `feat: adding the titles of videos`
 
 - **Objective**: a pasted video link gets its title (D5, spec `saved-items` "Title of a saved link").
-- **Files**: `http/video_title.rs` (new), `http/mod.rs`, `test_utils/mocks.rs`, `crates/metro-core/tests/youtube_live.rs`.
+- **Files**: `http/video_title.rs` (new), `http/mod.rs`, `youtube/page.rs`, `youtube/mod.rs`, `test-fixtures/youtube/`, `test_utils/mocks.rs`, `crates/metro-core/tests/youtube_live.rs`.
 - **Depends on**: sections 1 and 5.
-- **Verification**: `cargo test -p metro-core --features test-utils http::video_title`.
+- **Verification**: `cargo test -p metro-core --features test-utils http::video_title youtube::`.
 - **Done when**: a failure gives a reason and never a wrong title.
 
-- [ ] 9.1 Add `VideoTitles`, its implementation and `MockVideoTitles`. Verify tests with the local server: a title, a blank title, 404, a refusal, invalid JSON, a timeout
+- [ ] 9.1 Add `VideoTitles`, its implementation and `MockVideoTitles`. Verify tests with the local server: a title, a blank title, 404, another refusal than 401, invalid JSON, a timeout, and after a 401 the title of the watch page, a watch page without a title, and one that fails; no failure but the 401 makes a second request
 - [ ] 9.2 Add an `#[ignore]` live test on a public video. Verify that it is skipped by default and passes with `-- --ignored`
 
 ## 10. `feat: adding the saving of links`
