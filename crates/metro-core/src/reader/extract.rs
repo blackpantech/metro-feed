@@ -2,7 +2,7 @@
 //!
 //! `dom_smoothie`, a port of the reader view of Firefox, does the search: it
 //! gives a score to each block of the page, and drops the menus, the footer and
-//! the other blocks around the best one. Four of its habits are corrected here:
+//! the other blocks around the best one. Five of its habits are corrected here:
 //!
 //! - It gives an article for every page that holds some text. A page that its
 //!   script fills would give "Loading..." or a menu, and hide the text that the
@@ -26,10 +26,26 @@
 //!   When one has both a name and a headline, it looks for the title of the
 //!   page again and compares it with them, which takes a time that grows with
 //!   the size of the page. Thousands of descriptions without any use, in a page
-//!   of a few megabytes, would take minutes. Only the first ones are kept: ten
-//!   of them take about 2 seconds in a page of 10 MiB. A real page has a few,
-//!   and one that describes its article after ten others still has the title
-//!   and the author of its other metadata.
+//!   of a few megabytes, would take minutes. Only the first ones are kept, and
+//!   they are read once: ten of them take about 2 seconds in a page of 10 MiB. A
+//!   real page has a few, and one that describes its article after ten others
+//!   still has the title and the author of its other metadata.
+//! - It compares the title of the page with each main heading and subheading, in
+//!   up to four passes, to drop the one that repeats it. The time this takes
+//!   grows with the length of the title and with the number of headings: a title
+//!   of 5 MB and a thousand headings would take 40 seconds. A title longer than
+//!   any real one is therefore cut, and the search does not compare it. It can
+//!   come from the `<title>`, from several `<meta>`, from JSON-LD or from a
+//!   heading, so its length is not checked in these places but once it is
+//!   chosen. The search is then given a title that no heading repeats. The page
+//!   is still read, and no heading is dropped: the article keeps the whole of
+//!   the one that gives the title.
+//!
+//! For the last two, the title and the author of every page are read before the
+//! search, which is then told not to read the descriptions again. It finds the
+//! title to compare in a `<meta>` that it prefers to all the others, and learns
+//! from another one that the page names its author. Without it, the search would
+//! take an author from the text, and remove it from there.
 //!
 //! It also makes the addresses of links and pictures absolute, which can turn a
 //! page of a few megabytes into gigabytes (see `address`). What they gain is
@@ -41,7 +57,7 @@
 //! that they see the same descriptions.
 
 use dom_query::{Document, NodeRef};
-use dom_smoothie::{Config, Readability};
+use dom_smoothie::{Config, Metadata, Readability};
 
 use super::{
     address::BaseAddress,
@@ -81,10 +97,31 @@ const DESCRIPTIONS: &str = r#"script[type="application/ld+json"]"#;
 /// How many of the [`DESCRIPTIONS`] of a page are kept.
 const MAX_DESCRIPTIONS: usize = 10;
 
+/// How long the title of a page can be, in bytes: beyond it, it is cut. A whole
+/// message of a social network, which some sites give as a title, fits in it.
+/// With as many headings as a page can have, such a title takes 7 seconds.
+const MAX_TITLE_BYTES: usize = 1_000;
+
+/// What replaces the end of a title that is cut.
+const CUT_MARK: &str = "\u{2026}";
+
+/// What the search is given for a value that it must not use. This character is
+/// reserved for the internal use of programs, so no real heading holds it. A
+/// blank value would not do: a heading that only holds a picture and a
+/// no-break space would repeat it, and be dropped with its picture.
+const PLACEHOLDER: &str = "\u{ffff}";
+
+/// The `<meta>` that the search prefers for the title of a page.
+const TITLE_KEY: &str = "dc:title";
+
+/// The `<meta>` that the search prefers for the author of a page.
+const AUTHOR_KEY: &str = "dc:creator";
+
 /// The article of a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtractedArticle {
-    /// Title of the page. Never blank.
+    /// Title of the page. Never blank. One of more than [`MAX_TITLE_BYTES`] is
+    /// cut, and then ends with "…".
     ///
     /// It is the one of its metadata (`og:title`, for example), or else its
     /// `<title>`. A `<title>` with a separator or a colon may lose the name of
@@ -121,10 +158,13 @@ pub(crate) fn extract_article(html: &str, url: &str) -> Result<ExtractedArticle,
     if !page.is_probably_readable() {
         return Err(no_article());
     }
+    let Metadata { title, byline, .. } = read_metadata(&mut page);
     let article = page.parse().map_err(|_| no_article())?;
+    // The search looks for an author in the text when the page declares none.
+    let byline = byline.or(article.byline);
     Ok(ExtractedArticle {
-        title: parse::non_blank(Some(&article.title)).map(str::to_owned),
-        byline: parse::non_blank(article.byline.as_deref()).map(str::to_owned),
+        title: cut_title(&title),
+        byline: parse::non_blank(byline.as_deref()).map(str::to_owned),
         html: article.content.to_string(),
     })
 }
@@ -146,8 +186,49 @@ pub(crate) fn page_title(html: &str) -> Result<Option<String>, MetroError> {
         doc_url: None,
         config: Config::default(),
     };
+    let Metadata { title, .. } = page.get_article_metadata(page.parse_json_ld());
+    Ok(cut_title(&title))
+}
+
+/// Read the title and the author that a page declares, and prepare the page so
+/// that the search does not look for them again (see the module documentation).
+///
+/// The search compares the same title with the headings as it would have found,
+/// unless it is longer than [`MAX_TITLE_BYTES`].
+fn read_metadata(page: &mut Readability) -> Metadata {
     let metadata = page.get_article_metadata(page.parse_json_ld());
-    Ok(parse::non_blank(Some(&metadata.title)).map(str::to_owned))
+    page.config.disable_json_ld = true;
+    let compared = match parse::non_blank(Some(&metadata.title)) {
+        // The search decodes the character references of a `<meta>`.
+        Some(title) if title.len() <= MAX_TITLE_BYTES => title.replace('&', "&amp;"),
+        _ => PLACEHOLDER.to_owned(),
+    };
+    declare(&page.doc, TITLE_KEY, &compared);
+    if metadata.byline.is_some() {
+        declare(&page.doc, AUTHOR_KEY, PLACEHOLDER);
+    }
+    metadata
+}
+
+/// The title of a page without the spaces around it. Beyond [`MAX_TITLE_BYTES`],
+/// only its start is kept, with a mark for what is missing, in this length at
+/// most. `None` for a blank title.
+fn cut_title(title: &str) -> Option<String> {
+    let title = parse::non_blank(Some(title))?;
+    if title.len() <= MAX_TITLE_BYTES {
+        return Some(title.to_owned());
+    }
+    let end = title.floor_char_boundary(MAX_TITLE_BYTES - CUT_MARK.len());
+    Some(format!("{}{CUT_MARK}", title[..end].trim_end()))
+}
+
+/// Add a `<meta>` to a page, after all of its own: the search keeps the last one
+/// of each `key`, unless its `content` is blank.
+fn declare(document: &Document, key: &str, content: &str) {
+    let meta = document.tree.new_element("meta");
+    meta.set_attr("name", key);
+    meta.set_attr("content", content);
+    document.root().append_child(&meta);
 }
 
 /// Parse a page, and remove its [`DESCRIPTIONS`] beyond the first
@@ -459,6 +540,209 @@ mod tests {
             assert_eq!(title.as_deref(), Some(expected), "{before}");
             assert_eq!(extract_article(&page, URL).unwrap().title, title);
         }
+    }
+
+    /// The title that the search compares with the headings of a page, and the
+    /// author that it is given.
+    fn metadata_of_the_search(page: &str) -> (String, Option<String>) {
+        let mut page = Readability {
+            doc: parse_page(page).unwrap(),
+            doc_url: None,
+            config: Config::default(),
+        };
+        read_metadata(&mut page);
+        // Reading the descriptions again would double the time they take.
+        assert!(page.config.disable_json_ld);
+        let article = page.parse().unwrap();
+        (article.title, article.byline)
+    }
+
+    /// The search does not read the descriptions itself, and still drops the
+    /// heading that repeats the title of one.
+    #[test]
+    fn test_heading_that_repeats_the_title_of_a_description_is_dropped() {
+        let head = "<title>Tram diary, the blog of a driver</title>\
+                    <meta name=dc:title content='Another tram'>\
+                    <meta name=dc:creator content='Another driver'>\
+                    <script type=application/ld+json>{\"@context\":\"https://schema.org\",\
+                    \"@type\":\"Article\",\"headline\":\"The last tram\",\
+                    \"author\":{\"name\":\"Ann Fixture\"}}</script>";
+        let article = extract(
+            head,
+            &format!("<h2>The last tram</h2>{PARAGRAPH}<h2>Another tram</h2>{PARAGRAPH}"),
+        );
+
+        assert_eq!(article.title.as_deref(), Some("The last tram"));
+        assert_eq!(article.byline.as_deref(), Some("Ann Fixture"));
+        assert!(!article.html.contains("The last tram"), "{}", article.html);
+        assert!(article.html.contains("Another tram"), "{}", article.html);
+    }
+
+    #[test]
+    fn test_title_within_the_limit_is_compared_as_it_is() {
+        for (declared, expected) in [
+            ("The first tram", "The first tram"),
+            ("Trams &amp; I", "Trams & I"),
+            // The page shows the reference itself.
+            ("The &amp;amp;lt; sign", "The &lt; sign"),
+            ("&amp;nbsp;The first tram&amp;nbsp;", "The first tram"),
+            ("", PLACEHOLDER),
+            ("&amp;nbsp;", PLACEHOLDER),
+        ] {
+            let page = format!("<meta property=og:title content='{declared}'>{PARAGRAPH}");
+            let (title, _) = metadata_of_the_search(&page);
+            assert_eq!(title, expected, "{declared:?}");
+        }
+    }
+
+    /// The text of such a heading is a no-break space, which is part of a title
+    /// that holds one.
+    #[test]
+    fn test_heading_of_a_picture_is_kept() {
+        for title in ["", "&amp;nbsp;", &"tram ".repeat(1_000)] {
+            let article = extract(
+                &format!("<title>{title}</title>"),
+                &format!("{PARAGRAPH}<h2>&nbsp;<img src=a.png></h2>{PARAGRAPH}"),
+            );
+            assert!(article.html.contains("a.png"), "{}", article.html);
+        }
+    }
+
+    /// The search compares its title with each heading of the page, so that a
+    /// title of megabytes would take minutes, wherever it comes from.
+    #[test]
+    fn test_very_long_title_is_cut_wherever_it_comes_from() {
+        let long = "tram & I ".repeat(1_000);
+        let escaped = long.replace('&', "&amp;");
+        // 997 bytes at most before the mark, and no space at the end.
+        let expected = format!("{}tram &\u{2026}", "tram & I ".repeat(110));
+        let data = |key: &str| {
+            format!(
+                "<script type=application/ld+json>{{\"@context\":\"https://schema.org\",\
+                 \"@type\":\"Article\",\"{key}\":\"{long}\"}}</script>"
+            )
+        };
+        let mut heads = vec![
+            format!("<title>{escaped}</title>"),
+            format!("<h1>{escaped}</h1>"),
+            data("name"),
+            data("headline"),
+            format!("<title>The first tram</title>{}", data("headline")),
+        ];
+        for meta in [
+            "property=dc:title",
+            "property=dcterms:title",
+            "property=og:title",
+            "property=twitter:title",
+            "name=dc:title",
+            "name=dcterms:title",
+            "name=og:title",
+            "name=title",
+            "name=twitter:title",
+            "name=parsely-title",
+        ] {
+            heads.push(format!("<meta {meta} content='{escaped}'>"));
+        }
+        for head in heads {
+            let source = &head[..40];
+            let page = format!("{head}<h2>The old tram</h2>{PARAGRAPH}");
+
+            assert_eq!(metadata_of_the_search(&page).0, PLACEHOLDER, "{source}");
+            let article = extract_article(&page, URL).unwrap();
+            assert_eq!(article.title.as_deref(), Some(&*expected), "{source}");
+            assert_eq!(page_title(&page).unwrap(), article.title, "{source}");
+            assert!(article.html.contains("The old tram"), "{source}");
+        }
+    }
+
+    #[test]
+    fn test_title_is_cut_between_two_characters() {
+        let article = extract(
+            &format!("<title>{}</title>", "\u{8def}".repeat(400)),
+            PARAGRAPH,
+        );
+
+        let expected = format!("{}\u{2026}", "\u{8def}".repeat(332));
+        assert_eq!(article.title, Some(expected));
+    }
+
+    /// A title of spaces takes as long to compare as any other.
+    #[test]
+    fn test_spaces_around_a_title_are_not_compared() {
+        let blank = "&amp;nbsp;".repeat(2_000);
+        for (title, expected) in [
+            (&blank, None),
+            (
+                &format!("{blank}The first tram{blank}"),
+                Some("The first tram"),
+            ),
+        ] {
+            let page = format!("<title>{title}</title>{PARAGRAPH}");
+
+            let (compared, _) = metadata_of_the_search(&page);
+            assert_eq!(compared, expected.unwrap_or(PLACEHOLDER));
+            let article = extract_article(&page, URL).unwrap();
+            assert_eq!(article.title.as_deref(), expected);
+            assert_eq!(page_title(&page).unwrap(), article.title);
+        }
+    }
+
+    #[test]
+    fn test_long_title_within_the_limit_is_whole() {
+        let sentence = "What the first tram of the day knows about the town, and why ".repeat(5);
+        for title in [sentence.trim(), &"t".repeat(MAX_TITLE_BYTES)] {
+            let article = extract(
+                &format!("<meta property=og:title content='{title}'>"),
+                &format!("<h1>{title}</h1>{PARAGRAPH}"),
+            );
+            assert_eq!(article.title.as_deref(), Some(title));
+            assert!(!article.html.contains(title), "{}", article.html);
+        }
+    }
+
+    /// A heading a little longer than the limit is close enough to its start to
+    /// pass for a copy of it, and the article would lose its end.
+    #[test]
+    fn test_heading_that_gives_a_very_long_title_stays_whole() {
+        let heading = format!("{}and the sea", "tram ".repeat(200));
+        for head in ["", &format!("<title>{heading}</title>")] {
+            let article = extract(head, &format!("<h1>{heading}</h1>{PARAGRAPH}"));
+
+            assert!(article.title.unwrap().ends_with('\u{2026}'));
+            assert!(article.html.contains(&heading), "{}", article.html);
+        }
+    }
+
+    /// The author is still the one that the page declares, or else the one that
+    /// its text names, which is then not in the article.
+    #[test]
+    fn test_very_long_title_does_not_change_the_author() {
+        let long = "tram ".repeat(1_000);
+        let described = format!(
+            "<title>{long}</title><script type=application/ld+json>\
+             {{\"@context\":\"https://schema.org\",\"@type\":\"Article\",\
+             \"author\":{{\"name\":\"Ann & Bob\"}}}}</script>"
+        );
+        let declared = format!("<title>{long}</title><meta name=author content='Ann &amp; Bob'>");
+        let encoded = declared.replace("&amp;", "&amp;amp;lt;");
+        let undeclared = format!("<title>{long}</title>");
+        let text = format!("<p class=byline>Ann &amp; Bob</p>{PARAGRAPH}");
+        for (head, body, expected) in [
+            (&described, PARAGRAPH, "Ann & Bob"),
+            (&declared, PARAGRAPH, "Ann & Bob"),
+            (&encoded, PARAGRAPH, "Ann &lt; Bob"),
+            (&undeclared, &text, "Ann & Bob"),
+        ] {
+            let article = extract(head, body);
+            assert_eq!(article.byline.as_deref(), Some(expected), "{head:?}");
+            assert!(!article.html.contains("Bob"), "{}", article.html);
+        }
+        // An author of megabytes is not copied into the page.
+        for head in [&described, &declared, &encoded] {
+            let (_, byline) = metadata_of_the_search(&format!("{head}{PARAGRAPH}"));
+            assert_eq!(byline.as_deref(), Some(PLACEHOLDER), "{head:?}");
+        }
+        assert_eq!(extract(&undeclared, PARAGRAPH).byline, None);
     }
 
     #[test]

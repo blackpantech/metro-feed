@@ -68,3 +68,31 @@ When neither the page nor the feed gives any text, and the entry has no copy (se
 #### Scenario: Link that is not a web address
 - **WHEN** an entry whose link is `file:///etc/passwd` is read and the feed provided no text
 - **THEN** a generic error says that the link is not a web address, without suggesting `metro open`, and nothing is requested
+
+## ADDED Requirements
+
+### Requirement: Very long titles
+The title of a page SHALL NOT be cut up to 1,000 bytes of UTF-8. A longer one SHALL be cut to this length at most, between two characters, and SHALL then end with "…", wherever the page gives it: its metadata, its `<title>` or its main heading. The page SHALL still be read.
+
+#### Scenario: Very long title
+- **WHEN** a page whose title has several megabytes, and which holds an article, is read or saved
+- **THEN** its title is cut and ends with "…", and the article is given
+
+#### Scenario: Ordinary long title
+- **WHEN** a page declares a title of 300 characters
+- **THEN** the title is whole
+
+### Requirement: Headings of a page with a very long title
+When the title of a page exceeds 1,000 bytes, no heading SHALL be dropped from the article for repeating it: a main heading that gives such a title SHALL stay whole. The comparison of the title with the headings SHALL NOT take longer because the title exceeds this limit, whatever its length and the number of headings.
+
+#### Scenario: Very long main heading
+- **WHEN** the main heading of a page gives a title of more than 1,000 bytes
+- **THEN** the title is cut, and the article holds the whole heading
+
+#### Scenario: Very long title and many headings
+- **WHEN** a page with a title of several megabytes and thousands of headings is read or saved
+- **THEN** the article is given, and the time to compare the title with the headings does not depend on the length of the title
+
+#### Scenario: Heading that only holds a picture
+- **WHEN** a page with a title of more than 1,000 bytes has a heading that holds a no-break space and a picture
+- **THEN** the article holds the picture
