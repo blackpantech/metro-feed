@@ -58,7 +58,7 @@ pub fn open_entry<B: Browser>(
     marking: Marking,
 ) -> Result<OpenedLink, MetroError> {
     let entry = entries::get_entry(conn, id)?;
-    let link = entry.link().ok_or_else(|| no_link(id))?;
+    let link = entry.link().ok_or_else(|| entries::no_link(id))?;
     browser::open_link(browser, link)?;
     mark(conn, id, marking)?;
     Ok(OpenedLink {
@@ -88,11 +88,6 @@ pub fn open_feed_site<B: Browser>(
         title: feed.title,
         url: feed.site_url,
     })
-}
-
-/// The error of an entry that has no link, and so no page.
-pub(super) fn no_link(id: EntryId) -> MetroError {
-    MetroError::Generic(format!("entry {id} has no link"))
 }
 
 /// Mark an entry that has just been shown as `marking` says.

@@ -25,7 +25,8 @@ pub struct Entry {
     /// empty string when the feed gave none: it is never blank otherwise.
     /// [`Entry::link`] tells the two apart.
     pub url: String,
-    /// Title of the entry
+    /// Title of the entry, or an empty string when the feed gave none: it is
+    /// never blank otherwise, and has no space around it.
     pub title: String,
     /// Author of the entry (if available)
     pub author: Option<String>,

@@ -15,8 +15,9 @@
 //! that identifies nobody. Resolution also works without it, as long as the
 //! round trip ends on the channel page; redirects are followed within the
 //! usual limit, and the cookie is not repeated on them. The other `YouTube`
-//! page that Metro reads, that of a video ([`crate::http::video_title`]), is
-//! requested with the same cookie.
+//! pages that Metro reads, that of a video ([`crate::http::video_title`]) and
+//! any page that is saved ([`crate::http::page`]), are requested with the same
+//! cookie.
 //!
 //! # Errors
 //!
@@ -135,7 +136,7 @@ fn read_channel_id(response: &HttpResponse, page_url: &str) -> Result<ChannelId,
         }
         status => return Err(client::status_error(page_url, status)),
     }
-    if let Some(reason) = consent_wall(response, page_url) {
+    if let Some(reason) = consent_wall(&response.final_url, page_url) {
         return Err(not_found(&reason));
     }
 
@@ -149,10 +150,10 @@ fn not_found(reason: &str) -> MetroError {
     MetroError::NotFound(format!("{reason}: {CHANNEL_ID_HINT}"))
 }
 
-/// The reason why `response` is not the page at `page_url`, when the request
-/// ended on the consent site.
-pub(super) fn consent_wall(response: &HttpResponse, page_url: &str) -> Option<String> {
-    is_consent_url(&response.final_url)
+/// The reason why the response from `final_url` is not the page requested at
+/// `page_url`, when the request ended on the consent site.
+pub(super) fn consent_wall(final_url: &str, page_url: &str) -> Option<String> {
+    is_consent_url(final_url)
         .then(|| format!("YouTube asks for cookie consent before showing {page_url}"))
 }
 

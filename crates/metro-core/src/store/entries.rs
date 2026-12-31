@@ -223,6 +223,23 @@ fn entry_not_found(id: EntryId) -> MetroError {
     MetroError::NotFound(format!("entry {id} not found"))
 }
 
+/// The error of an entry that has no link, and so no page to open, to read or
+/// to save.
+pub(crate) fn no_link(id: EntryId) -> MetroError {
+    MetroError::Generic(format!("entry {id} has no link"))
+}
+
+/// The error of an entry whose link cannot be requested, for the reason that
+/// `error` gives.
+///
+/// It is no usage error: the user typed the ID of the entry, not the link.
+pub(crate) fn not_a_web_address(id: EntryId, error: MetroError) -> MetroError {
+    MetroError::Generic(format!(
+        "the link of entry {id} is not a web address: {}",
+        error.into_message()
+    ))
+}
+
 /// Find one entry by ID.
 ///
 /// `conn` must be a migrated connection.

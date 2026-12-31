@@ -104,7 +104,7 @@ The system SHALL expose `metro save <url|e-id> [--folder <name>] [--title <t>] [
 - **THEN** the command exits with code 2 and creates no database
 
 ### Requirement: `save` on a duplicate
-Saving a link that is already saved SHALL exit with code 0 and SHALL say that it is already saved, with its ID, folder, read state and archived state, and whether it was moved or given a copy. With `--json`, the object SHALL hold the item, `duplicate`, `moved`, `cached` and `fetch_error`, for a new item as well.
+Saving a link that is already saved SHALL exit with code 0 and SHALL say that it is already saved, with its ID, folder, read state and archived state, and whether it was moved, renamed or given a copy. With `--json`, the object SHALL hold the item, `duplicate`, `moved`, `renamed`, `cached` and `fetch_error`, for a new item as well.
 
 #### Scenario: Already saved
 - **WHEN** `metro save https://example.com/post` is run twice
@@ -113,6 +113,10 @@ Saving a link that is already saved SHALL exit with code 0 and SHALL say that it
 #### Scenario: Move a duplicate
 - **WHEN** a saved link is saved again with `--folder Later`
 - **THEN** the status line says that the item moved to "Later"
+
+#### Scenario: Rename a duplicate
+- **WHEN** a saved link is saved again with `--title "To read"`
+- **THEN** the item has that title, and the status line says that it was renamed
 
 ### Requirement: `move`, `archive`, `unarchive` and `rm` commands
 The system SHALL expose `metro move <s-id>... --folder <name>`, `metro archive <s-id>...`, `metro unarchive <s-id>...` and `metro rm <s-id>...`, each all or nothing, with one status line or JSON object per item. `--folder` SHALL name an existing saved folder. An unknown ID or folder SHALL exit with code 3.

@@ -5,7 +5,8 @@
 //!   [`crate::parse`].
 //! - [`discovery`]: URL autodiscovery for `metro feeds add`, built on the
 //!   same client.
-//! - [`page`]: the web page of an entry, downloaded and decoded.
+//! - [`page`]: a web page, downloaded and decoded, to read the article of an
+//!   entry or to save a link.
 //! - [`video_title`]: the title of a `YouTube` video, from its oEmbed document
 //!   or its page.
 //! - [`youtube`]: `YouTube` handles and legacy names resolved to channel ids

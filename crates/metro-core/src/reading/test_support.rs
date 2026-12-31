@@ -1,4 +1,5 @@
-//! What the tests of this folder share.
+//! What the tests that need entries share: those of this folder, and of
+//! [`crate::saving`].
 
 use rusqlite::Connection;
 
@@ -13,7 +14,7 @@ use crate::{
 /// Subscribe to a feed titled "Blog" that has these entries. In an empty
 /// database, it is f1 and its entries are e1, e2… They are stored by the code
 /// that stores every fetched entry.
-pub(super) fn subscribe(conn: &mut Connection, site_url: &str, entries: &[FetchedEntry]) {
+pub(crate) fn subscribe(conn: &mut Connection, site_url: &str, entries: &[FetchedEntry]) {
     let fetcher = test_utils::url_fetcher(|_| {
         Ok(test_utils::modified(
             FeedKind::Rss,
@@ -32,7 +33,7 @@ pub(super) fn subscribe(conn: &mut Connection, site_url: &str, entries: &[Fetche
 }
 
 /// Tell whether an entry is stored as read.
-pub(super) fn is_read(conn: &Connection, id: u64) -> bool {
+pub(crate) fn is_read(conn: &Connection, id: u64) -> bool {
     entries::get_entry(conn, EntryId::new(id))
         .unwrap()
         .is_read()

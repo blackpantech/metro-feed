@@ -163,7 +163,7 @@ fn read_page(response: &HttpResponse, video_url: &str) -> Result<String, MetroEr
     if !matches!(response.status, 200..=299) {
         return Err(client::status_error(video_url, response.status));
     }
-    if let Some(reason) = http::youtube::consent_wall(response, video_url) {
+    if let Some(reason) = http::youtube::consent_wall(&response.final_url, video_url) {
         return Err(MetroError::NotFound(reason));
     }
     let html = String::from_utf8_lossy(&response.body);

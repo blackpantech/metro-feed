@@ -3,8 +3,9 @@
 //! A saved item is a link the user keeps to read or watch later. It has its own
 //! folder and read state, and outlives the entry it was saved from.
 //!
-//! - `normalize_saved_url`, `find_item_by_key` and `insert_item` are the
-//!   building blocks of saving a link.
+//! - `normalize_saved_url`, `find_item_by_key`, `insert_item` and
+//!   `rename_item_in` are the building blocks of saving a link, which
+//!   [`crate::saving`] puts together.
 //! - [`get_item`] finds one item by ID, and [`list_items`] lists the queue or
 //!   the archive.
 //! - [`move_items`], [`archive_items`], [`unarchive_items`] and
@@ -178,7 +179,6 @@ const SELECT_ITEMS: &str = "\
 ///
 /// Returns [`MetroError::Usage`] if `raw` is not an absolute `http(s)` URL, or
 /// is one that could not be opened later.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the saving of links"))]
 pub(crate) fn normalize_saved_url(raw: &str) -> Result<SavedLink<'_>, MetroError> {
     let normalized = url::normalize_url(raw)?;
     // The normalization only looks at the parts of the URL. Requests and the
@@ -206,10 +206,6 @@ pub(crate) fn normalize_saved_url(raw: &str) -> Result<SavedLink<'_>, MetroError
 ///
 /// Returns [`MetroError::Generic`] if the database query fails or the stored
 /// row is invalid.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the saving of links")
-)]
 pub(crate) fn find_item_by_key(
     conn: &Connection,
     key: &str,
@@ -233,10 +229,6 @@ pub(crate) fn find_item_by_key(
 /// - [`MetroError::Usage`] if it is not a saved folder.
 /// - [`MetroError::Generic`] if the insertion fails, which includes a link that
 ///   is already saved.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the saving of links")
-)]
 pub(crate) fn insert_item(
     tx: &Transaction<'_>,
     item: &NewSavedItem<'_>,
@@ -327,15 +319,49 @@ pub fn move_items(
     folder_id: FolderId,
 ) -> Result<Vec<SavedItemInfo>, MetroError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    folders::ensure_folder_kind(&tx, folder_id, FolderKind::Saved)?;
-    let moved = update_items(
-        &tx,
+    let moved = move_items_in(&tx, ids, folder_id)?;
+    tx.commit()?;
+    Ok(moved)
+}
+
+/// [`move_items`] inside the caller's write transaction. On an error, the caller
+/// rolls back.
+pub(crate) fn move_items_in(
+    tx: &Transaction<'_>,
+    ids: &[SavedItemId],
+    folder_id: FolderId,
+) -> Result<Vec<SavedItemInfo>, MetroError> {
+    folders::ensure_folder_kind(tx, folder_id, FolderKind::Saved)?;
+    update_items(
+        tx,
         ids,
         "UPDATE saved_items SET folder_id = ?1 WHERE id = ?2",
         &folder_id.inner(),
+    )
+}
+
+/// Give an item the title chosen by the user, inside the caller's write
+/// transaction.
+///
+/// `title` is already checked: it is not blank.
+///
+/// # Errors
+///
+/// - [`MetroError::NotFound`] if the item does not exist.
+/// - [`MetroError::Generic`] if a database operation fails or the stored row is
+///   invalid.
+pub(crate) fn rename_item_in(
+    tx: &Transaction<'_>,
+    id: SavedItemId,
+    title: &str,
+) -> Result<(), MetroError> {
+    update_items(
+        tx,
+        &[id],
+        "UPDATE saved_items SET title = ?1 WHERE id = ?2",
+        &title,
     )?;
-    tx.commit()?;
-    Ok(moved)
+    Ok(())
 }
 
 /// Archive items, all or nothing. They keep their folder and read state.
@@ -986,6 +1012,26 @@ mod tests {
         let error = move_items(&mut conn, &[id], tech).unwrap_err();
         assert!(matches!(error, MetroError::Usage(_)), "{error:?}");
         assert_eq!(get_item(&conn, id).unwrap().folder_name, "Saved");
+    }
+
+    #[test]
+    fn test_rename_changes_the_title_of_one_item() {
+        let mut conn = test_utils::test_conn();
+        let a = save(&mut conn, "a", None, 1);
+        let b = save(&mut conn, "b", None, 1);
+        let before = item(&conn, a);
+
+        let tx = conn.transaction().unwrap();
+        rename_item_in(&tx, a, "To read").unwrap();
+        assert_names_unknown(rename_item_in(&tx, SavedItemId::new(999), "x"), "s999");
+        tx.commit().unwrap();
+
+        let expected = SavedItem {
+            title: "To read".to_string(),
+            ..before
+        };
+        assert_eq!(item(&conn, a), expected);
+        assert_eq!(item(&conn, b).title, "b");
     }
 
     #[test]

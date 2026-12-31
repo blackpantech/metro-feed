@@ -319,7 +319,7 @@ pub(crate) fn url_placeholders(normalized_url: &str) -> Result<UrlPlaceholders, 
     })
 }
 
-/// Trim and validate an explicitly supplied feed title.
+/// Trim and validate an explicitly supplied title.
 ///
 /// `None` stays `None` (the caller picks a fallback); a blank explicit title
 /// is rejected so no blank display name is ever stored silently.
@@ -331,7 +331,7 @@ pub(crate) fn validate_explicit_title(title: Option<&str>) -> Result<Option<&str
     title.map(validated_title).transpose()
 }
 
-/// Check and trim the title a user gives to a feed.
+/// Check and trim the title a user gives to a feed or to a saved link.
 ///
 /// Every function that stores such a title applies it. Callers that must
 /// reject a blank title before opening the database can call it up front.
@@ -342,9 +342,7 @@ pub(crate) fn validate_explicit_title(title: Option<&str>) -> Result<Option<&str
 pub fn validated_title(title: &str) -> Result<&str, MetroError> {
     let title = title.trim();
     if title.is_empty() {
-        return Err(MetroError::Usage(
-            "feed title must not be empty".to_string(),
-        ));
+        return Err(MetroError::Usage("the title must not be empty".to_string()));
     }
     Ok(title)
 }

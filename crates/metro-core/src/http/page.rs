@@ -1,9 +1,10 @@
-//! Download of the web page of an entry, for `metro read`.
+//! Download of a web page: that of an entry, for `metro read`, or that of any
+//! link, for `metro save`, which needs its title and sometimes its article.
 //!
 //! [`HttpPages`] makes **one** request (redirects aside), checks that the
-//! answer is a web page, and decodes it. Finding the article in the [`Page`] is
-//! not done here: nothing in this module reads the markup, apart from the
-//! encoding it declares.
+//! answer is a web page, and decodes it. Finding the title or the article in
+//! the [`Page`] is not done here: nothing in this module reads the markup,
+//! apart from the encoding it declares.
 //!
 //! # What counts as a page
 //!
@@ -12,6 +13,13 @@
 //! HTML, since old or badly configured servers send none. Any other type (a PDF
 //! document, an image, plain text) is refused, and the error names it.
 //!
+//! # Pages of `YouTube`
+//!
+//! A playlist or a channel is requested with the consent cookie of
+//! [`crate::http::youtube`], for the same reason. No other site receives it.
+//! The consent page is a page with a title of its own, so a request that ends
+//! on it is a failure, wherever it started: an item must not be named after it.
+//!
 //! # Errors
 //!
 //! | Outcome | Error |
@@ -19,12 +27,13 @@
 //! | empty or non-`http(s)` URL, before any request | [`MetroError::Usage`] |
 //! | transport failure, timeout, too many redirects, oversized page | [`MetroError::Network`] |
 //! | any status outside `2xx` | [`MetroError::Network`] |
+//! | the request ends on the consent site of `YouTube` | [`MetroError::NotFound`] |
 //! | a `Content-Type` other than HTML or XHTML | [`MetroError::Generic`] |
 //!
-//! The status is checked first, then the type, and only then is the body
-//! downloaded. A large PDF document is therefore refused at once, for its type
-//! and not for its size. Decoding never fails: the bytes that are wrong for the
-//! encoding become replacement characters.
+//! The status is checked first, then the site and the type, and only then is
+//! the body downloaded. A large PDF document is therefore refused at once, for
+//! its type and not for its size. Decoding never fails: the bytes that are
+//! wrong for the encoding become replacement characters.
 //!
 //! # Limits
 //!
@@ -35,15 +44,21 @@
 //!
 //! Callers depend on the [`PageFetcher`] trait, like
 //! [`discovery::FeedDiscoverer`] for autodiscovery, so their tests inject
-//! `test_utils::MockPages`. Tests of the fetcher itself give
-//! [`HttpPages::new`] short timeouts and request a local server.
+//! `test_utils::MockPages`. Tests of the fetcher itself give [`HttpPages::new`]
+//! short timeouts and request a local server, which stands for `YouTube` when
+//! `HttpPages::is_youtube_page` says so.
+
+use ::url::Url;
 
 use crate::{
     MetroError, html,
     http::{
+        self,
         client::{FetchConfig, Fetcher},
         discovery,
+        youtube::CONSENT_COOKIE,
     },
+    url, youtube,
 };
 
 /// Media types of the responses that are read as a page.
@@ -76,6 +91,8 @@ pub trait PageFetcher {
 pub struct HttpPages {
     /// Fetcher performing the single page request.
     fetcher: Fetcher,
+    /// Tells the pages to request with the consent cookie.
+    is_youtube_page: fn(&Url) -> bool,
 }
 
 impl Default for HttpPages {
@@ -91,13 +108,23 @@ impl HttpPages {
     pub fn new(config: FetchConfig) -> Self {
         Self {
             fetcher: Fetcher::new(config),
+            is_youtube_page: youtube::is_youtube_page,
         }
     }
 }
 
 impl PageFetcher for HttpPages {
     fn fetch(&self, url: &str) -> Result<Page, MetroError> {
-        let document = self.fetcher.get_checked(url, check_type)?;
+        let headers: &[_] = if (self.is_youtube_page)(&url::parse_http_url(url)?) {
+            &[CONSENT_COOKIE]
+        } else {
+            &[]
+        };
+        let document = self
+            .fetcher
+            .get_checked(url, headers, |final_url, content_type| {
+                check_response(url, final_url, content_type)
+            })?;
         let html = html::decode_page(&document.body, document.content_type.as_deref()).into_owned();
         Ok(Page {
             final_url: document.final_url,
@@ -106,9 +133,17 @@ impl PageFetcher for HttpPages {
     }
 }
 
-/// Refuse a response whose type is not that of a page. One without a type is
-/// accepted.
-fn check_type(final_url: &str, content_type: Option<&str>) -> Result<(), MetroError> {
+/// Refuse the response from `final_url` when it is not the page requested at
+/// `url`, but the consent page of `YouTube`, or when its type is not that of a
+/// page. One without a type is accepted.
+fn check_response(
+    url: &str,
+    final_url: &str,
+    content_type: Option<&str>,
+) -> Result<(), MetroError> {
+    if let Some(reason) = http::youtube::consent_wall(final_url, url) {
+        return Err(MetroError::NotFound(reason));
+    }
     match content_type {
         Some(other) if !html::matches_media_type(other, PAGE_CONTENT_TYPES) => {
             Err(MetroError::Generic(format!(
@@ -341,6 +376,71 @@ mod tests {
         let error = HttpPages::new(config).fetch(&base).unwrap_err();
 
         assert_network(&error, &base, "16-byte limit");
+    }
+
+    /// The local server is not on a host of `YouTube`, so the test says which
+    /// pages are.
+    #[test]
+    fn test_consent_cookie_is_sent_to_youtube_only() {
+        let respond = |head: &str| match test_server::request_path(head) {
+            "/playlist?list=PL1" => Reply::new("302 Found", "").header("Location", "/elsewhere"),
+            _ => Reply::new("200 OK", PAGE),
+        };
+        let cookies = |is_youtube_page| {
+            let (base, requests) = test_server::serve(respond);
+            let pages = HttpPages {
+                is_youtube_page,
+                ..HttpPages::new(test_config())
+            };
+            pages.fetch(&format!("{base}/playlist?list=PL1")).unwrap();
+            requests
+                .try_iter()
+                .map(|head| head.contains("\r\ncookie: SOCS=CAI\r\n"))
+                .collect::<Vec<_>>()
+        };
+
+        // It is not repeated after a redirect, which can leave the site.
+        assert_eq!(
+            cookies(|url| url.path() == "/playlist" && url.query() == Some("list=PL1")),
+            [true, false]
+        );
+        assert_eq!(cookies(|_| false), [false, false]);
+    }
+
+    #[test]
+    fn test_default_recognizes_the_pages_of_youtube() {
+        let pages = HttpPages::default();
+        for (url, expected) in [
+            ("https://www.youtube.com/playlist?list=PL1", true),
+            ("https://m.youtube.com/@name", true),
+            ("https://example.com/www.youtube.com", false),
+            ("https://www.youtube.com.example.com/", false),
+        ] {
+            let url = Url::parse(url).unwrap();
+            assert_eq!((pages.is_youtube_page)(&url), expected, "{url}");
+        }
+    }
+
+    /// A local server cannot pose as the consent host. The type is not looked
+    /// at, whatever it is.
+    #[test]
+    fn test_ending_on_the_consent_site_is_not_found() {
+        let playlist = "https://www.youtube.com/playlist?list=PL1";
+        for content_type in [Some("text/html; charset=utf-8"), Some("text/plain"), None] {
+            let error = check_response(
+                playlist,
+                "https://consent.youtube.com/m?continue=x",
+                content_type,
+            )
+            .unwrap_err();
+
+            assert!(
+                matches!(&error, MetroError::NotFound(message)
+                    if message.contains("consent") && message.contains(playlist)),
+                "{error:?}"
+            );
+        }
+        assert!(check_response(playlist, playlist, Some("text/html")).is_ok());
     }
 
     #[test]

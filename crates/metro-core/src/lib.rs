@@ -35,6 +35,9 @@
 //! - [`reading`]: reading an entry as text, opening an entry or the site of a
 //!   feed, and marking what was shown as read (`reading` → `browser` / `http` /
 //!   `reader` / `sites` / `store`).
+//! - [`saving`]: saving a link or the link of an entry, with its title and an
+//!   offline copy of its article (`saving` → `http` / `reader` / `sites` /
+//!   `store`).
 //! - [`models`], [`error`], [`config`]: shared types, errors, configuration.
 //! - `test_server`, `test_utils`: the local HTTP server and the helpers that the
 //!   tests of every crate share, only compiled for tests (`test-utils` feature).
@@ -51,6 +54,7 @@ pub mod models;
 pub mod parse;
 mod reader;
 pub mod reading;
+pub mod saving;
 mod sites;
 pub mod store;
 pub mod url;

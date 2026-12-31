@@ -1,8 +1,8 @@
 //! Rendering HTML as text for a terminal.
 //!
-//! [`render`] is for the HTML of a page or of an article, and
-//! [`render_feed_text`] for the text of a feed, which can also be a plain text.
-//! Both go through the same steps:
+//! [`render_page`] is for the HTML of a page or of an article, which must show
+//! something, and [`render_feed_text`] for the text of a feed, which can also be
+//! a plain text. Both go through the same steps:
 //!
 //! 1. `document::parse` reads the HTML, within its limits.
 //! 2. `outline` keeps what can be shown, draws the tables and numbers the links.
@@ -30,7 +30,7 @@
 use dom_query::Document;
 
 use super::{
-    document,
+    document, extract,
     layout::{self, MIN_COLUMNS},
     outline::{LineBreaks, Outline},
     tags, text,
@@ -49,6 +49,28 @@ pub(crate) struct RenderedText {
     pub(crate) links: Vec<String>,
 }
 
+/// Render a page, or its article, as text in lines of `width` columns.
+///
+/// It is [`render`] for HTML that a reader is waiting for: the text is never
+/// empty.
+///
+/// # Errors
+///
+/// The same as [`render`], and the [`MetroError::Generic`] of a page without an
+/// article when there is nothing to show, such as an image without alternative
+/// text.
+pub(crate) fn render_page(
+    html: &str,
+    base_url: Option<&str>,
+    width: usize,
+) -> Result<RenderedText, MetroError> {
+    let rendered = render(html, base_url, width)?;
+    if rendered.text.is_empty() {
+        return Err(extract::no_article());
+    }
+    Ok(rendered)
+}
+
 /// Render HTML as text, in lines of `width` columns.
 ///
 /// Relative links are resolved against `base_url`, the address of the page, or
@@ -61,11 +83,7 @@ pub(crate) struct RenderedText {
 /// `document::parse`, when its relative links would take too much room once they
 /// are absolute, when its code would because of what is repeated before each
 /// line, or when it cannot be laid out.
-pub(crate) fn render(
-    html: &str,
-    base_url: Option<&str>,
-    width: usize,
-) -> Result<RenderedText, MetroError> {
+fn render(html: &str, base_url: Option<&str>, width: usize) -> Result<RenderedText, MetroError> {
     let document = document::parse(html)?;
     render_document(&document, base_url, width, LineBreaks::AreSpaces)
 }
@@ -124,7 +142,7 @@ mod tests {
     use unicode_width::UnicodeWidthStr;
 
     use super::*;
-    use crate::reader::{extract, samples};
+    use crate::reader::samples;
 
     const URL: &str = "https://example.com/a/post";
 
@@ -140,6 +158,19 @@ mod tests {
     /// The width of the longest line.
     fn widest_line(text: &str) -> usize {
         text.lines().map(UnicodeWidthStr::width).max().unwrap()
+    }
+
+    #[test]
+    fn test_page_that_shows_nothing_is_an_error() {
+        let rendered = render_page("<p>a", Some(URL), 40).unwrap();
+        assert_eq!(rendered.text, "a");
+
+        let error = render_page("<p><img src=/pixel.png></p>", Some(URL), 40).unwrap_err();
+        assert!(
+            matches!(&error, MetroError::Generic(message)
+                if message == "the page holds no readable article"),
+            "{error:?}"
+        );
     }
 
     #[test]

@@ -111,7 +111,7 @@ Two questions, because the answers differ: a playlist page and a Wikipedia artic
 ### D4: The save flow, in `saving/`
 
 ```
-check URL, title, options --> folder exists? --> known key? --yes--> move and/or add copy
+check URL, title, options --> folder exists? --> known key? --yes--> move, rename and/or add copy
                                                     |no
                               request needed? (title unknown, or --cache)
                                   |                          |
@@ -122,7 +122,7 @@ check URL, title, options --> folder exists? --> known key? --yes--> move and/or
                        create Saved if needed, insert item and copy
 ```
 
-`save(conn, pages, video_titles, target, options) -> SaveOutcome { item, duplicate, moved, copy, fetch_error }`. A failed request is data in the outcome, not an error, because the link was saved. The CLI turns it into a note or, with `--cache`, into `PartialSuccess` (exit 5), as `refresh` and `import` do with their reports.
+`save(conn, pages, video_titles, target, options) -> SaveOutcome { item, duplicate, moved, renamed, copy, fetch_error }`. A failed request is data in the outcome, not an error, because the link was saved. The CLI turns it into a note or, with `--cache`, into `PartialSuccess` (exit 5), as `refresh` and `import` do with their reports.
 
 With `--cache`, an entry that has a copy needs no request: its copy, date included, goes to `saved_content` in the final transaction. For a site that opens in the browser, `--cache` changes nothing but the message: only the title is requested, if it is unknown.
 
@@ -131,6 +131,8 @@ The title of a page does not depend on its article, or a home page or a tool wou
 An article is rendered once before it is stored, so that a copy which cannot be shown is never kept.
 
 A duplicate found only in the final transaction (another process won) is handled like one found at the start.
+
+Only a title given by the user renames a duplicate (decided on 2026-12-31): the title of an entry or of a page never replaces the one an item has. It is the counterpart of `--folder`, and the only way to change a title without removing the item.
 
 ### D5: Titles of videos
 
@@ -152,6 +154,8 @@ Checked on 2026-12-31 from the user's network, with a generic User-Agent, seven 
 - 401 does not mean that the video is private or gone: the one above plays on its page.
 
 **A video that oEmbed refuses** (decided by the user on 2026-12-31): after a 401, and only then, a second request reads the title from the watch page, behind the same trait and with the consent cookie that `http/youtube.rs` already sends. The title is the one of `og:title`; `<title>` is not used, since it also exists on pages that show no video. Any other failure of oEmbed (404, another status, a network error, an unusable document) makes no second request. When the watch page fails or has no such title, the consent page included, the reason is that of the watch page, and the link is saved with its URL as title. Reading the page is pure code in `youtube/`, next to the reader of channel pages.
+
+**The other pages of YouTube** (playlists, channels) are no videos, so their title is that of the page (decided by the user on 2026-12-31). Their request also sends the consent cookie, and a page that ends on the consent site is a failure with its reason, so an item is never named after the consent page. The cookie goes to YouTube hosts only.
 
 **Alternative**: oEmbed only, with the URL as the title of a refused video. One small request and one format, but videos that forbid embedding are common (music videos) and play normally.
 

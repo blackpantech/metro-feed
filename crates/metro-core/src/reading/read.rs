@@ -177,18 +177,11 @@ pub fn read_entry<P: PageFetcher, B: Browser>(
 }
 
 /// The link of an entry, if its page can be requested.
-///
-/// A link that is not a web address is no usage error: the user typed the ID of
-/// the entry, not the link.
 fn web_link(entry: &Entry) -> Result<&str, MetroError> {
-    let link = entry.link().ok_or_else(|| open::no_link(entry.id))?;
+    let link = entry.link().ok_or_else(|| entries::no_link(entry.id))?;
     match url::parse_http_url(link) {
         Ok(_) => Ok(link),
-        Err(error) => Err(MetroError::Generic(format!(
-            "the link of entry {} is not a web address: {}",
-            entry.id,
-            error.into_message()
-        ))),
+        Err(error) => Err(entries::not_a_web_address(entry.id, error)),
     }
 }
 
@@ -200,24 +193,20 @@ fn page_text<P: PageFetcher>(
 ) -> Result<FoundText, MetroError> {
     let page = pages.fetch(link)?;
     let base_url = Some(page.final_url.as_str());
-    let found = if options.raw {
-        FoundText {
+    if options.raw {
+        Ok(FoundText {
             title: None,
             byline: None,
-            rendered: reader::render(&page.html, base_url, options.width)?,
-        }
+            rendered: reader::render_page(&page.html, base_url, options.width)?,
+        })
     } else {
         let article = reader::extract_article(&page.html, &page.final_url)?;
-        FoundText {
+        Ok(FoundText {
             title: article.title,
             byline: article.byline,
-            rendered: reader::render(&article.html, base_url, options.width)?,
-        }
-    };
-    if found.rendered.text.is_empty() {
-        return Err(reader::no_article());
+            rendered: reader::render_page(&article.html, base_url, options.width)?,
+        })
     }
-    Ok(found)
 }
 
 /// Render the content that the feed gave for an entry, or else its summary.

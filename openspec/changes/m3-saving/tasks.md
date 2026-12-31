@@ -108,9 +108,9 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-core --features test-utils saving::`.
 - **Done when**: each test also checks the requests that were made.
 
-- [ ] 10.1 Give the title of a page without its article. Verify tests for a page without an article, one without a title, and the same title as the extraction on the article fixtures
-- [ ] 10.2 Save a new link or entry. Verify tests for the order of titles, an entry with a blank title, no request when none is needed, an unknown folder before any request, a failure, a page that is not HTML, a Wikipedia link, and an entry that is unknown, has no link or has one that is not a web address
-- [ ] 10.3 Handle copies and duplicates. Verify tests for a copy, its failure, a video and a Wikipedia link (title requested, no copy, success), an article that cannot be rendered, a duplicate moved and given a copy, an existing copy kept, an entry's copy reused without a request, and a duplicate created during the request
+- [x] 10.1 Give the title of a page without its article. Verify tests for a page without an article, one without a title, and the same title as the extraction on the article fixtures
+- [x] 10.2 Save a new link or entry. Verify tests for the order of titles, an entry with a blank title, no request when none is needed, an unknown folder before any request, a failure, a page that is not HTML, a Wikipedia link, a YouTube playlist (the consent cookie is sent to YouTube only, and the consent page is a failure with its reason), and an entry that is unknown, has no link or has one that is not a web address
+- [x] 10.3 Handle copies and duplicates. Verify tests for a copy, its failure, a video and a Wikipedia link (title requested, no copy, success), an article that cannot be rendered, a duplicate moved, renamed and given a copy, a duplicate that keeps its title when the user gives none, an existing copy kept, an entry's copy reused without a request, and a duplicate created during the request
 
 ## 11. `feat: adding the reading of saved items`
 
@@ -141,7 +141,7 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-cli --features test-utils`.
 - **Done when**: every CLI scenario passes in text and JSON. Split into one commit per task if the diff grows large.
 
-- [ ] 13.1 Add `metro save` with its `check`. Verify command tests with mocks for exit codes 0, 2, 3 and 5, a duplicate, and the usage errors in `test_usage_errors_create_no_database_end_to_end`
+- [ ] 13.1 Add `metro save` with its `check`. Verify command tests with mocks for exit codes 0, 2, 3 and 5, a duplicate, one that is renamed, and the usage errors in `test_usage_errors_create_no_database_end_to_end`
 - [ ] 13.2 Add `move`, `archive`, `unarchive` and `rm`. Verify tests for several IDs, an unknown one, and an entry ID
 - [ ] 13.3 Extend `list`, with `saved` as the default. Verify tests for each scope, folder, sort and limit, and that `list unread` and `list feeds` are unchanged
 - [ ] 13.4 Extend `read` (`--refresh`, the date of a copy, `source` and `copied_at`), `open` and `mark` (`--kind`). Verify tests for an entry read twice and refreshed, a refresh that fails, `--raw` with `--refresh`, the `null` fields of a saved item, mixed IDs, an ambiguous folder name, `--kind` without `--folder`, and `mark --all` leaving items alone

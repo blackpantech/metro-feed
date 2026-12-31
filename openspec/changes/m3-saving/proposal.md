@@ -9,7 +9,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - **`metro save <url|e-id>`**: saves a link to the `Saved` folder or to `--folder`. By default only the link and its title are kept. `--title` sets the title, and `--no-fetch` makes no request.
 - **Opt-in caching with `--cache`**: also stores the text of the article for offline reading. The copy is kept while the item is unread, for 90 days from the first reading, and for good when the item is archived. Videos and Wikipedia articles, which open in the browser, have no copy.
 - **Read entries are cached**: `metro read <e-id>` keeps a copy of the article, with no flag. Reading the entry again uses the copy, even offline, and `--refresh` replaces it. The copy is deleted with its entry. Refreshing feeds never downloads an article.
-- **Duplicates**: saving a known link creates nothing. It reports where the item is, moves it when `--folder` is given, and adds a copy when `--cache` is given.
+- **Duplicates**: saving a known link creates nothing. It reports where the item is, moves it when `--folder` is given, renames it when `--title` is given, and adds a copy when `--cache` is given.
 - **Triage**: `metro list saved|archived`, `metro move`, `metro archive`, `metro unarchive` and `metro rm`.
 - **`read`, `open` and `mark` accept saved items**. `read` uses the copy when there is one and shows its date; `read --refresh` replaces it.
 - **`Saved`**, the default saved folder: created on first use, neither renamable nor deletable. A saved folder that holds items cannot be deleted.
@@ -69,7 +69,7 @@ Feed entries disappear after 30 days, and links found elsewhere have no place in
 - `read --refresh` replaces the text without restarting the 90 days, since it is a reading.
 - `metro save <e-id> --cache` is how the article of a feed entry is kept after the entry is pruned.
 - Decided on 2026-12-30: a Wikipedia link is saved as an `article` with its title, never has a copy, and opens in the browser when read, like a video. A copy keeps the title and the author of its page. A page without an article still gives its title. A saved item is shown under its own title, without a feed or a date of publication. `read --raw --refresh` is a usage error.
-- Decided on 2026-12-31: a video that oEmbed refuses because it forbids embedding gets its title from its watch page, with a second request. Any other failure leaves the URL as the title, with the reason.
+- Decided on 2026-12-31: a video that oEmbed refuses because it forbids embedding gets its title from its watch page, with a second request. Any other failure leaves the URL as the title, with the reason. The other pages of YouTube (playlists, channels) are requested with the consent cookie, and the consent page never gives a title. Saving a known link with `--title` renames the item.
 - YouTube is the only video site in M3, recognized by URL and never by a flag, and others can be added in minor releases.
 
 **Confirmed by the product spec**: duplicate rules and URL normalization (§6), `Saved` (§3 decision 6), one folder per item, independent read state of an item and its entry (§3 decision 4), permanent copies of archived items.

@@ -2,7 +2,7 @@
 //!
 //! `dom_smoothie`, a port of the reader view of Firefox, does the search: it
 //! gives a score to each block of the page, and drops the menus, the footer and
-//! the other blocks around the best one. Three of its habits are corrected here:
+//! the other blocks around the best one. Four of its habits are corrected here:
 //!
 //! - It gives an article for every page that holds some text. A page that its
 //!   script fills would give "Loading..." or a menu, and hide the text that the
@@ -22,13 +22,26 @@
 //!   a block whose attributes would add up to too many with those of the blocks
 //!   around it. They only serve to guess whether the block is part of the
 //!   article, or names its author.
+//! - It reads every description of the page in JSON-LD until one is of use.
+//!   When one has both a name and a headline, it looks for the title of the
+//!   page again and compares it with them, which takes a time that grows with
+//!   the size of the page. Thousands of descriptions without any use, in a page
+//!   of a few megabytes, would take minutes. Only the first ones are kept: ten
+//!   of them take about 2 seconds in a page of 10 MiB. A real page has a few,
+//!   and one that describes its article after ten others still has the title
+//!   and the author of its other metadata.
 //!
 //! It also makes the addresses of links and pictures absolute, which can turn a
 //! page of a few megabytes into gigabytes (see `address`). What they gain is
 //! checked first.
+//!
+//! The title of a page does not depend on its article: a home page has one too.
+//! [`page_title`] gives it alone, by the rules of `dom_smoothie` that also give
+//! [`ExtractedArticle::title`]. Both read the page through `parse_page`, so
+//! that they see the same descriptions.
 
 use dom_query::{Document, NodeRef};
-use dom_smoothie::Readability;
+use dom_smoothie::{Config, Readability};
 
 use super::{
     address::BaseAddress,
@@ -62,6 +75,12 @@ const MAX_BLOCK_ATTRIBUTES: usize = 50;
 /// with 11 attributes each, would have 275.
 const MAX_BRANCH_ATTRIBUTES: usize = 1_000;
 
+/// The descriptions of a page in JSON-LD, as the search selects them.
+const DESCRIPTIONS: &str = r#"script[type="application/ld+json"]"#;
+
+/// How many of the [`DESCRIPTIONS`] of a page are kept.
+const MAX_DESCRIPTIONS: usize = 10;
+
 /// The article of a page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ExtractedArticle {
@@ -94,7 +113,7 @@ pub(crate) struct ExtractedArticle {
 /// HTML goes beyond the limits of `document::parse`, before or after its links
 /// are made absolute, or when `url` is not absolute.
 pub(crate) fn extract_article(html: &str, url: &str) -> Result<ExtractedArticle, MetroError> {
-    let document = document::parse(html)?;
+    let document = parse_page(html)?;
     remove_harmful_attributes(&document);
     check_addresses(&document, url)?;
     let mut page = Readability::with_document(document, Some(url), None)
@@ -108,6 +127,46 @@ pub(crate) fn extract_article(html: &str, url: &str) -> Result<ExtractedArticle,
         byline: parse::non_blank(article.byline.as_deref()).map(str::to_owned),
         html: article.content.to_string(),
     })
+}
+
+/// Find the title of a page, which may hold no article.
+///
+/// It is the one that [`extract_article`] gives for a page with an article, see
+/// [`ExtractedArticle::title`]. `None` when the page has no title, and never
+/// blank.
+///
+/// # Errors
+///
+/// [`MetroError::Generic`] when the HTML goes beyond the limits of
+/// `document::parse`.
+pub(crate) fn page_title(html: &str) -> Result<Option<String>, MetroError> {
+    // The address of the page plays no part in its title.
+    let page = Readability {
+        doc: parse_page(html)?,
+        doc_url: None,
+        config: Config::default(),
+    };
+    let metadata = page.get_article_metadata(page.parse_json_ld());
+    Ok(parse::non_blank(Some(&metadata.title)).map(str::to_owned))
+}
+
+/// Parse a page, and remove its [`DESCRIPTIONS`] beyond the first
+/// [`MAX_DESCRIPTIONS`] (see the module documentation).
+///
+/// # Errors
+///
+/// Those of `document::parse`.
+fn parse_page(html: &str) -> Result<Document, MetroError> {
+    let document = document::parse(html)?;
+    for description in document
+        .select(DESCRIPTIONS)
+        .nodes()
+        .iter()
+        .skip(MAX_DESCRIPTIONS)
+    {
+        description.remove_from_parent();
+    }
+    Ok(document)
 }
 
 /// Remove the `id` and the `class` of every heading, and the attributes of the
@@ -225,7 +284,7 @@ fn pictures_named(value: &str) -> Named {
 }
 
 /// The error of a page without an article, or whose article shows nothing.
-pub(crate) fn no_article() -> MetroError {
+pub(super) fn no_article() -> MetroError {
     MetroError::Generic("the page holds no readable article".to_string())
 }
 
@@ -332,6 +391,96 @@ mod tests {
             );
             assert_eq!(article.title.as_deref(), Some(expected), "{head:?}");
         }
+    }
+
+    /// Every rule that chooses a title, with an article and without one.
+    #[test]
+    fn test_title_of_a_page_does_not_depend_on_its_article() {
+        let heading = "<h1>What the first tram knows</h1>";
+        let data = |json: &str| format!("<script type=application/ld+json>{json}</script>");
+        let named = data(
+            r#"{"@context":"https://schema.org","@type":"NewsArticle","headline":"The last tram"}"#,
+        );
+        for (head, expected) in [
+            (
+                "<title> The first tram of the day </title>",
+                Some("The first tram of the day"),
+            ),
+            (
+                "<title>Tram diary</title>",
+                Some("What the first tram knows"),
+            ),
+            (
+                "<title>What the old driver knows | Tram diary</title>",
+                Some("What the old driver knows"),
+            ),
+            (
+                "<title>Tram diary</title><meta property=og:title content=' Trams &amp; I '>",
+                Some("Trams & I"),
+            ),
+            (&named, Some("The last tram")),
+            ("", Some("What the first tram knows")),
+        ] {
+            let page = |body: &str| format!("<html><head>{head}</head><body>{body}</body></html>");
+
+            let with_article = page(&format!("{heading}{PARAGRAPH}"));
+            let article = extract_article(&with_article, URL).unwrap();
+            assert_eq!(article.title.as_deref(), expected, "{head:?}");
+            assert_eq!(page_title(&with_article).unwrap(), article.title);
+
+            let without_article = page(heading);
+            assert_no_article(&without_article);
+            assert_eq!(page_title(&without_article).unwrap(), article.title);
+        }
+    }
+
+    /// Each of the first descriptions makes the search look for the title of
+    /// the page and then go on, so thousands of them would take minutes.
+    #[test]
+    fn test_only_the_first_descriptions_of_a_page_are_read() {
+        let data = |title: &str| {
+            format!(
+                "<script type=application/ld+json>{{\"@context\":\"https://schema.org\",\
+                 \"@type\":\"Article\",{title}}}</script>"
+            )
+        };
+        let useless = data(r#""name":"","headline":"zzz""#);
+        let useful = data(r#""headline":"The last tram""#);
+        for (before, expected) in [
+            (9, "The last tram"),
+            (10, "The first tram"),
+            (4_000, "The first tram"),
+        ] {
+            let page = format!(
+                "<title>The first tram</title>{}{useful}{PARAGRAPH}",
+                useless.repeat(before)
+            );
+            let title = page_title(&page).unwrap();
+            assert_eq!(title.as_deref(), Some(expected), "{before}");
+            assert_eq!(extract_article(&page, URL).unwrap().title, title);
+        }
+    }
+
+    #[test]
+    fn test_page_without_a_title_has_none() {
+        for page in [
+            "",
+            "<title> \n </title><p>Loading...",
+            "<meta property=og:title content=' '><h1>What the tram knows</h1>",
+            PARAGRAPH,
+        ] {
+            assert_eq!(page_title(page).unwrap(), None, "{page:?}");
+        }
+    }
+
+    #[test]
+    fn test_title_of_a_hostile_page_is_refused() {
+        let page = format!("<title>App</title>{}", samples::nested("<div>", 1_000, ""));
+        let error = page_title(&page).unwrap_err();
+        assert!(
+            matches!(&error, MetroError::Generic(message) if message.contains("not readable")),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -702,11 +851,15 @@ mod fixture_tests {
     use super::*;
     use crate::test_utils;
 
+    /// The page `test-fixtures/reading/<name>`.
+    fn load(name: &str) -> String {
+        let page = test_utils::load_fixture(&format!("reading/{name}")).unwrap();
+        String::from_utf8(page).unwrap()
+    }
+
     /// Extract the article of the page `test-fixtures/reading/<name>`.
     fn extract(name: &str) -> Result<ExtractedArticle, MetroError> {
-        let page = test_utils::load_fixture(&format!("reading/{name}")).unwrap();
-        let page = String::from_utf8(page).unwrap();
-        extract_article(&page, "https://garden.example/2026/tomatoes")
+        extract_article(&load(name), "https://garden.example/2026/tomatoes")
     }
 
     /// Assert that `html` holds all of `kept`, and none of `dropped`.
@@ -774,6 +927,17 @@ mod fixture_tests {
             &["Printed with cold tea"],
         );
         assert_content(&article.html, &["<pre>", "<table>", "<th>Day</th>"], &[]);
+    }
+
+    #[test]
+    fn test_title_alone_is_the_one_of_the_extraction() {
+        for name in ["blog-post.html", "code-and-tables.html"] {
+            let title = page_title(&load(name)).unwrap();
+            assert!(title.is_some(), "{name}");
+            assert_eq!(title, extract(name).unwrap().title, "{name}");
+        }
+        let title = page_title(&load("script-shell.html")).unwrap();
+        assert_eq!(title.as_deref(), Some("App"));
     }
 
     #[test]

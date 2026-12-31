@@ -30,7 +30,7 @@
 mod open;
 mod read;
 #[cfg(all(test, feature = "test-utils"))]
-mod test_support;
+pub(crate) mod test_support;
 
 pub use open::{Marking, OpenedLink, open_entry, open_feed_site};
 pub use read::{Article, ReadOptions, ReadOutcome, TextSource, read_entry};

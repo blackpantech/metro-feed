@@ -40,9 +40,9 @@
 //! without a second request. [`Fetcher::fetch`] is built on the same request
 //! path, so both apply identical limits, status mapping, and parsing.
 //!
-//! `Fetcher::get_checked` is the same request for a caller that only wants
-//! some types of document: it can refuse a successful response from its headers,
-//! before the body is downloaded.
+//! `Fetcher::get_checked` is the same request for a caller that only wants some
+//! types of document: it can refuse a successful response from its headers,
+//! before the body is downloaded. It can also send extra headers.
 //!
 //! # Status-preserving requests
 //!
@@ -354,11 +354,11 @@ impl Fetcher {
     ///   redirects, oversized bodies, or any non-success status (a `304` to
     ///   this unconditional request included).
     pub fn get(&self, url: &str) -> Result<FetchedDocument, MetroError> {
-        self.get_checked(url, |_, _| Ok(()))
+        self.get_checked(url, &[], |_, _| Ok(()))
     }
 
-    /// [`Fetcher::get`] with a `check` of the response before its body is
-    /// downloaded.
+    /// [`Fetcher::get`] with extra `headers` (name, value), and a `check` of
+    /// the response before its body is downloaded.
     ///
     /// `check` receives the final URL and the `Content-Type` of a `2xx`
     /// response, as in [`FetchedDocument`]. It is not called for any other
@@ -370,9 +370,10 @@ impl Fetcher {
     pub(crate) fn get_checked(
         &self,
         url: &str,
+        headers: &[(&str, &str)],
         check: impl FnOnce(&str, Option<&str>) -> Result<(), MetroError>,
     ) -> Result<FetchedDocument, MetroError> {
-        match self.request_document(url, &[], check)? {
+        match self.request_document(url, headers, check)? {
             RawResponse::Document(document) => Ok(document),
             RawResponse::NotModified { .. } => Err(MetroError::Network(format!(
                 "failed to fetch {}: server returned HTTP 304 to an unconditional request",

@@ -9,13 +9,15 @@
 //! - `address`: how much text the relative addresses of a page gain once they
 //!   are absolute.
 //! - `extract`: [`extract_article`] finds the article of a page, and gives its
-//!   title, its author and its cleaned HTML.
-//! - `render`: [`render()`] turns HTML into text of a given width and a list of
-//!   links, and [`render_feed_text`] does the same for the text of a feed. The
-//!   steps are in files of their own: `outline` (what to show, and how),
-//!   `inline` (the marks inside a paragraph), `links` (absolute addresses),
-//!   `layout` (the lines), `wrapping` (what a line break cannot cut) and `text`
-//!   (control characters). `tags` tells the HTML of a feed from its plain text.
+//!   title, its author and its cleaned HTML. [`page_title`] gives the title
+//!   alone, also for a page without an article.
+//! - `render`: [`render_page`] turns the HTML of a page or of an article into
+//!   text of a given width and a list of links, and [`render_feed_text`] does
+//!   the same for the text of a feed. The steps are in files of their own:
+//!   `outline` (what to show, and how), `inline` (the marks inside a paragraph),
+//!   `links` (absolute addresses), `layout` (the lines), `wrapping` (what a line
+//!   break cannot cut) and `text` (control characters). `tags` tells the HTML of
+//!   a feed from its plain text.
 //!
 //! The article stays in HTML until it is shown, because that form can be
 //! rendered at any width.
@@ -38,5 +40,5 @@ mod tags;
 mod text;
 mod wrapping;
 
-pub(crate) use extract::{extract_article, no_article};
-pub(crate) use render::{RenderedText, render, render_feed_text};
+pub(crate) use extract::{extract_article, page_title};
+pub(crate) use render::{RenderedText, render_feed_text, render_page};

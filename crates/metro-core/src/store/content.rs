@@ -91,10 +91,6 @@ pub(crate) struct StoredCopy {
 /// # Errors
 ///
 /// Returns [`MetroError::Generic`] if a database operation fails.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the saving and the reading of links")
-)]
 pub(crate) fn store_item_copy(
     tx: &Transaction<'_>,
     id: SavedItemId,
@@ -152,10 +148,6 @@ pub(crate) fn store_entry_copy(
 /// # Errors
 ///
 /// Returns [`MetroError::Generic`] if a database operation fails.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the saving of entries")
-)]
 pub(crate) fn copy_entry_to_item(
     tx: &Transaction<'_>,
     entry_id: EntryId,
@@ -200,10 +192,6 @@ pub(crate) fn load_item_copy(
 ///
 /// Returns [`MetroError::Generic`] if the database query fails or the stored
 /// row is invalid.
-#[cfg_attr(
-    not(all(test, feature = "test-utils")),
-    expect(dead_code, reason = "used by the reading of entries")
-)]
 pub(crate) fn load_entry_copy(
     conn: &Connection,
     id: EntryId,

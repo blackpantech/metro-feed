@@ -68,7 +68,7 @@ Saving an entry SHALL create an item from the entry's link and title, linked to 
 - **THEN** the item is unchanged, except that it is no longer linked to an entry
 
 ### Requirement: Duplicate links
-Two links SHALL be the same item when their normalized URLs are equal: lowercase scheme and host, no fragment, no tracking parameter, no trailing slash. Redirects SHALL NOT be followed to compare links. Saving a duplicate SHALL create nothing and SHALL return the existing item with its folder and state.
+Two links SHALL be the same item when their normalized URLs are equal: lowercase scheme and host, no fragment, no tracking parameter, no trailing slash. Redirects SHALL NOT be followed to compare links. Saving a duplicate SHALL create nothing and SHALL return the existing item with its folder and state. A title given by the user SHALL become the title of the existing item; without one, the item SHALL keep its title.
 
 #### Scenario: Tracking parameters
 - **GIVEN** `https://example.com/post` is saved
@@ -82,6 +82,15 @@ Two links SHALL be the same item when their normalized URLs are equal: lowercase
 #### Scenario: Move on duplicate
 - **WHEN** a saved link is saved again with the folder "Later"
 - **THEN** the item moves to "Later"
+
+#### Scenario: Rename on duplicate
+- **WHEN** a saved link is saved again with the title "To read"
+- **THEN** the item has that title, and nothing is requested
+
+#### Scenario: Title kept on duplicate
+- **GIVEN** an item titled "To read"
+- **WHEN** its link is saved again without a title
+- **THEN** the item is still titled "To read"
 
 #### Scenario: Two processes
 - **WHEN** two processes save the same new link at the same time
@@ -98,6 +107,10 @@ The forms of a YouTube video SHALL be one item: `watch?v=ID`, `youtu.be/ID`, `/s
 #### Scenario: Playlist page
 - **WHEN** `https://www.youtube.com/playlist?list=PL1` is saved
 - **THEN** it is saved as an `article`, since it is not a video
+
+#### Scenario: Consent page of YouTube
+- **WHEN** a YouTube playlist is saved and YouTube answers with its consent page
+- **THEN** the title of the item is its URL, and the result gives the reason
 
 ### Requirement: Folder of a saved item
 An item SHALL be in exactly one saved folder: the one given, or `Saved`. A folder that does not exist SHALL be a not-found error before any request. Items SHALL be movable to another saved folder, several at once.
