@@ -170,16 +170,16 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 
 ## 16. Integrated verification (no commit)
 
-- [ ] 16.1 Build, format and lint: `cargo build --workspace`, `cargo fmt --check`, clippy with and without `test-utils` with `-D warnings`, `cargo clippy -- -W clippy::pedantic`, `cargo doc` with and without private items. Verify all pass; report a pre-existing failure separately
-- [ ] 16.2 Tests: `cargo test --workspace`, with `--features test-utils`, and in release. Verify all pass
-- [ ] 16.3 Migration: open a **copy** of a real 0.2.0 database with the release build and `--db`. Verify that the numbers of folders, feeds and entries are unchanged, or record "environment limitation"
-- [ ] 16.4 Contracts: v001 unchanged (`git diff` against the 0.2.0 release), no new `MetroError` variant, exit codes 0 to 5 covered. Verify by review and test names
-- [ ] 16.5 Supply chain: `cargo deny check`. Verify that no dependency was added
-- [ ] 16.6 Manual check with a throwaway `--db`: save a blog post with `--cache`, disconnect, read it, archive it; read an entry, disconnect, and read it again; save a video and open it. Verify by recording the result, or "environment limitation"
-- [ ] 16.7 Security: copies are rendered by the same safe path as pages. Observability does not apply, since `--log` is still inert. Verify by test names
-- [ ] 16.8 Performance: record the time of `metro list` with 1,000 items and of a prune with 10,000 entries. No threshold is specified. Verify that the figures are recorded
+- [x] 16.1 Build, format and lint: `cargo build --workspace`, `cargo fmt --check`, clippy with and without `test-utils` with `-D warnings`, `cargo clippy -- -W clippy::pedantic`, `cargo doc` with and without private items. Verify all pass; report a pre-existing failure separately
+- [x] 16.2 Tests: `cargo test --workspace`, with `--features test-utils`, and in release. Verify all pass
+- [x] 16.3 Migration: open a **copy** of a real 0.2.0 database with the release build and `--db`. Verify that the numbers of folders, feeds and entries are unchanged, or record "environment limitation"
+- [x] 16.4 Contracts: v001 unchanged (`git diff` against the 0.2.0 release), no new `MetroError` variant, exit codes 0 to 5 covered. Verify by review and test names
+- [x] 16.5 Supply chain: `cargo deny check`. Verify that no dependency was added
+- [x] 16.6 Manual check with a throwaway `--db`: save a blog post with `--cache`, disconnect, read it, archive it; read an entry, disconnect, and read it again; save a video and open it. Verify by recording the result, or "environment limitation"
+- [x] 16.7 Security: copies are rendered by the same safe path as pages. Observability does not apply, since `--log` is still inert. Verify by test names
+- [x] 16.8 Performance: record the time of `metro list` with 1,000 items and of a prune with 10,000 entries. No threshold is specified. Verify that the figures are recorded
 
 ## Workflow follow-up
 
 - Sync the delta specs and archive the change once the review is done.
-- Release only after 16.3: v002 is frozen from then on.
+- Release only after 16.3: v002 is frozen from then on. Environment limitation: no database in daily use was available. A database written by the 0.2.0 binary (4 folders, 20 feeds, 10,000 entries) was upgraded instead, with identical content. The user accepted this for the release on 2026-12-31; the README describes the worst case.
