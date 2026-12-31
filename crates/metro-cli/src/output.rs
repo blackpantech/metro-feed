@@ -21,9 +21,9 @@
 //! [`Output::document`] is the exception: a file printed on stdout (`export`)
 //! has a format of its own, so it is written as it is.
 //!
-//! The text helpers [`format_timestamp`], [`format_published`] and [`plural`]
-//! are shared by the command modules so dates and counts read the same
-//! everywhere.
+//! The text helpers [`format_timestamp`], [`format_published`], [`read_state`]
+//! and [`plural`] are shared by the command modules so dates, states and counts
+//! read the same everywhere.
 //!
 //! # Safety of displayed text
 //!
@@ -138,6 +138,13 @@ pub fn format_timestamp(seconds: u64) -> String {
 #[must_use]
 pub fn format_published(published: Option<u64>) -> String {
     published.map_or_else(|| "-".to_string(), format_timestamp)
+}
+
+/// Name the read state of an entry or of a saved item, as every command shows
+/// it and as `metro mark` takes it.
+#[must_use]
+pub fn read_state(is_read: bool) -> &'static str {
+    if is_read { "read" } else { "unread" }
 }
 
 /// Pick the singular or plural form of a noun for `count`.

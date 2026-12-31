@@ -299,7 +299,7 @@ fn add<D: FeedDiscoverer, R: ChannelResolver, F: FeedFetcher>(
 ) -> Result<(), MetroError> {
     // Resolve the folder name first: an unknown folder fails before any
     // network access.
-    let folder = folder_flag::find(conn, args.folder.as_deref())?;
+    let folder = folder_flag::find(conn, args.folder.as_deref(), FolderKind::Feeds)?;
 
     let outcome = feed_sync::subscribe_url(
         conn,
@@ -380,7 +380,7 @@ pub fn list(
     output: &mut Output<'_>,
     folder: Option<&str>,
 ) -> Result<(), MetroError> {
-    if let Some(folder) = folder_flag::find(conn, folder)? {
+    if let Some(folder) = folder_flag::find(conn, folder, FolderKind::Feeds)? {
         let feeds = feeds::list_feeds(conn, Some(folder.id()))?;
         let records: Vec<ListedFeed<'_>> = feeds
             .iter()

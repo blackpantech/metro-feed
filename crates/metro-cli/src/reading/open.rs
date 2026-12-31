@@ -1,13 +1,13 @@
 //! `metro open` command.
 //!
 //! ```text
-//! metro open <e-id|f-id> [--no-mark]
+//! metro open <e-id|f-id|s-id> [--no-mark]
 //! ```
 //!
-//! Opens the link of an entry, or the site of a feed, in the default browser
-//! with `metro_core::reading`. The prefix of the ID tells which of the two.
-//! Opening an entry marks it read, unless `--no-mark` is given. Opening a feed
-//! marks nothing, so `--no-mark` changes nothing there.
+//! Opens the link of an entry, the site of a feed or the URL of a saved item in
+//! the default browser with `metro_core::reading`. The prefix of the ID tells
+//! which of them. Opening an entry or an item marks it read, unless `--no-mark`
+//! is given. Opening a feed marks nothing, so `--no-mark` changes nothing there.
 //!
 //! The ID is taken as text and parsed by [`check_open`], not by `clap`, so that
 //! a bad one is reported like every other argument that a `check` refuses: in
@@ -30,7 +30,7 @@
 //! | the browser was launched                                         | 0    |
 //! | no link, not a web link, or no browser (the error holds the URL) | 1    |
 //! | bare number, or ID of another kind                               | 2    |
-//! | unknown entry or feed                                            | 3    |
+//! | unknown entry, feed or saved item                                | 3    |
 
 use std::{fmt::Display, str::FromStr};
 
@@ -38,22 +38,23 @@ use clap::Args;
 use metro_core::{
     MetroError,
     browser::{Browser, SystemBrowser},
-    models::{EntryId, FeedId},
+    models::{EntryId, FeedId, SavedItemId},
     reading::{self, Marking, OpenedLink},
 };
 use rusqlite::Connection;
 use serde::Serialize;
 
+use super::id::ReadingId;
 use crate::output::Output;
 
 /// Arguments of `metro open`.
 #[derive(Debug, Args)]
 pub struct OpenArgs {
-    /// Entry (e.g. e4031) or feed (e.g. f12) to open
+    /// Entry (e.g. e4031), feed (e.g. f12) or saved item (e.g. s88) to open
     // Text rather than an `OpenTarget`: see the module documentation.
-    #[arg(value_name = "ENTRY_ID|FEED_ID")]
+    #[arg(value_name = "ENTRY_ID|FEED_ID|ITEM_ID")]
     pub id: String,
-    /// Do not mark the entry read
+    /// Do not mark the entry or the saved item read
     #[arg(long)]
     pub no_mark: bool,
 }
@@ -61,8 +62,8 @@ pub struct OpenArgs {
 /// What `metro open` can open, told apart by the prefix of the ID.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenTarget {
-    /// The link of an entry.
-    Entry(EntryId),
+    /// The link of an entry or of a saved item.
+    Reading(ReadingId),
     /// The site of a feed.
     Feed(FeedId),
 }
@@ -77,13 +78,15 @@ impl FromStr for OpenTarget {
     /// [`MetroError::Usage`] that names the accepted forms.
     fn from_str(id: &str) -> Result<Self, Self::Err> {
         id.parse()
-            .map(Self::Entry)
+            .map(Self::Reading)
             .or_else(|_| id.parse().map(Self::Feed))
             .map_err(|_| {
                 MetroError::Usage(format!(
-                    "invalid ID {id:?}: expected an entry ({}<number>) or a feed ({}<number>)",
+                    "invalid ID {id:?}: expected an entry ({}<number>), a feed ({}<number>) or \
+                     a saved item ({}<number>)",
                     EntryId::PREFIX,
-                    FeedId::PREFIX
+                    FeedId::PREFIX,
+                    SavedItemId::PREFIX
                 ))
             })
     }
@@ -94,8 +97,8 @@ impl FromStr for OpenTarget {
 struct OpenRecord<'a, I> {
     /// ID of what was opened.
     id: &'a I,
-    /// The link as stored, from the feed. The browser receives the same URL, as
-    /// the URL parser writes it.
+    /// The link as stored, from the feed or as it was saved. The browser
+    /// receives the same URL, as the URL parser writes it.
     url: &'a str,
 }
 
@@ -104,7 +107,8 @@ struct OpenRecord<'a, I> {
 ///
 /// # Errors
 ///
-/// [`MetroError::Usage`] for an ID that is neither of an entry nor of a feed.
+/// [`MetroError::Usage`] for an ID that is not of an entry, a feed or a saved
+/// item.
 pub fn check_open(args: &OpenArgs) -> Result<(), MetroError> {
     args.id.parse::<OpenTarget>().map(|_| ())
 }
@@ -130,9 +134,13 @@ fn open<B: Browser>(
     output: &mut Output<'_>,
     browser: &B,
 ) -> Result<(), MetroError> {
+    let marking = marking(args.no_mark);
     match args.id.parse()? {
-        OpenTarget::Entry(id) => {
-            let opened = reading::open_entry(conn, browser, id, marking(args.no_mark))?;
+        OpenTarget::Reading(id) => {
+            let opened = match id {
+                ReadingId::Entry(id) => reading::open_entry(conn, browser, id, marking),
+                ReadingId::Item(id) => reading::open_saved_item(conn, browser, id, marking),
+            }?;
             render(output, &id, &opened)
         }
         OpenTarget::Feed(id) => {
@@ -153,8 +161,8 @@ pub(super) fn marking(no_mark: bool) -> Marking {
 
 /// Print what was opened: a status line, or an object with `id` and `url`.
 ///
-/// `id` is the ID of the entry or feed. The title and the link are remote text,
-/// which the shared [`Output`] sanitizes.
+/// `id` is the ID of the entry, saved item or feed. The title and the link are
+/// remote text, which the shared [`Output`] sanitizes.
 ///
 /// # Errors
 ///
@@ -201,29 +209,34 @@ mod tests {
     }
 
     #[test]
-    fn test_the_prefix_tells_entries_from_feeds() {
-        assert_eq!(
-            "e12".parse::<OpenTarget>().unwrap(),
-            OpenTarget::Entry(EntryId::new(12))
-        );
-        assert_eq!(
-            "f12".parse::<OpenTarget>().unwrap(),
-            OpenTarget::Feed(FeedId::new(12))
-        );
+    fn test_the_prefix_tells_what_to_open() {
+        for (id, target) in [
+            (
+                "e12",
+                OpenTarget::Reading(ReadingId::Entry(EntryId::new(12))),
+            ),
+            (
+                "s12",
+                OpenTarget::Reading(ReadingId::Item(SavedItemId::new(12))),
+            ),
+            ("f12", OpenTarget::Feed(FeedId::new(12))),
+        ] {
+            assert_eq!(id.parse::<OpenTarget>().unwrap(), target);
+        }
     }
 
     #[test]
-    fn test_other_ids_are_usage_errors_that_name_both_forms() {
-        for id in ["12", "fo3", "s3", "e", "fx", "E12", "", "\u{1b}[2J\u{9b}"] {
+    fn test_other_ids_are_usage_errors_that_name_the_forms() {
+        for id in ["12", "fo3", "e", "fx", "sx", "E12", "", "\u{1b}[2J\u{9b}"] {
             let error = check_open(&parse(&[id])).unwrap_err();
             assert!(matches!(error, MetroError::Usage(_)), "{id:?}: {error:?}");
             let message = error.to_string();
-            for form in ["e<number>", "f<number>"] {
+            for form in ["e<number>", "f<number>", "s<number>"] {
                 assert!(message.contains(form), "{id:?}: {message}");
             }
             assert!(!message.contains(char::is_control), "{message:?}");
         }
-        for id in ["e12", "f12"] {
+        for id in ["e12", "f12", "s12"] {
             assert!(check_open(&parse(&[id])).is_ok(), "{id}");
         }
     }
@@ -233,9 +246,11 @@ mod tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
     use metro_core::{
+        models::FolderKind,
         store::{
             entries::{self, EntryFilter},
-            feeds,
+            feeds, folders,
+            saved::{self, ItemFilter},
         },
         test_utils::{self, MockBrowser},
     };
@@ -250,8 +265,10 @@ mod command_tests {
 
     const LINK: &str = "https://example.com/post?id=1#part";
     const SITE: &str = "https://example.com/";
+    const VIDEO: &str = "https://youtu.be/abcdefghijk?t=120";
 
-    /// Feed f1, whose site is [`SITE`], with one unread entry e1.
+    /// Feed f1, whose site is [`SITE`], with one unread entry e1, and the unread
+    /// saved item s1 "A video", whose URL is [`VIDEO`].
     fn conn_with_entry(url: &str, title: &str) -> Connection {
         let mut conn = test_utils::test_conn();
         let feed = feeds::add_feed(&mut conn, "https://example.com/feed", Some("Blog"), None)
@@ -262,6 +279,13 @@ mod command_tests {
         conn.execute(
             "INSERT INTO entries (feed_id, guid, url, title) VALUES (?1, 'g', ?2, ?3)",
             params![feed.inner(), url, title],
+        )
+        .unwrap();
+        let folder = folders::create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+        conn.execute(
+            "INSERT INTO saved_items (url_key, url, title, kind, folder_id, saved_at) \
+             VALUES ('video', ?1, 'A video', 'video', ?2, 1)",
+            params![VIDEO, folder.inner()],
         )
         .unwrap();
         conn
@@ -287,6 +311,29 @@ mod command_tests {
             .iter()
             .filter(|entry| !entry.is_read())
             .count()
+    }
+
+    fn item_is_read(conn: &Connection) -> bool {
+        let items = saved::list_items(conn, &ItemFilter::default()).unwrap();
+        items[0].item.is_read
+    }
+
+    #[test]
+    fn test_open_a_saved_item() {
+        for (args, marked) in [(&["s1"][..], true), (&["s1", "--no-mark"][..], false)] {
+            let mut conn = conn_with_entry(LINK, "A post");
+            let browser = MockBrowser::new();
+            let (out, result) = exec(&mut conn, OutputFormat::Human, &browser, args);
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(
+                out,
+                format!("Opened s1 \"A video\" in the browser: {VIDEO}\n")
+            );
+            // With its start time.
+            assert_eq!(browser.urls(), [VIDEO]);
+            assert_eq!(item_is_read(&conn), marked, "{args:?}");
+            assert_eq!(unread_count(&conn), 1);
+        }
     }
 
     #[test]
@@ -330,7 +377,7 @@ mod command_tests {
     #[test]
     fn test_json_object_holds_the_id_and_the_url() {
         let mut conn = conn_with_entry(LINK, "A post");
-        for (id, url) in [("e1", LINK), ("f1", SITE)] {
+        for (id, url) in [("e1", LINK), ("f1", SITE), ("s1", VIDEO)] {
             let browser = MockBrowser::new();
             let (out, result) = exec(&mut conn, OutputFormat::Json, &browser, &[id]);
             assert!(result.is_ok(), "{result:?}");
@@ -367,10 +414,12 @@ mod command_tests {
         for (link, browser, id, code, message) in [
             (web, MockBrowser::missing(), "e1", 1, LINK),
             (web, MockBrowser::missing(), "f1", 1, SITE),
+            (web, MockBrowser::missing(), "s1", 1, VIDEO),
             (none, MockBrowser::new(), "e1", 1, "entry e1 has no link"),
             (file, MockBrowser::new(), "e1", 1, "only http and https"),
             (web, MockBrowser::new(), "e999", 3, "e999"),
             (web, MockBrowser::new(), "f999", 3, "f999"),
+            (web, MockBrowser::new(), "s999", 3, "s999"),
             (web, MockBrowser::new(), "12", 2, "e<number>"),
             (web, MockBrowser::new(), "fo3", 2, "f<number>"),
         ] {
@@ -382,6 +431,7 @@ mod command_tests {
                 assert!(error.to_string().contains(message), "{id}: {error}");
                 assert_eq!(out, "", "{link:?} {id}");
                 assert_eq!(unread_count(&conn), 1, "{link:?} {id}");
+                assert!(!item_is_read(&conn), "{link:?} {id}");
             }
         }
     }

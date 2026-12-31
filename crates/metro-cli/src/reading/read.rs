@@ -1,14 +1,18 @@
 //! `metro read` command.
 //!
 //! ```text
-//! metro read <e-id> [--raw] [--width <n>] [--no-mark]
+//! metro read <e-id|s-id> [--refresh] [--raw] [--width <n>] [--no-mark]
 //! ```
 //!
-//! Prints the article of an entry with `metro_core::reading`, which finds the
-//! text (in the page of the entry, or else in its feed) and marks the entry
-//! read, unless `--no-mark` is given. `--raw` asks for the whole page. An entry
-//! whose site always opens in the browser is opened there instead. `terminal`
-//! has the rules on the width of the text.
+//! Prints the article of an entry or of a saved item with
+//! `metro_core::reading`, which finds the text (in its copy, in its page, or
+//! else in the feed of the entry) and marks what was read, unless `--no-mark`
+//! is given. What is on a site that always opens in the browser is opened there
+//! instead. `terminal` has the rules on the width of the text.
+//!
+//! `--refresh` asks for the page although there is a copy, which it replaces.
+//! `--raw` asks for the whole page, and neither uses nor changes the copy, so
+//! [`check_read`] refuses the two together.
 //!
 //! The network and the browser are injected ([`PageFetcher`], [`Browser`]), so
 //! that tests use neither; [`run_read`] uses the real ones.
@@ -30,8 +34,11 @@
 //! [1] https://garden.example/rack
 //! ```
 //!
-//! What is not known has no line in the header. When the text comes from the
-//! feed, a note between the header and the text says why the page was not used.
+//! What is not known has no line in the header, and a saved item has neither a
+//! feed nor a date of publication. When the text comes from a copy, the line
+//! `Copy` gives the date on which it was made. A note between the header and the
+//! text says why the page was not used, when the text comes from the feed or
+//! when a refresh failed.
 //!
 //! With `--json`, it is one object ([`ArticleRecord`]). When the browser was
 //! opened, the output is that of `metro open`, in both forms.
@@ -40,11 +47,12 @@
 //!
 //! | Situation                                                          | Exit |
 //! |--------------------------------------------------------------------|------|
-//! | article printed (also: from the feed), or browser launched         | 0    |
+//! | article printed, whatever its source, or browser launched          | 0    |
 //! | no text: no article in the page, or no web link; or no browser     | 1    |
-//! | `--width` below the minimum, or ID that is not of an entry         | 2    |
-//! | unknown entry                                                      | 3    |
-//! | page that cannot be downloaded, and no text in the feed            | 4    |
+//! | `--width` below the minimum, `--raw` with `--refresh`              | 2    |
+//! | ID that is neither of an entry nor of a saved item                 | 2    |
+//! | unknown entry or saved item                                        | 3    |
+//! | page that cannot be downloaded, no copy, and no text in the feed   | 4    |
 
 use std::borrow::Cow;
 
@@ -53,13 +61,12 @@ use metro_core::{
     MetroError,
     browser::{Browser, SystemBrowser},
     http::page::{HttpPages, PageFetcher},
-    models::EntryId,
     reading::{self, Article, ReadOptions, ReadOutcome, TextSource},
 };
 use rusqlite::Connection;
 use serde::Serialize;
 
-use super::open;
+use super::{id::ReadingId, open};
 use crate::{
     output::{self, Output},
     terminal,
@@ -68,9 +75,14 @@ use crate::{
 /// Arguments of `metro read`.
 #[derive(Debug, Args)]
 pub struct ReadArgs {
-    /// Entry to read (e.g. e4031)
-    #[arg(value_name = "ENTRY_ID")]
-    pub id: EntryId,
+    /// Entry (e.g. e4031) or saved item (e.g. s88) to read
+    #[arg(value_name = "ENTRY_ID|ITEM_ID")]
+    pub id: ReadingId,
+    /// Download the page again and replace the copy, if there is one. Beware: a
+    /// page that now shows a paywall instead of its article can replace a good
+    /// copy
+    #[arg(long)]
+    pub refresh: bool,
     /// Print the whole page, not only its article
     #[arg(long)]
     pub raw: bool,
@@ -78,7 +90,7 @@ pub struct ReadArgs {
     /// 100, or 80 when piped]
     #[arg(long, value_name = "N")]
     pub width: Option<usize>,
-    /// Do not mark the entry read
+    /// Do not mark the entry or the saved item read
     #[arg(long)]
     pub no_mark: bool,
 }
@@ -86,22 +98,26 @@ pub struct ReadArgs {
 /// JSON object printed by `metro read`.
 #[derive(Debug, Serialize)]
 struct ArticleRecord<'a> {
-    /// The entry.
-    id: EntryId,
+    /// The entry or the saved item.
+    id: ReadingId,
     /// Title of the article. Empty when there is none, as in the entries of
     /// `metro view --json`; the same goes for `url`.
     title: &'a str,
-    /// The link of the entry, as published.
+    /// The link of the entry, as published, or of the item, as saved.
     url: &'a str,
-    /// Title of the feed of the entry.
+    /// Title of the feed of the entry. `null` for a saved item.
     feed_title: Option<&'a str>,
     /// Who wrote the article, if known.
     author: Option<&'a str>,
-    /// When the entry was published (Unix seconds), if known.
+    /// When the entry was published (Unix seconds), if known. `null` for a
+    /// saved item.
     published: Option<u64>,
     /// Where the text comes from: `page`, `copy` or `feed`.
     source: &'static str,
-    /// Why the page was not used, when the text comes from the feed.
+    /// When the copy was made (Unix seconds), if the text comes from one.
+    copied_at: Option<u64>,
+    /// Why the page was not used, when the text comes from the feed or when a
+    /// refresh failed.
     fallback_reason: Option<&'a str>,
     /// The text, with its line breaks.
     text: &'a str,
@@ -115,8 +131,15 @@ struct ArticleRecord<'a> {
 ///
 /// # Errors
 ///
-/// [`MetroError::Usage`] for a `--width` that is too small.
+/// [`MetroError::Usage`] for a `--width` that is too small, or `--raw` with
+/// `--refresh`.
 pub fn check_read(args: &ReadArgs) -> Result<(), MetroError> {
+    if args.raw && args.refresh {
+        return Err(MetroError::Usage(
+            "--refresh cannot be used with --raw, which neither uses nor changes the copy"
+                .to_string(),
+        ));
+    }
     terminal::check_width(args.width)
 }
 
@@ -145,22 +168,26 @@ fn read<P: PageFetcher, B: Browser>(
 ) -> Result<(), MetroError> {
     let options = ReadOptions {
         raw: args.raw,
-        refresh: false,
+        refresh: args.refresh,
         width: terminal::text_width(args.width),
         marking: open::marking(args.no_mark),
     };
-    match reading::read_entry(conn, pages, browser, args.id, options)? {
+    let outcome = match args.id {
+        ReadingId::Entry(id) => reading::read_entry(conn, pages, browser, id, options),
+        ReadingId::Item(id) => reading::read_saved_item(conn, pages, browser, id, options),
+    }?;
+    match outcome {
         ReadOutcome::Article(article) => render(output, args.id, &article),
         ReadOutcome::Opened(opened) => open::render(output, &args.id, &opened),
     }
 }
 
 /// Print an article, as the module documentation shows.
-fn render(output: &mut Output<'_>, id: EntryId, article: &Article) -> Result<(), MetroError> {
-    let (source, fallback_reason) = match &article.source {
-        TextSource::Page => ("page", None),
-        TextSource::Copy { reason, .. } => ("copy", reason.as_deref()),
-        TextSource::Feed { reason } => ("feed", Some(reason.as_str())),
+fn render(output: &mut Output<'_>, id: ReadingId, article: &Article) -> Result<(), MetroError> {
+    let (source, copied_at, fallback_reason) = match &article.source {
+        TextSource::Page => ("page", None, None),
+        TextSource::Copy { fetched_at, reason } => ("copy", Some(*fetched_at), reason.as_deref()),
+        TextSource::Feed { reason } => ("feed", None, Some(reason.as_str())),
     };
     let record = ArticleRecord {
         id,
@@ -170,17 +197,23 @@ fn render(output: &mut Output<'_>, id: EntryId, article: &Article) -> Result<(),
         author: article.author.as_deref(),
         published: article.published,
         source,
+        copied_at,
         fallback_reason,
         text: &article.text,
         links: &article.links,
     };
 
     // With `--json`, this prints the record, and the rest prints nothing.
-    output.details(&record, &header(article))?;
-    if let TextSource::Feed { reason } = &article.source {
+    output.details(&record, &header(article, copied_at))?;
+    if let Some(reason) = fallback_reason {
+        let origin = if copied_at.is_some() {
+            "the copy"
+        } else {
+            "the feed"
+        };
         output.text("")?;
         output.note(&format!(
-            "This text comes from the feed, not from the page: {reason}"
+            "This text comes from {origin}, not from the page: {reason}"
         ))?;
     }
     output.text("")?;
@@ -195,16 +228,19 @@ fn render(output: &mut Output<'_>, id: EntryId, article: &Article) -> Result<(),
 }
 
 /// The labelled lines above the text, without those that are not known.
-fn header(article: &Article) -> Vec<(&'static str, Cow<'_, str>)> {
+/// `copied_at` is the date of the copy, if the text comes from one.
+fn header(article: &Article, copied_at: Option<u64>) -> Vec<(&'static str, Cow<'_, str>)> {
     let feed = article.feed_title.as_deref().unwrap_or_default();
     let author = article.author.as_deref().unwrap_or_default();
     let date = article.published.map(output::format_timestamp);
+    let copied = copied_at.map(output::format_timestamp);
     let mut header = vec![
         ("Title", Cow::Borrowed(article.title.as_str())),
         ("Feed", Cow::Borrowed(feed)),
         ("Author", Cow::Borrowed(author)),
         ("Date", Cow::Owned(date.unwrap_or_default())),
         ("URL", Cow::Borrowed(article.url.as_str())),
+        ("Copy", Cow::Owned(copied.unwrap_or_default())),
     ];
     header.retain(|(_, value)| !value.is_empty());
     header
@@ -212,6 +248,8 @@ fn header(article: &Article) -> Vec<(&'static str, Cow<'_, str>)> {
 
 #[cfg(test)]
 mod tests {
+    use metro_core::models::{EntryId, SavedItemId};
+
     use super::*;
     use crate::{Commands, command_line};
 
@@ -228,15 +266,20 @@ mod tests {
     #[test]
     fn test_parse_flags() {
         let args = parse(&["e12"]);
-        assert_eq!(args.id, EntryId::new(12));
+        assert_eq!(args.id, ReadingId::Entry(EntryId::new(12)));
         assert_eq!(args.width, None);
         assert!(!args.raw);
+        assert!(!args.refresh);
         assert!(!args.no_mark);
 
         let args = parse(&["e12", "--raw", "--width", "60", "--no-mark"]);
         assert_eq!(args.width, Some(60));
         assert!(args.raw);
         assert!(args.no_mark);
+
+        let args = parse(&["s88", "--refresh"]);
+        assert_eq!(args.id, ReadingId::Item(SavedItemId::new(88)));
+        assert!(args.refresh);
     }
 
     #[test]
@@ -262,6 +305,27 @@ mod tests {
         assert!(check_read(&parse(&["e12", "--width", "20"])).is_ok());
         assert!(check_read(&parse(&["e12"])).is_ok());
     }
+
+    #[test]
+    fn test_refresh_and_raw_are_a_usage_error_together() {
+        for id in ["e12", "s88"] {
+            let error = check_read(&parse(&[id, "--raw", "--refresh"])).unwrap_err();
+            assert_eq!(error.exit_code(), 2, "{error}");
+            assert!(error.to_string().contains("--raw"), "{error}");
+            for flag in ["--raw", "--refresh"] {
+                assert!(check_read(&parse(&[id, flag])).is_ok(), "{id} {flag}");
+            }
+        }
+    }
+
+    /// A copy can be lost to a paywall page, which cannot be told in general.
+    #[test]
+    fn test_help_of_refresh_warns_about_paywalls() {
+        let help = command_line::try_parse(&["read", "--help"])
+            .unwrap_err()
+            .to_string();
+        assert!(help.contains("paywall"), "{help}");
+    }
 }
 
 /// Command tests against an in-memory database, with mock pages and browser.
@@ -269,8 +333,10 @@ mod tests {
 mod command_tests {
     use metro_core::{
         http::page::Page,
-        store::{entries, feeds},
-        test_utils::{self, MockBrowser, MockPages},
+        models::{EntryId, SavedItemId},
+        saving::{self, Fetching, SaveOptions, SaveTarget},
+        store::{entries, feeds, saved},
+        test_utils::{self, MockBrowser, MockPages, MockVideoTitles},
     };
     use rusqlite::params;
     use serde_json::{Value, json};
@@ -496,6 +562,7 @@ mod command_tests {
                 "author": "Ann",
                 "published": 1_767_312_000,
                 "source": "page",
+                "copied_at": null,
                 "fallback_reason": null,
                 "text": null,
                 "links": null,
@@ -523,6 +590,7 @@ mod command_tests {
                 "author": null,
                 "published": null,
                 "source": "feed",
+                "copied_at": null,
                 "fallback_reason": "no network in this test",
                 "text": "From the [feed][1].\n\nSecond line.",
                 "links": ["https://example.com/about"],
@@ -609,6 +677,228 @@ mod command_tests {
                 assert!(error.to_string().contains(message), "{error}");
                 assert_eq!(out, "", "{url} {args:?}");
                 assert!(!is_read(&conn), "{url} {args:?}");
+            }
+        }
+    }
+
+    /// Save `url` as s1 "To read", with a copy or without a request.
+    fn save_item(conn: &mut Connection, url: &str, fetching: Fetching) {
+        let titles = MockVideoTitles::new(|_| panic!("the title is given"));
+        let pages = MockPages::new(|url| Ok(blog_post(url)));
+        let options = SaveOptions {
+            title: Some("To read"),
+            folder_id: None,
+            fetching,
+        };
+        saving::save(conn, &pages, &titles, SaveTarget::Url(url), options).unwrap();
+    }
+
+    /// Give a known date to every copy: 2026-01-02 at midnight.
+    fn date_copies(conn: &Connection) {
+        for table in ["entry_content", "saved_content"] {
+            conn.execute(&format!("UPDATE {table} SET fetched_at = 1767312000"), [])
+                .unwrap();
+        }
+    }
+
+    /// Run `metro read <args>` without a browser: it must succeed.
+    fn read_ok(
+        conn: &mut Connection,
+        format: OutputFormat,
+        respond: Respond,
+        args: &[&str],
+    ) -> String {
+        let (out, result) = exec(conn, format, respond, &MockBrowser::missing(), args);
+        assert!(result.is_ok(), "{args:?}: {result:?}");
+        out
+    }
+
+    fn item_is_read(conn: &Connection) -> bool {
+        let info = saved::get_item(conn, SavedItemId::new(1)).unwrap();
+        info.item.is_read
+    }
+
+    /// The page, once it has been rewritten.
+    fn edited_post(url: &str) -> Page {
+        let mut page = blog_post(url);
+        page.html = page.html.replace("Last spring", "Last autumn");
+        page
+    }
+
+    /// The header of the copy of an entry is that of its page, with the date of
+    /// the copy.
+    #[test]
+    fn test_an_entry_is_read_again_from_its_copy() {
+        for format in PEOPLE {
+            let mut conn = conn_with(&FULL);
+            let first = read_ok(&mut conn, format, |url| Ok(blog_post(url)), &["e1"]);
+            assert!(!first.contains("Copy"), "{first}");
+            date_copies(&conn);
+
+            let second = read_ok(&mut conn, format, offline, &["e1"]);
+            let (header, text) = first.split_once("\n\n").unwrap();
+            let gap = if format == OutputFormat::Human {
+                "    "
+            } else {
+                "\t"
+            };
+            assert_eq!(
+                second,
+                format!("{header}\nCopy{gap}2026-01-02T00:00:00Z\n\n{text}")
+            );
+        }
+    }
+
+    #[test]
+    fn test_refresh_prints_the_page_and_replaces_the_copy() {
+        let edited: Respond = |url| Ok(edited_post(url));
+        let mut conn = conn_with(&FULL);
+        save_item(&mut conn, "https://example.com/other", Fetching::Copy);
+        read_ok(
+            &mut conn,
+            OutputFormat::Human,
+            |url| Ok(blog_post(url)),
+            &["e1"],
+        );
+        for id in ["e1", "s1"] {
+            let out = read_ok(&mut conn, OutputFormat::Human, edited, &[id]);
+            assert!(out.contains("\n\nLast spring"), "{id}: {out}");
+
+            let args = [id, "--refresh"];
+            let out = read_ok(&mut conn, OutputFormat::Human, edited, &args);
+            assert!(out.contains("\n\nLast autumn"), "{id}: {out}");
+            assert!(!out.contains("\nCopy"), "{id}: {out}");
+
+            let out = read_ok(&mut conn, OutputFormat::Human, offline, &[id]);
+            assert!(out.contains("\n\nLast autumn"), "{id}: {out}");
+            assert!(out.contains("\nCopy"), "{id}: {out}");
+        }
+    }
+
+    #[test]
+    fn test_refresh_that_fails_prints_the_copy_after_a_note() {
+        let mut conn = conn_with(&FULL);
+        save_item(&mut conn, "https://example.com/other", Fetching::Copy);
+        read_ok(
+            &mut conn,
+            OutputFormat::Human,
+            |url| Ok(blog_post(url)),
+            &["e1"],
+        );
+        date_copies(&conn);
+        for id in ["e1", "s1"] {
+            let args = [id, "--refresh"];
+            let out = read_ok(&mut conn, OutputFormat::Tabular, offline, &args);
+            let expected = "\nCopy\t2026-01-02T00:00:00Z\n\n\
+                            This text comes from the copy, not from the page: no network in \
+                            this test\n\nLast spring";
+            assert!(out.contains(expected), "{id}: {out}");
+
+            let out = read_ok(&mut conn, OutputFormat::Json, offline, &args);
+            assert_eq!(out.lines().count(), 1, "{out}");
+            let value: Value = serde_json::from_str(&out).unwrap();
+            assert_eq!(value["source"], "copy", "{id}");
+            assert_eq!(value["copied_at"], 1_767_312_000, "{id}");
+            assert_eq!(value["fallback_reason"], "no network in this test", "{id}");
+        }
+    }
+
+    /// The title is that of the item, and there is neither a feed nor a date of
+    /// publication.
+    #[test]
+    fn test_header_of_a_saved_item() {
+        let mut conn = conn_with(&FULL);
+        save_item(&mut conn, LINK, Fetching::Copy);
+        date_copies(&conn);
+        // The entry has the same link, and names an author: not the item.
+        let out = read_ok(&mut conn, OutputFormat::Tabular, offline, &["s1"]);
+        let (header, text) = out.split_once("\n\n").unwrap();
+        assert_eq!(
+            header,
+            "Title\tTo read\n\
+             Author\tOdile Fixture\n\
+             URL\thttps://example.com/post\n\
+             Copy\t2026-01-02T00:00:00Z"
+        );
+        assert!(text.starts_with("Last spring"), "{text}");
+        assert!(item_is_read(&conn));
+        assert!(!is_read(&conn));
+    }
+
+    #[test]
+    fn test_json_object_of_a_saved_item() {
+        for (fetching, respond, source, copied_at) in [
+            (
+                Fetching::Copy,
+                offline as Respond,
+                "copy",
+                json!(1_767_312_000),
+            ),
+            (
+                Fetching::Nothing,
+                |url| Ok(blog_post(url)),
+                "page",
+                json!(null),
+            ),
+        ] {
+            let mut conn = conn_with(&FULL);
+            save_item(&mut conn, LINK, fetching);
+            date_copies(&conn);
+            let args = ["s1", "--no-mark"];
+            let out = read_ok(&mut conn, OutputFormat::Json, respond, &args);
+            assert_eq!(out.lines().count(), 1, "{out}");
+            let mut value: Value = serde_json::from_str(&out).unwrap();
+            assert!(value["text"].take().is_string(), "{out}");
+            assert!(value["links"].take().is_array(), "{out}");
+            assert_eq!(
+                value,
+                json!({
+                    "id": "s1",
+                    "title": "To read",
+                    "url": LINK,
+                    "feed_title": null,
+                    "author": "Odile Fixture",
+                    "published": null,
+                    "source": source,
+                    "copied_at": copied_at,
+                    "fallback_reason": null,
+                    "text": null,
+                    "links": null,
+                })
+            );
+            assert!(!item_is_read(&conn));
+        }
+    }
+
+    #[test]
+    fn test_a_saved_video_opens_in_the_browser_like_metro_open() {
+        let mut conn = conn_with(&FULL);
+        save_item(&mut conn, VIDEO, Fetching::Nothing);
+        let browser = MockBrowser::new();
+        let (out, result) = exec(&mut conn, OutputFormat::Human, offline, &browser, &["s1"]);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(
+            out,
+            format!("Opened s1 \"To read\" in the browser: {VIDEO}\n")
+        );
+        assert_eq!(browser.urls(), [VIDEO]);
+        assert!(item_is_read(&conn));
+    }
+
+    /// The text that the feed gave for the same link does not serve.
+    #[test]
+    fn test_failures_of_a_saved_item_print_nothing_and_leave_it_unread() {
+        let mut conn = conn_with(&FULL);
+        save_item(&mut conn, LINK, Fetching::Nothing);
+        for (id, code, message) in [("s1", 4, "metro save --cache"), ("s999", 3, "s999")] {
+            for format in [OutputFormat::Human, OutputFormat::Json] {
+                let browser = MockBrowser::missing();
+                let (out, result) = exec(&mut conn, format, offline, &browser, &[id]);
+                let error = result.unwrap_err();
+                assert_eq!(error.exit_code(), code, "{id}: {error}");
+                assert!(error.to_string().contains(message), "{error}");
+                assert_eq!(out, "", "{id}");
+                assert!(!item_is_read(&conn), "{id}");
             }
         }
     }

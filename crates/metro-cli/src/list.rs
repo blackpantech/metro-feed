@@ -1,33 +1,47 @@
 //! `metro list` command.
 //!
 //! ```text
-//! metro list unread [--folder <name>] [--limit <n>] [--sort date|title]
-//! metro list feeds  [--folder <name>]
+//! metro list [saved]  [--folder <name>] [--limit <n>] [--sort date|title]
+//! metro list archived [--folder <name>] [--limit <n>] [--sort date|title]
+//! metro list unread   [--folder <name>] [--limit <n>] [--sort date|title]
+//! metro list feeds    [--folder <name>]
 //! ```
 //!
 //! What to list is an argument with a fixed set of values ([`ListScope`]) and
-//! not a subcommand, so that it can get a default value once there is a list
-//! worth one. The options are therefore declared once for every list, and
-//! [`check`] refuses those that the chosen list does not have.
+//! not a subcommand, so that it can have a default value: the reading queue.
+//! The options are therefore declared once for every list, and [`check`]
+//! refuses those that the chosen list does not have.
 //!
-//! `--folder` is resolved in the **feed** folder namespace; an unknown folder
-//! is not found (exit 3).
+//! `--folder` names a **saved** folder for `saved` and `archived`, and a
+//! **feed** folder for `unread` and `feeds`. An unknown folder is not found
+//! (exit 3), and so is the name of a folder of the other kind.
+//!
+//! Everything is listed unless `--limit <n>` keeps the `n` newest. `--sort
+//! title` only orders what is kept. Listing never marks anything read.
+//!
+//! # `list saved` and `list archived`
+//!
+//! The saved items that are not archived, or those that are, from
+//! `metro_core::store::saved::list_items`. The newest are those saved last.
+//!
+//! Output: one item per line, `id  saved date  read-state  kind  folder  copy
+//! title  url`, where `copy` is `cached` or `-`. With `--json`: NDJSON, one
+//! object per line, which is the item with its `folder_name` and `cached`.
 //!
 //! # `list unread`
 //!
 //! The unread entries of every feed, or of one feed folder, from
-//! `metro_core::store::entries::list_unread_entries`. Every entry is listed
-//! unless `--limit <n>` keeps the `n` newest. `--sort title` only orders the
-//! entries that are kept. Listing never marks entries read.
+//! `metro_core::store::entries::list_unread_entries`.
 //!
 //! Output: one entry per line, `id  published  feed title  title  url`
 //! (published as in `metro view`). With `--json`: NDJSON, one object per line,
-//! which is the one of `metro view --json` plus `feed_title`. Titles and URLs
-//! come from remote feeds and are sanitized by the shared [`Output`].
+//! which is the one of `metro view --json` plus `feed_title`.
 //!
 //! # `list feeds`
 //!
 //! An alias of `metro feeds list`: the same function prints both.
+//!
+//! Titles and URLs are remote text, which the shared [`Output`] sanitizes.
 //!
 //! # Exit codes
 //!
@@ -41,8 +55,11 @@
 use clap::{Args, ValueEnum};
 use metro_core::{
     MetroError,
-    models::Folder,
-    store::entries::{self, EntrySort, UnreadEntry, UnreadFilter},
+    models::{Folder, FolderKind},
+    store::{
+        entries::{self, EntryLimit, EntrySort, UnreadEntry, UnreadFilter},
+        saved::{self, ItemFilter, ItemScope, SavedItemInfo},
+    },
 };
 use rusqlite::Connection;
 
@@ -55,15 +72,17 @@ use crate::{
 #[derive(Debug, Args)]
 pub struct ListArgs {
     /// What to list
-    #[arg(value_enum)]
+    #[arg(value_enum, default_value_t = ListScope::Saved)]
     pub scope: ListScope,
-    /// Only list what is in this feed folder
+    /// Only list what is in this folder: a saved folder for saved and
+    /// archived, a feed folder for unread and feeds
     #[arg(long, value_name = "NAME")]
     pub folder: Option<String>,
-    /// List only the N newest unread entries [default: no limit]
+    /// List only the N newest entries, or the N items saved last [default: no
+    /// limit]
     #[arg(long, value_name = "N")]
     pub limit: Option<usize>,
-    /// Order of the unread entries [default: date]
+    /// Order of the entries or saved items [default: date]
     // Optional rather than defaulted, so that `check` can tell whether it was
     // given to a list that has no such option.
     #[arg(long, value_enum)]
@@ -73,6 +92,10 @@ pub struct ListArgs {
 /// What `metro list` can list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ListScope {
+    /// Saved items that are not archived
+    Saved,
+    /// Archived saved items
+    Archived,
     /// Unread entries of all feeds
     Unread,
     /// Feeds, like `metro feeds list`
@@ -98,13 +121,33 @@ impl From<SortArg> for EntrySort {
 }
 
 impl ListArgs {
-    /// Translate the options of `list unread` into the core filter, for the
-    /// folder that `--folder` names.
+    /// The core limit that `--limit` asks for.
+    fn limit(&self) -> EntryLimit {
+        self.limit.into()
+    }
+
+    /// The core order that `--sort` asks for.
+    fn sort(&self) -> EntrySort {
+        self.sort.map(EntrySort::from).unwrap_or_default()
+    }
+
+    /// Translate the options of `list saved` and `list archived` into the core
+    /// filter, for the folder that `--folder` names.
+    fn item_filter(&self, scope: ItemScope, folder: Option<&Folder>) -> ItemFilter {
+        ItemFilter {
+            scope,
+            folder: folder.map(Folder::id),
+            limit: self.limit(),
+            sort: self.sort(),
+        }
+    }
+
+    /// Same as [`ListArgs::item_filter`], for `list unread`.
     fn unread_filter(&self, folder: Option<&Folder>) -> UnreadFilter {
         UnreadFilter {
             folder: folder.map(Folder::id),
-            limit: self.limit.into(),
-            sort: self.sort.map(EntrySort::from).unwrap_or_default(),
+            limit: self.limit(),
+            sort: self.sort(),
         }
     }
 }
@@ -119,7 +162,7 @@ impl ListArgs {
 pub fn check(args: &ListArgs) -> Result<(), MetroError> {
     folder_flag::check(args.folder.as_deref())?;
     match args.scope {
-        ListScope::Unread => args.unread_filter(None).limit.validate(),
+        ListScope::Saved | ListScope::Archived | ListScope::Unread => args.limit().validate(),
         ListScope::Feeds => {
             for (option, is_given) in [
                 ("--limit", args.limit.is_some()),
@@ -127,8 +170,8 @@ pub fn check(args: &ListArgs) -> Result<(), MetroError> {
             ] {
                 if is_given {
                     return Err(MetroError::Usage(format!(
-                        "{option} cannot be used with `metro list feeds`, only with \
-                         `metro list unread`"
+                        "{option} cannot be used with `metro list feeds`, only with the \
+                         other lists"
                     )));
                 }
             }
@@ -145,15 +188,46 @@ pub fn check(args: &ListArgs) -> Result<(), MetroError> {
 /// blank folder name or `--limit 0`, [`MetroError::Generic`] for database or
 /// output failures.
 pub fn run(args: &ListArgs, conn: &Connection, output: &mut Output<'_>) -> Result<(), MetroError> {
+    let name = args.folder.as_deref();
     match args.scope {
+        ListScope::Saved => list_items(args, ItemScope::Saved, conn, output),
+        ListScope::Archived => list_items(args, ItemScope::Archived, conn, output),
         ListScope::Unread => {
-            let folder = folder_flag::find(conn, args.folder.as_deref())?;
+            let folder = folder_flag::find(conn, name, FolderKind::Feeds)?;
             let filter = args.unread_filter(folder.as_ref());
             let entries = entries::list_unread_entries(conn, &filter)?;
             output.list(&entries, unread_columns)
         }
-        ListScope::Feeds => feeds::list(conn, output, args.folder.as_deref()),
+        ListScope::Feeds => feeds::list(conn, output, name),
     }
+}
+
+/// `list saved` and `list archived`.
+fn list_items(
+    args: &ListArgs,
+    scope: ItemScope,
+    conn: &Connection,
+    output: &mut Output<'_>,
+) -> Result<(), MetroError> {
+    let folder = folder_flag::find(conn, args.folder.as_deref(), FolderKind::Saved)?;
+    let items = saved::list_items(conn, &args.item_filter(scope, folder.as_ref()))?;
+    output.list(&items, item_columns)
+}
+
+/// Text columns of one saved item: `id  saved date  read-state  kind  folder
+/// copy  title  url`.
+fn item_columns(info: &SavedItemInfo) -> Vec<String> {
+    let item = &info.item;
+    vec![
+        item.id.to_string(),
+        output::format_timestamp(item.saved_at),
+        output::read_state(item.is_read).to_string(),
+        item.kind.to_string(),
+        info.folder_name.clone(),
+        if info.cached { "cached" } else { "-" }.to_string(),
+        item.title.clone(),
+        item.url.clone(),
+    ]
 }
 
 /// Text columns of one entry in `list unread`: `id  published  feed title
@@ -171,8 +245,6 @@ fn unread_columns(unread: &UnreadEntry) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use metro_core::store::entries::EntryLimit;
-
     use super::*;
     use crate::{Commands, command_line};
 
@@ -217,9 +289,20 @@ mod tests {
     }
 
     #[test]
+    fn test_saved_is_the_default_scope() {
+        for (args, scope) in [
+            (&[][..], ListScope::Saved),
+            (&["--folder", "Later"][..], ListScope::Saved),
+            (&["saved"][..], ListScope::Saved),
+            (&["archived"][..], ListScope::Archived),
+        ] {
+            assert_eq!(parse(args).scope, scope, "{args:?}");
+        }
+    }
+
+    #[test]
     fn test_parse_usage_errors() {
         for args in [
-            &["list"][..],
             &["list", "read"][..],
             &["list", "unread", "--limit", "x"][..],
             &["list", "unread", "--sort", "feed"][..],
@@ -245,6 +328,8 @@ mod tests {
             &[
                 "unread", "--folder", "Tech", "--limit", "5", "--sort", "title",
             ][..],
+            &["--folder", "Later", "--limit", "5", "--sort", "title"][..],
+            &["archived", "--limit", "5", "--sort", "date"][..],
         ] {
             assert!(check(&parse(args)).is_ok(), "{args:?}");
         }
@@ -253,7 +338,11 @@ mod tests {
     #[test]
     fn test_check_refuses_a_limit_of_0_and_a_blank_folder() {
         for args in [
+            ["saved", "--limit", "0"],
+            ["archived", "--limit", "0"],
             ["unread", "--limit", "0"],
+            ["saved", "--folder", " "],
+            ["archived", "--folder", " "],
             ["unread", "--folder", " "],
             ["feeds", "--folder", " "],
         ] {
@@ -266,7 +355,7 @@ mod tests {
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
     use metro_core::{
-        models::{EntryId, FeedId, FolderId, FolderKind},
+        models::{EntryId, FeedId, FolderId},
         store::{
             entries::{EntrySelection, ReadState},
             feeds as feed_store, folders,
@@ -412,6 +501,97 @@ mod command_tests {
         }
     }
 
+    /// Items of the saved folders "Later" and "Saved", in the order in which
+    /// they were saved: s1 "banana" (read, with a copy) and s2 "Zebra" in
+    /// "Later", s3 "Éclair", s4 "apple" (a video) and s5 "Old" (archived) in
+    /// "Saved".
+    fn conn_with_items() -> Connection {
+        let mut conn = test_utils::test_conn();
+        folders::create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+        folders::create_folder(&mut conn, "Saved", FolderKind::Saved).unwrap();
+        conn.execute_batch(
+            "INSERT INTO saved_items \
+                 (url_key, url, title, kind, folder_id, is_read, is_archived, saved_at) \
+             VALUES \
+                 ('1', 'https://example.com/1', 'banana', 'article', 1, 1, 0, 1), \
+                 ('2', 'https://example.com/2', 'Zebra', 'article', 1, 0, 0, 2), \
+                 ('3', 'https://example.com/3', 'Éclair', 'article', 2, 0, 0, 3), \
+                 ('4', 'https://example.com/4', 'apple', 'video', 2, 0, 0, 4), \
+                 ('5', 'https://example.com/5', 'Old', 'article', 2, 0, 1, 5); \
+             INSERT INTO saved_content (saved_item_id, html, fetched_at) \
+             VALUES (1, '<p>Text</p>', 1)",
+        )
+        .unwrap();
+        conn
+    }
+
+    #[test]
+    fn test_saved_items_are_the_default_list() {
+        let conn = conn_with_items();
+        let expected = "\
+            s4\t1970-01-01T00:00:04Z\tunread\tvideo\tSaved\t-\tapple\thttps://example.com/4\n\
+            s3\t1970-01-01T00:00:03Z\tunread\tarticle\tSaved\t-\tÉclair\thttps://example.com/3\n\
+            s2\t1970-01-01T00:00:02Z\tunread\tarticle\tLater\t-\tZebra\thttps://example.com/2\n\
+            s1\t1970-01-01T00:00:01Z\tread\tarticle\tLater\tcached\tbanana\thttps://example.com/1\n";
+        for args in [&[][..], &["saved"][..]] {
+            let (out, result) = exec(&conn, OutputFormat::Tabular, args);
+            assert!(result.is_ok(), "{result:?}");
+            assert_eq!(out, expected, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn test_saved_scope_folder_limit_and_sort() {
+        let conn = conn_with_items();
+        for (args, expected) in [
+            (&["archived"][..], &["s5"][..]),
+            (&["--folder", "later"][..], &["s2", "s1"][..]),
+            (&["archived", "--folder", "Saved"][..], &["s5"][..]),
+            (&["archived", "--folder", "Later"][..], &[][..]),
+            (&["--limit", "3"][..], &["s4", "s3", "s2"][..]),
+            (&["--sort", "date"][..], &["s4", "s3", "s2", "s1"][..]),
+            // Without casing nor accents.
+            (&["--sort", "title"][..], &["s4", "s1", "s3", "s2"][..]),
+            // The limit keeps the items saved last, not the first titles.
+            (
+                &["--sort", "title", "--limit", "3"][..],
+                &["s4", "s3", "s2"][..],
+            ),
+        ] {
+            assert_eq!(ids(&conn, args), expected, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn test_saved_json_is_the_item_with_its_folder_and_copy() {
+        let conn = conn_with_items();
+        for (args, expected) in [
+            (
+                &["archived"][..],
+                json!({
+                    "id": "s5", "url": "https://example.com/5", "title": "Old",
+                    "kind": "article", "folder_id": "fo2", "is_read": false,
+                    "is_archived": true, "saved_at": 5, "source_entry_id": null,
+                    "folder_name": "Saved", "cached": false,
+                }),
+            ),
+            (
+                &["--folder", "Later", "--sort", "title", "--limit", "2"][..],
+                json!({
+                    "id": "s1", "url": "https://example.com/1", "title": "banana",
+                    "kind": "article", "folder_id": "fo1", "is_read": true,
+                    "is_archived": false, "saved_at": 1, "source_entry_id": null,
+                    "folder_name": "Later", "cached": true,
+                }),
+            ),
+        ] {
+            let (out, result) = exec(&conn, OutputFormat::Json, args);
+            assert!(result.is_ok(), "{result:?}");
+            let first: Value = serde_json::from_str(out.lines().next().unwrap()).unwrap();
+            assert_eq!(first, expected, "{args:?}");
+        }
+    }
+
     #[test]
     fn test_unknown_folder_exits_3() {
         let mut conn = conn_with_entries();
@@ -421,6 +601,11 @@ mod command_tests {
             // A folder of saved items is not a feed folder.
             ["unread", "--folder", "Later"],
             ["feeds", "--folder", "Missing"],
+            ["saved", "--folder", "Missing"],
+            ["archived", "--folder", "Missing"],
+            // And the other way round.
+            ["saved", "--folder", "Tech"],
+            ["archived", "--folder", "Tech"],
         ] {
             let (out, result) = exec(&conn, OutputFormat::Human, &args);
             let err = result.unwrap_err();

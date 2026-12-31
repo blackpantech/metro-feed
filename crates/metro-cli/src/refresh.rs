@@ -78,7 +78,7 @@ use metro_core::{
         self, FeedFetcher, FeedOutcome, RefreshEvent, RefreshOptions, RefreshReport, RefreshTarget,
     },
     http::client::Fetcher,
-    models::{Entry, FeedId},
+    models::{Entry, FeedId, FolderKind},
     store::{
         entries::{self, EntryFilter, ReadFilter},
         feeds,
@@ -198,7 +198,7 @@ fn entry_columns(entry: &Entry) -> Vec<String> {
     vec![
         entry.id().to_string(),
         output::format_published(entry.published()),
-        if entry.is_read() { "read" } else { "unread" }.to_string(),
+        output::read_state(entry.is_read()).to_string(),
         entry.title().to_string(),
         entry.url().to_string(),
     ]
@@ -214,7 +214,7 @@ fn refresh<F: FeedFetcher>(
 ) -> Result<(), MetroError> {
     // Resolve the folder before anything is fetched: an unknown folder
     // fails without network access.
-    let folder = folder_flag::find(conn, args.folder.as_deref())?;
+    let folder = folder_flag::find(conn, args.folder.as_deref(), FolderKind::Feeds)?;
     let target = match &folder {
         Some(folder) => RefreshTarget::Folder(folder.id()),
         None if args.ids.is_empty() => RefreshTarget::All,

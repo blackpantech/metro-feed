@@ -10,8 +10,9 @@
 //!   [`Cli`]; each command family is one [`Commands`] variant whose argument
 //!   types and handler live in their own module (`feeds`, `folders`, `list`,
 //!   `refresh` for `refresh` and `view`, `reading` for `read`, `mark` and
-//!   `open`, `data` for `import` and `export`), each exposing a handler taking
-//!   `(args, conn, output)`.
+//!   `open`, `saving` for `save`, `move`, `archive`, `unarchive` and `rm`,
+//!   `data` for `import` and `export`), each exposing a handler taking `(args,
+//!   conn, output)`.
 //! - stderr carries errors and, for `refresh` and `import` only, a progress
 //!   line (`progress`) drawn when stderr is a terminal and `--json` is off;
 //!   stdout only carries results, or the document of an `export` without `-o`.
@@ -19,8 +20,8 @@
 //!   from the errors of `clap`.
 //! - `database`: opens the migrated database (`--db` override or the
 //!   platform default), delegating to `metro_core::db`.
-//! - `folder_flag`: the optional `--folder` of `feeds`, `refresh`, `mark` and
-//!   `list`.
+//! - `folder_flag`: the optional `--folder` of `feeds`, `refresh`, `mark`,
+//!   `list` and `save`.
 //! - `output`: the human / tab-separated / NDJSON renderings every command
 //!   shares, selected once from `--json` and whether stdout is a terminal.
 //! - `terminal`: the width of the text of `read`, from `--width` or the size of
@@ -68,6 +69,7 @@ use crate::{
     output::{IgnoreBrokenPipe, Output, OutputFormat},
     reading::{MarkArgs, OpenArgs, ReadArgs},
     refresh::{RefreshArgs, ViewArgs},
+    saving::{ItemsArgs, MoveArgs, SaveArgs},
 };
 
 mod command_line;
@@ -81,6 +83,7 @@ mod output;
 mod progress;
 mod reading;
 mod refresh;
+mod saving;
 mod terminal;
 
 /// Metro feed manager
@@ -120,14 +123,24 @@ pub enum Commands {
     Refresh(RefreshArgs),
     /// List a feed's entries, newest first
     View(ViewArgs),
-    /// Print the article of an entry, or open a video or Wikipedia in the browser
+    /// Print the article of an entry or saved item, or open a video or Wikipedia in the browser
     Read(ReadArgs),
-    /// Mark entries read or unread: by ID, feed or folder, or all at once
+    /// Mark entries and saved items read or unread: by ID, feed or folder, or all entries at once
     Mark(MarkArgs),
-    /// Open an entry, or the site of a feed, in the default browser
+    /// Open an entry, a saved item, or the site of a feed, in the default browser
     Open(OpenArgs),
-    /// List the unread entries of all feeds, or the feeds
+    /// Save a link, or the link of an entry, to read or watch it later
+    Save(SaveArgs),
+    /// List the saved items, the archived ones, the unread entries of all feeds, or the feeds
     List(ListArgs),
+    /// Move saved items to another saved folder
+    Move(MoveArgs),
+    /// Archive saved items: they leave the list of saved items, and their copies never expire
+    Archive(ItemsArgs),
+    /// Put archived items back in the list of saved items
+    Unarchive(ItemsArgs),
+    /// Remove saved items and their copies
+    Rm(ItemsArgs),
     /// Subscribe to the feeds listed in a file.
     // Explicit text: the backticks clippy's doc_markdown wants around
     // "NewPipe" would show in the help.
@@ -260,10 +273,32 @@ fn dispatch(
             let mut conn = database::open(cli.db.as_deref())?;
             reading::run_open(args, &mut conn, output)
         }
+        Commands::Save(args) => {
+            saving::check_save(args)?;
+            let mut conn = database::open(cli.db.as_deref())?;
+            saving::run_save(args, &mut conn, output)
+        }
         Commands::List(args) => {
             list::check(args)?;
             let conn = database::open(cli.db.as_deref())?;
             list::run(args, &conn, output)
+        }
+        Commands::Move(args) => {
+            saving::check_move(args)?;
+            let mut conn = database::open(cli.db.as_deref())?;
+            saving::run_move(args, &mut conn, output)
+        }
+        Commands::Archive(args) => {
+            let mut conn = database::open(cli.db.as_deref())?;
+            saving::run_archive(args, &mut conn, output)
+        }
+        Commands::Unarchive(args) => {
+            let mut conn = database::open(cli.db.as_deref())?;
+            saving::run_unarchive(args, &mut conn, output)
+        }
+        Commands::Rm(args) => {
+            let mut conn = database::open(cli.db.as_deref())?;
+            saving::run_rm(args, &mut conn, output)
         }
         Commands::Import(args) => {
             // A bad file must not create a database, so it is read first.
@@ -365,16 +400,48 @@ mod tests {
         for (command, flags) in [
             ("refresh", &["--folder", "--jobs", "FEED_ID"][..]),
             ("view", &["--unread", "--limit", "FEED_ID"][..]),
-            ("read", &["ENTRY_ID", "--raw", "--width", "--no-mark"][..]),
+            (
+                "read",
+                &[
+                    "ENTRY_ID|ITEM_ID",
+                    "--refresh",
+                    "--raw",
+                    "--width",
+                    "--no-mark",
+                ][..],
+            ),
             (
                 "mark",
-                &["unread", "ENTRY_ID", "--feed", "--folder", "--all"][..],
+                &[
+                    "unread",
+                    "ENTRY_ID|ITEM_ID",
+                    "--feed",
+                    "--folder",
+                    "--kind",
+                    "--all",
+                ][..],
             ),
-            ("open", &["ENTRY_ID|FEED_ID", "--no-mark"][..]),
+            ("open", &["ENTRY_ID|FEED_ID|ITEM_ID", "--no-mark"][..]),
+            (
+                "save",
+                &[
+                    "URL|ENTRY_ID",
+                    "--folder",
+                    "--title",
+                    "--cache",
+                    "--no-fetch",
+                ][..],
+            ),
             (
                 "list",
-                &["unread", "feeds", "--folder", "--limit", "--sort"][..],
+                &[
+                    "saved", "archived", "unread", "feeds", "--folder", "--limit", "--sort",
+                ][..],
             ),
+            ("move", &["ITEM_ID", "--folder"][..]),
+            ("archive", &["ITEM_ID"][..]),
+            ("unarchive", &["ITEM_ID"][..]),
+            ("rm", &["ITEM_ID"][..]),
         ] {
             let err = command_line::try_parse(&[command, "--help"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::DisplayHelp);
@@ -400,6 +467,9 @@ mod tests {
         assert!(out.contains("mark"), "{out}");
         assert!(out.contains("  open "), "{out}");
         assert!(out.contains("  list "), "{out}");
+        for command in ["save", "move", "archive", "unarchive", "rm"] {
+            assert!(out.contains(&format!("\n  {command} ")), "{command}: {out}");
+        }
         assert!(out.contains("import"), "{out}");
         assert!(out.contains("export"), "{out}");
         assert_eq!(err, b"");
@@ -954,11 +1024,29 @@ mod end_to_end_tests {
             &["--json", "view", "f1", "--limit", "0"],
             &["read", "e12", "--width", "10"],
             &["--json", "read", "e12", "--width", "19", "--raw"],
+            &["read", "e12", "--refresh", "--raw"],
+            &["read", "s88", "--raw", "--refresh"],
             &["mark", "read", "--folder", " "],
+            &["mark", "read", "e12", "--kind", "saved"],
+            &["mark", "read", "--all", "--kind", "feeds"],
             &["open", "12"],
             &["open", "fo3"],
-            &["open", "s3", "--no-mark"],
+            &["open", "fo3", "--no-mark"],
             &["open", "\u{1b}[2J"],
+            &["save", "ftp://example.com/x"],
+            &["save", "12"],
+            &["save", "s88"],
+            &["save", "not a url"],
+            &["save", "\u{1b}[2J"],
+            &["save", url, "--cache", "--no-fetch"],
+            &["save", "e12", "--cache", "--no-fetch"],
+            &["save", url, "--title", " "],
+            &["save", "e12", "--title", " "],
+            &["save", url, "--folder", " "],
+            &["move", "s88", "--folder", " "],
+            &["list", "--limit", "0"],
+            &["list", "--folder", " "],
+            &["list", "archived", "--limit", "0"],
             &["list", "unread", "--limit", "0"],
             &["list", "unread", "--folder", " "],
             &["list", "feeds", "--folder", " "],
@@ -1030,11 +1118,12 @@ mod end_to_end_tests {
         assert!(!db.path().exists());
     }
 
-    /// `read` needs the ID of an entry, `mark` exactly one way of choosing the
-    /// entries, and `list` a known list: anything else is refused before a
+    /// `read` needs the ID of an entry or of a saved item, `mark` exactly one
+    /// way of choosing what to mark, `list` a known list, and the commands that
+    /// sort the saved items their IDs: anything else is refused before a
     /// database exists.
     #[test]
-    fn test_parse_errors_of_reading_exit_2_end_to_end() {
+    fn test_parse_errors_of_reading_and_saving_exit_2_end_to_end() {
         let db = TempPath::new();
         let db_path = db.path().to_string_lossy();
         for args in [
@@ -1045,8 +1134,14 @@ mod end_to_end_tests {
             &["mark", "read", "e1", "--all"][..],
             &["mark", "read", "--feed", "f1", "--folder", "Tech"][..],
             &["mark", "read", "12"][..],
-            &["list"][..],
             &["list", "entries"][..],
+            &["save"][..],
+            &["move", "s1"][..],
+            &["move", "e1", "--folder", "Later"][..],
+            &["archive"][..],
+            &["archive", "e1"][..],
+            &["unarchive", "1"][..],
+            &["rm", "e12"][..],
         ] {
             let args = [&["metro", "--db", &db_path], args].concat();
             let args: Vec<OsString> = args.iter().map(OsString::from).collect();
@@ -1152,6 +1247,74 @@ mod end_to_end_tests {
         }
         // Only the entry that was shown is read.
         assert_eq!(metro(&db, &["list", "unread"]).out.lines().count(), 2);
+    }
+
+    /// The queue from the command line, with the real download of pages, from a
+    /// local server that then stops answering. No link is on a site that opens
+    /// in the browser, since the commands use the real one.
+    #[test]
+    fn test_save_and_triage_end_to_end() {
+        let db = TempPath::new();
+        let page = test_utils::load_fixture("reading/blog-post.html").unwrap();
+        // One request for the article, whose copy then serves, and one for the
+        // missing page.
+        let base = serve(
+            vec![("/1", "text/html", String::from_utf8(page).unwrap())],
+            2,
+        );
+        let (link, missing) = (format!("{base}/1"), format!("{base}/2"));
+        let title = "Growing tomatoes on a night train";
+        assert_eq!(
+            metro(&db, &["folders", "add", "Later", "--kind", "saved"]).code,
+            0
+        );
+
+        let run = metro(&db, &["save", &link, "--cache"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert_eq!(
+            run.out,
+            format!("Saved s1 \"{title}\" (article, with a copy) in folder \"Saved\"\n")
+        );
+        let run = metro(&db, &["save", &missing, "--cache"]);
+        assert_eq!(run.code, 5, "{}", run.err);
+        assert!(run.out.starts_with("Saved s2 "), "{}", run.out);
+        assert!(
+            run.err.starts_with("metro: Partial success: s2 is saved"),
+            "{}",
+            run.err
+        );
+
+        // The rest makes no request that is answered.
+        let run = metro(&db, &["save", &link, "--folder", "Later"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert!(run.out.starts_with("Already saved: s1 "), "{}", run.out);
+        assert!(run.out.ends_with("moved to \"Later\"\n"), "{}", run.out);
+        let run = metro(&db, &["save", &link, "--folder", "Missing"]);
+        assert_eq!(run.code, 3, "{}", run.err);
+
+        let run = metro(&db, &["read", "s1"]);
+        assert_eq!(run.code, 0, "{}", run.err);
+        assert!(run.out.contains("\nCopy\t"), "{}", run.out);
+        assert!(run.out.contains("\n\nLast spring I put"), "{}", run.out);
+        let run = metro(&db, &["read", "s2"]);
+        assert_eq!(run.code, 4, "{}", run.err);
+        assert!(run.err.contains("metro save --cache"), "{}", run.err);
+
+        let run = metro(&db, &["mark", "unread", "--folder", "Later"]);
+        assert_eq!(run.out, "Marked 1 saved item unread\n");
+        assert_eq!(metro(&db, &["archive", "s1"]).code, 0);
+        assert!(metro(&db, &["list"]).out.starts_with("s2\t"));
+        assert!(metro(&db, &["list", "archived"]).out.starts_with("s1\t"));
+        assert_eq!(metro(&db, &["unarchive", "s1"]).code, 0);
+        assert_eq!(metro(&db, &["move", "s2", "--folder", "Later"]).code, 0);
+
+        // An unknown ID removes nothing.
+        let run = metro(&db, &["rm", "s1", "s999"]);
+        assert_eq!(run.code, 3, "{}", run.err);
+        let list = metro(&db, &["list", "--folder", "Later"]).out;
+        assert_eq!(list.lines().count(), 2, "{list}");
+        assert_eq!(metro(&db, &["rm", "s1", "s2"]).code, 0);
+        assert_eq!(metro(&db, &["list"]).out, "");
     }
 
     /// Only outcomes that launch nothing: the command uses the real browser.
@@ -1361,6 +1524,10 @@ mod end_to_end_tests {
             &["mark", "read", "--folder"][..],
             &["list"][..],
             &["list", "unread", "--folder"][..],
+            &["save"][..],
+            &["save", "e1", "--title"][..],
+            &["move", "s1", "--folder"][..],
+            &["rm"][..],
             &["import", "subs", "--format"][..],
             &["import", "subs", "--folder"][..],
             &["export"][..],

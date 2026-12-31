@@ -141,10 +141,10 @@ Core paths are under `crates/metro-core/src/`, CLI paths under `crates/metro-cli
 - **Verification**: `cargo test -p metro-cli --features test-utils`.
 - **Done when**: every CLI scenario passes in text and JSON. Split into one commit per task if the diff grows large.
 
-- [ ] 13.1 Add `metro save` with its `check`. Verify command tests with mocks for exit codes 0, 2, 3 and 5, a duplicate, one that is renamed, and the usage errors in `test_usage_errors_create_no_database_end_to_end`
-- [ ] 13.2 Add `move`, `archive`, `unarchive` and `rm`. Verify tests for several IDs, an unknown one, and an entry ID
-- [ ] 13.3 Extend `list`, with `saved` as the default. Verify tests for each scope, folder, sort and limit, and that `list unread` and `list feeds` are unchanged
-- [ ] 13.4 Extend `read` (`--refresh`, the date of a copy, `source` and `copied_at`), `open` and `mark` (`--kind`). Verify tests for an entry read twice and refreshed, a refresh that fails, `--raw` with `--refresh`, the `null` fields of a saved item, mixed IDs, an ambiguous folder name, `--kind` without `--folder`, and `mark --all` leaving items alone
+- [x] 13.1 Add `metro save` with its `check`. Verify command tests with mocks for exit codes 0, 2, 3 and 5, a duplicate, one that is renamed, and the usage errors in `test_usage_errors_create_no_database_end_to_end`
+- [x] 13.2 Add `move`, `archive`, `unarchive` and `rm`. Verify tests for several IDs, an unknown one, and an entry ID
+- [x] 13.3 Extend `list`, with `saved` as the default. Verify tests for each scope, folder, sort and limit, and that `list unread` and `list feeds` are unchanged
+- [x] 13.4 Extend `read` (`--refresh`, the date of a copy, `source` and `copied_at`), `open` and `mark` (`--kind`). Verify tests for an entry read twice and refreshed, a refresh that fails, `--raw` with `--refresh`, the `null` fields of a saved item, mixed IDs, an ambiguous folder name, `--kind` without `--folder`, and `mark --all` leaving items alone
 
 ## 14. `test: adding the M3 exit criterion test`
 

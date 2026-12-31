@@ -1,46 +1,62 @@
 //! `metro mark` command.
 //!
 //! ```text
-//! metro mark <read|unread> <e-id>...
+//! metro mark <read|unread> <e-id|s-id>...
 //! metro mark <read|unread> --feed <f-id>
-//! metro mark <read|unread> --folder <name>
+//! metro mark <read|unread> --folder <name> [--kind feeds|saved]
 //! metro mark <read|unread> --all
 //! ```
 //!
-//! Marks entries read or unread with `metro_core::store::entries::mark`, all or
-//! nothing. Exactly one way of choosing the entries must be given: an implicit
-//! "everything" would be too easy to trigger by mistake, and two ways at once
-//! have no obvious meaning. `clap` enforces it, so the error shows the usage of
-//! the command.
+//! Marks entries and saved items read or unread with
+//! `metro_core::store::{entries, saved}`, all or nothing. Entries and items can
+//! be given together. Exactly one way of choosing what to mark must be given:
+//! an implicit "everything" would be too easy to trigger by mistake, and two
+//! ways at once have no obvious meaning. `clap` enforces it, so the error shows
+//! the usage of the command.
 //!
-//! `--folder` is resolved in the **feed** folder namespace, and `--all` covers
-//! the entries of every feed.
+//! - `--folder` is looked up among the feed folders and the saved folders. With
+//!   a feed folder, it marks the entries of its feeds, and with a saved folder
+//!   its items, archived ones included. When there is one of each, nothing is
+//!   marked and the error suggests `--kind`.
+//! - `--kind` restricts that lookup, so it means nothing without `--folder`.
+//!   [`check_mark`] refuses it then, since `clap` would not say a word when
+//!   something else is chosen: it does not require an option that conflicts
+//!   with what was given.
+//! - `--all` covers the entries of every feed, and no saved item.
 //!
 //! # Output
 //!
 //! One status line, such as `Marked 2 entries read`. With `--json`, it is the
-//! object `{"state":"read","changed":2}`. Both count the entries whose state
-//! changed, not those that already had the wanted state.
+//! object `{"state":"read","changed":2}`. Both count what changed, not what
+//! already had the wanted state.
 //!
 //! # Exit codes
 //!
 //! | Situation                                                       | Exit |
 //! |-----------------------------------------------------------------|------|
-//! | marked (also: every entry already had the state)                | 0    |
-//! | no way of choosing the entries, or two; blank `--folder`        | 2    |
-//! | unknown entry, feed or folder (nothing changes)                 | 3    |
+//! | marked (also: everything already had the state)                 | 0    |
+//! | no way of choosing what to mark, or two; blank `--folder`       | 2    |
+//! | `--kind` without `--folder`                                     | 2    |
+//! | a feed folder and a saved folder both have the name             | 2    |
+//! | unknown entry, item, feed or folder (nothing changes)           | 3    |
 
 use clap::{Args, ValueEnum};
 use metro_core::{
     MetroError,
-    models::{EntryId, FeedId},
-    store::entries::{self, EntrySelection, ReadState},
+    models::{EntryId, FeedId, FolderKind, SavedItemId},
+    store::{
+        entries::{self, EntrySelection, ReadState},
+        folders,
+        saved::{self, ItemSelection},
+    },
 };
 use rusqlite::Connection;
 use serde::Serialize;
 
+use super::id::ReadingId;
 use crate::{
     folder_flag,
+    folders::KindArg,
     output::{self, Output},
 };
 
@@ -49,30 +65,35 @@ use crate::{
 // order that it then refuses.
 #[derive(Debug, Args)]
 #[command(override_usage = "metro mark [OPTIONS] <STATE> \
-                            <ENTRY_ID...|--feed <FEED_ID>|--folder <NAME>|--all>")]
+                            <ID...|--feed <FEED_ID>|--folder <NAME>|--all>")]
 pub struct MarkArgs {
-    /// State to give to the entries
+    /// State to give to the entries or saved items
     #[arg(value_enum)]
     pub state: StateArg,
-    /// The entries to mark.
+    /// What to mark.
     #[command(flatten)]
     pub selection: SelectionArgs,
+    /// Kind of the folder of --folder, when a feed folder and a saved folder
+    /// have the same name
+    #[arg(long, value_enum)]
+    pub kind: Option<KindArg>,
 }
 
-/// The entries `metro mark` changes: `clap` accepts exactly one of the fields.
+/// What `metro mark` changes: `clap` accepts exactly one of the fields.
 #[derive(Debug, Args)]
 #[group(required = true, multiple = false)]
 pub struct SelectionArgs {
-    /// Entries to mark (e.g. e4031)
-    #[arg(value_name = "ENTRY_ID")]
-    pub ids: Vec<EntryId>,
+    /// Entries (e.g. e4031) and saved items (e.g. s88) to mark
+    #[arg(value_name = "ENTRY_ID|ITEM_ID")]
+    pub ids: Vec<ReadingId>,
     /// Mark every entry of this feed (e.g. f12)
     #[arg(long, value_name = "FEED_ID")]
     pub feed: Option<FeedId>,
-    /// Mark every entry of the feeds in this feed folder
+    /// Mark every entry of the feeds in this feed folder, or every item of this
+    /// saved folder, archived ones included
     #[arg(long, value_name = "NAME")]
     pub folder: Option<String>,
-    /// Mark every entry of every feed
+    /// Mark every entry of every feed, but no saved item
     #[arg(long)]
     pub all: bool,
 }
@@ -80,20 +101,10 @@ pub struct SelectionArgs {
 /// CLI spelling of [`ReadState`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum StateArg {
-    /// The entries have been read
+    /// Already read
     Read,
-    /// The entries have not been read
+    /// Not read yet
     Unread,
-}
-
-impl StateArg {
-    /// The state as the user types it, which is also how results show it.
-    fn as_str(self) -> &'static str {
-        match self {
-            StateArg::Read => "read",
-            StateArg::Unread => "unread",
-        }
-    }
 }
 
 impl From<StateArg> for ReadState {
@@ -108,9 +119,9 @@ impl From<StateArg> for ReadState {
 /// JSON object printed by `metro mark`.
 #[derive(Debug, Serialize)]
 struct MarkRecord {
-    /// The state given to the entries: `read` or `unread`.
+    /// The state that was given: `read` or `unread`.
     state: &'static str,
-    /// Number of entries that were in the other state.
+    /// Number of entries and saved items that were in the other state.
     changed: usize,
 }
 
@@ -119,18 +130,23 @@ struct MarkRecord {
 ///
 /// # Errors
 ///
-/// [`MetroError::Usage`] for a blank `--folder`.
+/// [`MetroError::Usage`] for a blank `--folder`, or `--kind` without it.
 pub fn check_mark(args: &MarkArgs) -> Result<(), MetroError> {
+    if args.kind.is_some() && args.selection.folder.is_none() {
+        return Err(MetroError::Usage(
+            "--kind can only be used with --folder".to_string(),
+        ));
+    }
     folder_flag::check(args.selection.folder.as_deref())
 }
 
-/// Run `metro mark`.
+/// Run `metro mark`, whose arguments passed [`check_mark`].
 ///
 /// # Errors
 ///
-/// Nothing changes when the entries cannot be marked:
-/// [`MetroError::NotFound`] for an unknown entry, feed or folder,
-/// [`MetroError::Usage`] for a blank folder name, [`MetroError::Generic`] for
+/// Nothing changes when something cannot be marked: [`MetroError::NotFound`]
+/// for an unknown entry, item, feed or folder, [`MetroError::Usage`] for a
+/// folder name that is blank or used by both kinds, [`MetroError::Generic`] for
 /// database failures. [`MetroError::Generic`] is also returned if the result
 /// cannot be written.
 pub fn run_mark(
@@ -144,24 +160,76 @@ pub fn run_mark(
         folder,
         all,
     } = &args.selection;
-    let folder = folder_flag::find(conn, folder.as_deref())?;
-    let selection = if let Some(folder) = &folder {
-        EntrySelection::Folder(folder.id())
+    let state = args.state.into();
+    let (changed, marked) = if let Some(name) = folder {
+        let folder = match args.kind {
+            Some(kind) => folders::find_folder(conn, name, kind.into())?,
+            None => folder_flag::find_of_any_kind(conn, name)?,
+        };
+        match folder.kind() {
+            FolderKind::Feeds => {
+                let selection = EntrySelection::Folder(folder.id());
+                (entries::mark(conn, selection, state)?, Marked::Entries)
+            }
+            FolderKind::Saved => {
+                let selection = ItemSelection::Folder(folder.id());
+                (saved::mark(conn, selection, state)?, Marked::Items)
+            }
+        }
     } else if let Some(feed) = feed {
-        EntrySelection::Feed(*feed)
+        let selection = EntrySelection::Feed(*feed);
+        (entries::mark(conn, selection, state)?, Marked::Entries)
     } else if *all {
-        EntrySelection::All
+        let selection = EntrySelection::All;
+        (entries::mark(conn, selection, state)?, Marked::Entries)
     } else {
-        EntrySelection::Ids(ids)
+        let (entry_ids, item_ids) = split_by_kind(ids);
+        let marked = match (entry_ids.is_empty(), item_ids.is_empty()) {
+            (_, true) => Marked::Entries,
+            (true, false) => Marked::Items,
+            (false, false) => Marked::Both,
+        };
+        let changed = saved::mark_entries_and_items(conn, &entry_ids, &item_ids, state)?;
+        (changed, marked)
     };
 
-    let changed = entries::mark(conn, selection, args.state.into())?;
-    let state = args.state.as_str();
-    let message = format!(
-        "Marked {changed} {} {state}",
-        output::plural(changed, "entry", "entries")
-    );
+    let state = output::read_state(args.state == StateArg::Read);
+    let message = format!("Marked {changed} {} {state}", marked.noun(changed));
     output.outcome(&MarkRecord { state, changed }, &message)
+}
+
+/// What a command was asked to mark, for its status line.
+#[derive(Debug, Clone, Copy)]
+enum Marked {
+    Entries,
+    Items,
+    Both,
+}
+
+impl Marked {
+    /// The noun that follows the number of changes. With both kinds, the core
+    /// gives one total.
+    fn noun(self, changed: usize) -> &'static str {
+        match self {
+            Marked::Entries => output::plural(changed, "entry", "entries"),
+            Marked::Items => output::plural(changed, "saved item", "saved items"),
+            Marked::Both => {
+                output::plural(changed, "entry or saved item", "entries and saved items")
+            }
+        }
+    }
+}
+
+/// The entries and the saved items among `ids`, each in argument order.
+fn split_by_kind(ids: &[ReadingId]) -> (Vec<EntryId>, Vec<SavedItemId>) {
+    let (mut entry_ids, mut item_ids) = (Vec::new(), Vec::new());
+    for id in ids {
+        match id {
+            ReadingId::Entry(id) => entry_ids.push(*id),
+            ReadingId::Item(id) => item_ids.push(*id),
+        }
+    }
+    (entry_ids, item_ids)
 }
 
 #[cfg(test)]
@@ -181,9 +249,15 @@ mod tests {
 
     #[test]
     fn test_parse_state_and_ids() {
-        let args = parse(&["read", "e12", "e13"]);
+        let args = parse(&["read", "e12", "s13"]);
         assert_eq!(args.state, StateArg::Read);
-        assert_eq!(args.selection.ids, [EntryId::new(12), EntryId::new(13)]);
+        assert_eq!(
+            args.selection.ids,
+            [
+                ReadingId::Entry(EntryId::new(12)),
+                ReadingId::Item(SavedItemId::new(13))
+            ]
+        );
 
         assert_eq!(parse(&["unread", "e12"]).state, StateArg::Unread);
     }
@@ -219,8 +293,28 @@ mod tests {
             .unwrap_err()
             .to_string();
         let usage = "Usage: metro mark [OPTIONS] <STATE> \
-                     <ENTRY_ID...|--feed <FEED_ID>|--folder <NAME>|--all>\n";
+                     <ID...|--feed <FEED_ID>|--folder <NAME>|--all>\n";
         assert!(help.contains(usage), "{help}");
+    }
+
+    #[test]
+    fn test_kind_needs_a_folder() {
+        for selection in [&["e12"][..], &["s3"], &["--feed", "f1"], &["--all"]] {
+            let args = [&["read"], selection, &["--kind", "saved"]].concat();
+            let error = check_mark(&parse(&args)).unwrap_err();
+            assert_eq!(error.exit_code(), 2, "{args:?}: {error}");
+            assert!(error.to_string().contains("--folder"), "{error}");
+        }
+        for args in [
+            &["read", "--folder", "Tech", "--kind", "feeds"][..],
+            &["read", "--folder", "Tech"][..],
+            &["read", "--all"][..],
+        ] {
+            assert!(check_mark(&parse(args)).is_ok(), "{args:?}");
+        }
+        // Alone, it chooses nothing.
+        let args = ["mark", "read", "--kind", "saved"];
+        assert_eq!(command_line::parse_error_code(&args), 2);
     }
 
     #[test]
@@ -240,11 +334,7 @@ mod tests {
 
 #[cfg(all(test, feature = "test-utils"))]
 mod command_tests {
-    use metro_core::{
-        models::FolderKind,
-        store::{feeds, folders},
-        test_utils,
-    };
+    use metro_core::{store::feeds, test_utils};
     use rusqlite::params;
     use serde_json::{Value, json};
 
@@ -283,6 +373,113 @@ mod command_tests {
             panic!("expected mark, got {cli:?}");
         };
         output::capture(format, |output| run_mark(&args, conn, output))
+    }
+
+    /// [`conn_with_entries`], with the items s1 and s2 (archived) in the saved
+    /// folder "Later", and s3 in the saved folder "tech". All are unread.
+    fn conn_with_items() -> Connection {
+        let mut conn = conn_with_entries();
+        let later = folders::create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
+        let tech = folders::create_folder(&mut conn, "tech", FolderKind::Saved).unwrap();
+        for (folder, is_archived) in [(later, false), (later, true), (tech, false)] {
+            test_utils::insert_saved_item(&conn, folder, is_archived);
+        }
+        conn
+    }
+
+    /// The read state of s1, s2 and s3.
+    fn item_states(conn: &Connection) -> [bool; 3] {
+        [1, 2, 3].map(|id| {
+            saved::get_item(conn, SavedItemId::new(id))
+                .unwrap()
+                .item
+                .is_read
+        })
+    }
+
+    #[test]
+    fn test_items_are_marked_by_id_and_by_folder() {
+        for (selection, message, entries, items) in [
+            (
+                &["s1", "s3"][..],
+                "Marked 2 saved items read\n",
+                [false; 3],
+                [true, false, true],
+            ),
+            (
+                &["s1", "e3"][..],
+                "Marked 2 entries and saved items read\n",
+                [false, false, true],
+                [true, false, false],
+            ),
+            // Archived items too.
+            (
+                &["--folder", "later"][..],
+                "Marked 2 saved items read\n",
+                [false; 3],
+                [true, true, false],
+            ),
+            (
+                &["--folder", "Tech", "--kind", "saved"][..],
+                "Marked 1 saved item read\n",
+                [false; 3],
+                [false, false, true],
+            ),
+            (
+                &["--folder", "Tech", "--kind", "feeds"][..],
+                "Marked 2 entries read\n",
+                [true, true, false],
+                [false; 3],
+            ),
+            (
+                &["--all"][..],
+                "Marked 3 entries read\n",
+                [true; 3],
+                [false; 3],
+            ),
+        ] {
+            let mut conn = conn_with_items();
+            let args = [&["read"], selection].concat();
+            let (out, result) = exec(&mut conn, OutputFormat::Human, &args);
+            assert!(result.is_ok(), "{args:?}: {result:?}");
+            assert_eq!(out, message, "{args:?}");
+            assert_eq!(states(&conn), entries, "{args:?}");
+            assert_eq!(item_states(&conn), items, "{args:?}");
+        }
+    }
+
+    #[test]
+    fn test_one_change_among_both_kinds() {
+        let mut conn = conn_with_items();
+        exec(&mut conn, OutputFormat::Human, &["read", "s1"])
+            .1
+            .unwrap();
+        let args = ["read", "s1", "e1"];
+        let (out, result) = exec(&mut conn, OutputFormat::Human, &args);
+        assert!(result.is_ok(), "{result:?}");
+        assert_eq!(out, "Marked 1 entry or saved item read\n");
+    }
+
+    #[test]
+    fn test_refused_selections_change_neither_kind() {
+        for (selection, code, message) in [
+            (&["e1", "s1", "s999"][..], 3, "s999"),
+            (&["s1", "e1", "e999"][..], 3, "e999"),
+            // Both a feed folder and a saved folder.
+            (&["--folder", "TECH"][..], 2, "--kind"),
+            (&["--folder", "Ghost"][..], 3, "Ghost"),
+            (&["--folder", "Later", "--kind", "feeds"][..], 3, "Later"),
+        ] {
+            let mut conn = conn_with_items();
+            let args = [&["read"], selection].concat();
+            let (out, result) = exec(&mut conn, OutputFormat::Human, &args);
+            let error = result.unwrap_err();
+            assert_eq!(error.exit_code(), code, "{args:?}: {error}");
+            assert!(error.to_string().contains(message), "{args:?}: {error}");
+            assert_eq!(out, "", "{args:?}");
+            assert_eq!(states(&conn), [false; 3], "{args:?}");
+            assert_eq!(item_states(&conn), [false; 3], "{args:?}");
+        }
     }
 
     /// The read state of e1, e2 and e3.
@@ -362,13 +559,10 @@ mod command_tests {
     #[test]
     fn test_unknown_selections_exit_3_and_change_nothing() {
         let mut conn = conn_with_entries();
-        folders::create_folder(&mut conn, "Later", FolderKind::Saved).unwrap();
         for (selection, name) in [
             (&["e1", "e999"][..], "e999"),
             (&["--feed", "f9"][..], "f9"),
             (&["--folder", "Ghost"][..], "Ghost"),
-            // Folders of saved items hold no feed entries.
-            (&["--folder", "Later"][..], "Later"),
         ] {
             let args = [&["read"], selection].concat();
             let (out, result) = exec(&mut conn, OutputFormat::Human, &args);
